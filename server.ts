@@ -7,7 +7,6 @@ import multer from 'multer';
 import { z } from 'zod';
 import {
   ADMIN_EMAILS,
-  generateISRC,
   getSessionSecret,
   hashPassword,
   makeId,
@@ -43,14 +42,16 @@ import type {
 dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
-const SESSION_SECRET = getSessionSecret();
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+const SESSION_COOKIE_NAME = 'wavora_session';
 
 function signToken(userId: string): string {
+  const secret = getSessionSecret();
   const payload = Buffer.from(
-    JSON.stringify({ uid: userId, exp: Date.now() + 1000 * 60 * 60 * 24 * 14 }),
+    JSON.stringify({ uid: userId, exp: Date.now() + SESSION_TTL_MS }),
   ).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', secret)
     .update(payload)
     .digest('base64url');
   return `${payload}.${sig}`;
@@ -61,8 +62,9 @@ function verifyToken(token: string): string | null {
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
   if (!payload || !sig) return null;
+  const secret = getSessionSecret();
   const expected = crypto
-    .createHmac('sha256', SESSION_SECRET)
+    .createHmac('sha256', secret)
     .update(payload)
     .digest('base64url');
   const a = Buffer.from(sig);
@@ -80,14 +82,61 @@ function verifyToken(token: string): string | null {
   }
 }
 
+function readCookie(req: Request, name: string): string | null {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  const pairs = header.split(';');
+  for (const pair of pairs) {
+    const idx = pair.indexOf('=');
+    if (idx === -1) continue;
+    const key = pair.slice(0, idx).trim();
+    if (key === name) {
+      return decodeURIComponent(pair.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0]?.trim().toLowerCase();
+  return req.secure || proto === 'https';
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const maxAge = Math.floor(SESSION_TTL_MS / 1000);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${maxAge}`,
+    'HttpOnly',
+    isHttpsRequest(req) ? 'SameSite=None; Secure' : 'SameSite=Lax',
+  ];
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'Max-Age=0',
+    'HttpOnly',
+    isHttpsRequest(req) ? 'SameSite=None; Secure' : 'SameSite=Lax',
+  ];
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
 interface AuthedRequest extends Request {
   currentUser?: StoredUser;
 }
 
 function getBearerUser(req: Request): StoredUser | null {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
+  let token =
+    authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    token = readCookie(req, SESSION_COOKIE_NAME) || '';
+  }
+  if (!token) return null;
   const uid = verifyToken(token);
   if (!uid) return null;
   const db = readDb();
@@ -98,6 +147,15 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   const user = getBearerUser(req);
   if (!user) {
     res.status(401).json({ error: 'Please sign in to access your dashboard.' });
+    return;
+  }
+  if (user.role !== 'admin' && user.status !== 'approved') {
+    res.status(403).json({
+      error:
+        user.status === 'rejected'
+          ? 'Your application was rejected. Contact support for help.'
+          : 'Your application is pending admin approval. Please check back once approved.',
+    });
     return;
   }
   req.currentUser = user;
@@ -290,7 +348,20 @@ app.post('/api/auth/login', (req, res) => {
     res.status(401).json({ error: 'Email or password does not match our records.' });
     return;
   }
+  if (user.role !== 'admin' && user.status === 'pending') {
+    res.status(403).json({
+      error: 'Your application is still pending admin approval. You can sign in once approved.',
+    });
+    return;
+  }
+  if (user.role !== 'admin' && user.status === 'rejected') {
+    res.status(403).json({
+      error: 'Your application was rejected. Contact support if you believe this is a mistake.',
+    });
+    return;
+  }
   const token = signToken(user.id);
+  setSessionCookie(req, res, token);
   res.json({ token, user: sanitizeUser(user) });
 });
 
@@ -316,15 +387,14 @@ app.post('/api/auth/register', (req, res) => {
   const today = new Date();
   const nextYear = new Date(today);
   nextYear.setFullYear(today.getFullYear() + 1);
-  const isBootstrapAdmin = ADMIN_EMAILS.has(email);
   const newUser: StoredUser = {
     id: makeId('usr'),
     email,
     name: parsed.data.name,
     stageName: parsed.data.stageName,
-    role: isBootstrapAdmin ? 'admin' : 'artist',
+    role: 'artist',
     plan: 'Free',
-    status: isBootstrapAdmin ? 'approved' : 'pending',
+    status: 'pending',
     planStartDate: today.toISOString().slice(0, 10),
     planEndDate: nextYear.toISOString().slice(0, 10),
     authorizedCLines: [],
@@ -342,17 +412,28 @@ app.post('/api/auth/register', (req, res) => {
   };
   db.users.push(newUser);
   writeDb(db);
-  const token = signToken(newUser.id);
-  res.status(201).json({ token, user: sanitizeUser(newUser) });
+  res.status(201).json({
+    pendingApproval: true,
+    message:
+      'Application submitted! Your account is pending admin approval. You will be able to sign in once approved.',
+  });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
 });
 
 app.get('/api/auth/me', (req, res) => {
   const user = getBearerUser(req);
-  if (!user) {
+  if (!user || (user.role !== 'admin' && user.status !== 'approved')) {
+    clearSessionCookie(req, res);
     res.status(200).json({ user: null });
     return;
   }
-  res.json({ user: sanitizeUser(user) });
+  const refreshedToken = signToken(user.id);
+  setSessionCookie(req, res, refreshedToken);
+  res.json({ user: sanitizeUser(user), token: refreshedToken });
 });
 
 // Scoped snapshot endpoint (respects RBAC and admin impersonation)
@@ -600,7 +681,7 @@ app.post('/api/releases', requireAuth, (req: AuthedRequest, res: Response) => {
       mainArtist: trackMainArtist,
       featuredArtists: trackFeatured.value,
       id: makeId('trk'),
-      isrc: t.isrc.trim() ? t.isrc.trim().toUpperCase() : generateISRC(),
+      isrc: '',
     });
   }
 

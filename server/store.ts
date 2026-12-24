@@ -59,16 +59,49 @@ function ensureDirs() {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
 
-let ephemeralSecret: string | null = null;
+const SESSION_SECRET_PATH = path.join(DATA_DIR, '.session-secret');
+let cachedSecret: string | null = null;
 
 export function getSessionSecret(): string {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
     return process.env.SESSION_SECRET;
   }
-  if (!ephemeralSecret) {
-    ephemeralSecret = crypto.randomBytes(32).toString('hex');
+  if (cachedSecret) {
+    return cachedSecret;
   }
-  return ephemeralSecret;
+
+  const stableParts = [
+    process.env.SUPABASE_URL || '',
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '',
+    process.env.R2_SECRET_ACCESS_KEY || '',
+    process.env.ADMIN_PASSWORD || '',
+  ].filter(Boolean);
+
+  if (stableParts.length > 0) {
+    cachedSecret = crypto
+      .createHash('sha256')
+      .update(`wavora-live-session-v1:${stableParts.join('|')}`)
+      .digest('hex');
+    return cachedSecret;
+  }
+
+  try {
+    ensureDirs();
+    if (fs.existsSync(SESSION_SECRET_PATH)) {
+      const saved = fs.readFileSync(SESSION_SECRET_PATH, 'utf8').trim();
+      if (saved.length >= 32) {
+        cachedSecret = saved;
+        return cachedSecret;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_PATH, generated, 'utf8');
+    cachedSecret = generated;
+    return cachedSecret;
+  } catch {
+    cachedSecret = crypto.randomBytes(32).toString('hex');
+    return cachedSecret;
+  }
 }
 
 export function hashPassword(password: string): string {
@@ -100,11 +133,6 @@ export function makeId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
 }
 
-export function generateISRC(): string {
-  const year = String(new Date().getFullYear()).slice(-2);
-  const code = crypto.randomBytes(3).toString('hex').toUpperCase().slice(0, 5);
-  return `INYUM${year}${code}`;
-}
 
 
 function emptyPayout(holder = ''): PayoutDetails {
@@ -674,6 +702,12 @@ export function setCachedDb(db: DatabaseState): void {
   cachedDb = db;
 }
 
+let pendingSync: Promise<void> = Promise.resolve();
+
+export function flushDbSync(): Promise<void> {
+  return pendingSync;
+}
+
 export function writeDb(db: DatabaseState): void {
   ensureDirs();
   cachedDb = db;
@@ -681,8 +715,9 @@ export function writeDb(db: DatabaseState): void {
   fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf8');
   fs.renameSync(tmpPath, DB_PATH);
   if (isSupabaseConfigured()) {
-    void pushDatabaseToSupabase(db).catch((err) => {
+    const syncJob = pushDatabaseToSupabase(db).catch((err) => {
       console.error('Supabase background sync error:', err instanceof Error ? err.message : err);
     });
+    pendingSync = pendingSync.then(() => syncJob);
   }
 }

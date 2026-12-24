@@ -34,7 +34,14 @@ import { ProfileModal } from './components/ProfileModal';
 import { RevenueDetailsModal, RevenueView } from './components/RevenueView';
 import { SupportView } from './components/SupportView';
 import { Modal, ToastNotice } from './components/ui';
-import { apiRequest, getStoredToken, setStoredToken } from './lib/api';
+import {
+  ApiError,
+  apiRequest,
+  getCachedUser,
+  getStoredToken,
+  setCachedUser,
+  setStoredToken,
+} from './lib/api';
 import { DAILY_MUSIC_FACTS, formatDate, severityClasses } from './lib/format';
 import type {
   AppViewId,
@@ -94,26 +101,71 @@ export default function App() {
     }, 3600);
   }, []);
 
-  // Safe session check on boot
+  // Safe session check on boot (supports localStorage, sessionStorage, and HttpOnly cookie fallback)
   useEffect(() => {
     let active = true;
-    async function restore() {
-      const token = getStoredToken();
-      if (!token) {
-        if (active) setAuthReady(true);
-        return;
-      }
+    const ACTIVE_VIEW_KEY = 'wavora_active_view';
+
+    function resolveInitialView(user: UserProfile): AppViewId {
       try {
-        const res = await apiRequest<{ user: UserProfile | null }>('/api/auth/me');
-        if (!active) return;
-        if (res.user) {
-          setCurrentUser(res.user);
-          setActiveView(res.user.role === 'admin' ? 'admin-suite' : 'home');
-        } else {
-          setStoredToken(null);
+        const saved = sessionStorage.getItem(ACTIVE_VIEW_KEY) as AppViewId | null;
+        if (saved && saved in VIEW_TITLES) {
+          const isAdminView =
+            saved === 'admin-suite' ||
+            saved === 'member-pool' ||
+            saved === 'artist-db' ||
+            saved === 'label-db';
+          if (!isAdminView || user.role === 'admin') {
+            return saved;
+          }
         }
       } catch {
-        setStoredToken(null);
+        // ignore
+      }
+      return user.role === 'admin' ? 'admin-suite' : 'home';
+    }
+
+    async function fetchMeWithRetry(): Promise<{ user: UserProfile | null; token?: string }> {
+      try {
+        return await apiRequest<{ user: UserProfile | null; token?: string }>('/api/auth/me');
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          throw err;
+        }
+        await new Promise((r) => window.setTimeout(r, 450));
+        return await apiRequest<{ user: UserProfile | null; token?: string }>('/api/auth/me');
+      }
+    }
+
+    async function restore() {
+      const token = getStoredToken();
+      const cached = getCachedUser();
+      if (token && cached && active) {
+        setCurrentUser(cached);
+        setActiveView(resolveInitialView(cached));
+        setAuthReady(true);
+      }
+
+      try {
+        const res = await fetchMeWithRetry();
+        if (!active) return;
+        if (res.user) {
+          if (res.token) setStoredToken(res.token);
+          setCachedUser(res.user);
+          setCurrentUser(res.user);
+          setActiveView((prev) => (cached ? prev : resolveInitialView(res.user!)));
+        } else {
+          setStoredToken(null);
+          setCurrentUser(null);
+        }
+      } catch (err) {
+        if (!active) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          setStoredToken(null);
+          setCurrentUser(null);
+        } else if (!token || !cached) {
+          // No cached session to fall back on
+        }
       } finally {
         if (active) setAuthReady(true);
       }
@@ -139,9 +191,18 @@ export default function App() {
         if (refreshedTarget) setImpersonatedUser(refreshedTarget);
       } else {
         const refreshedMe = data.users.find((u) => u.id === currentUser.id);
-        if (refreshedMe) setCurrentUser(refreshedMe);
+        if (refreshedMe) {
+          setCurrentUser(refreshedMe);
+          setCachedUser(refreshedMe);
+        }
       }
     } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setStoredToken(null);
+        setCurrentUser(null);
+        setImpersonatedUser(null);
+        return;
+      }
       showNotice('error', err instanceof Error ? err.message : 'Unable to sync studio data.');
     } finally {
       setLoadingSnapshot(false);
@@ -187,6 +248,11 @@ export default function App() {
   function navigateTo(view: AppViewId) {
     setActiveView(view);
     setMobileMenuOpen(false);
+    try {
+      sessionStorage.setItem('wavora_active_view', view);
+    } catch {
+      // ignore
+    }
   }
 
   function handleImpersonate(user: UserProfile) {
@@ -203,7 +269,14 @@ export default function App() {
   }
 
   function handleLogout() {
+    void apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
     setStoredToken(null);
+    setCachedUser(null);
+    try {
+      sessionStorage.removeItem('wavora_active_view');
+    } catch {
+      // ignore
+    }
     setCurrentUser(null);
     setImpersonatedUser(null);
     setSnapshot(EMPTY_SNAPSHOT);
@@ -225,8 +298,15 @@ export default function App() {
     return (
       <AuthScreen
         onAuthenticated={(user) => {
+          setCachedUser(user);
           setCurrentUser(user);
-          setActiveView(user.role === 'admin' ? 'admin-suite' : 'home');
+          const nextView: AppViewId = user.role === 'admin' ? 'admin-suite' : 'home';
+          setActiveView(nextView);
+          try {
+            sessionStorage.setItem('wavora_active_view', nextView);
+          } catch {
+            // ignore
+          }
         }}
       />
     );

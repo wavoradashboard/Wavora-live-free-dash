@@ -17,10 +17,12 @@ export function AuthScreen({
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
+    setNotice('');
     setLoading(true);
     try {
       if (mode === 'login') {
@@ -31,10 +33,26 @@ export function AuthScreen({
         setStoredToken(res.token);
         onAuthenticated(res.user);
       } else {
-        const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/register', {
+        const res = await apiRequest<{
+          pendingApproval?: boolean;
+          message?: string;
+          token?: string;
+          user?: UserProfile;
+        }>('/api/auth/register', {
           method: 'POST',
           body: JSON.stringify({ name, stageName, email, password }),
         });
+        if (res.pendingApproval || !res.token || !res.user) {
+          setName('');
+          setStageName('');
+          setPassword('');
+          setMode('login');
+          setNotice(
+            res.message ||
+              'Application submitted! You can sign in once an administrator approves your account.',
+          );
+          return;
+        }
         setStoredToken(res.token);
         onAuthenticated(res.user);
       }
@@ -235,6 +253,12 @@ export function AuthScreen({
                   />
                 </div>
               </label>
+
+              {notice && (
+                <div className="rounded-2xl bg-[#c4d1ca]/14 border border-[#c4d1ca]/35 px-4 py-3 text-xs font-medium text-[#c4d1ca]">
+                  {notice}
+                </div>
+              )}
 
               {error && (
                 <div className="rounded-2xl bg-[#d49a9e]/14 border border-[#d49a9e]/35 px-4 py-3 text-xs font-medium text-[#dfb0b3]">

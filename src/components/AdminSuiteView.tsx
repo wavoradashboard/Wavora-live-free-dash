@@ -609,7 +609,9 @@ export function AdminSuiteView({
                             <div className="min-w-0">
                               <span className="text-[#a198ac] font-tabular mr-2">{i + 1}.</span>
                               <span className="font-semibold text-[#e4dfe9]">{t.trackName}</span>
-                              <span className="ml-2 font-mono text-[#c4d1ca]">{t.isrc}</span>
+                              <span className="ml-2 font-mono text-[#c4d1ca]">
+                                {t.isrc || <span className="font-sans text-[#a198ac]">No ISRC yet</span>}
+                              </span>
                             </div>
                             <div className="flex items-center gap-2">
                               {t.audioUrl && (
@@ -1532,7 +1534,7 @@ export function AdminSuiteView({
         open={Boolean(specsRelease)}
         onClose={() => setSpecsRelease(null)}
         title={specsRelease ? `${specsRelease.releaseName} — Full Specs` : 'Full Specs'}
-        subtitle="Inspect every release, artist link, and track detail, copy anything in one click, or update ISRC/UPC."
+        subtitle="Inspect every release, artist link, and track detail, copy anything, or assign/update ISRC & UPC anytime (before approval, after approval, or live)."
         maxWidth="max-w-4xl"
       >
         {specsRelease && (() => {
@@ -1856,6 +1858,7 @@ export function AdminSuiteView({
                             <input
                               type="text"
                               value={trackIsrc}
+                              placeholder="Assign ISRC"
                               onChange={(e) =>
                                 setSpecsIsrcs((m) => ({ ...m, [t.id]: e.target.value.toUpperCase() }))
                               }

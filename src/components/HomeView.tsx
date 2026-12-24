@@ -7,7 +7,6 @@ import type {
   RoyaltyStatement,
   UserProfile,
 } from '../types';
-import { WavoraDrawnLogo } from './BrandMark';
 import { CoverArt, StatusBadge } from './ui';
 
 export function HomeView({
@@ -92,9 +91,18 @@ export function HomeView({
         </div>
 
         {/* Visual spotlight card mimicking the reference eye media player */}
-        <div className="xl:col-span-5 yume-card rounded-[32px] p-6 flex flex-col justify-between gap-4">
-          <div className="flex-1 min-h-[170px] rounded-2xl bg-[#13111a]/75 border border-white/10 flex items-center justify-center overflow-hidden px-4">
-            <WavoraDrawnLogo className="w-full h-full max-w-[360px]" />
+        <div className="xl:col-span-5 yume-card rounded-[32px] p-5 sm:p-6 flex flex-col justify-center gap-4">
+          <div className="relative w-full aspect-video rounded-2xl bg-[#13111a] border border-white/10 overflow-hidden">
+            <video
+              src="/assets/aistudio/clean_by_devriq_tools_generated_video_65ebe5c6_e25adac2.mp4"
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="auto"
+              aria-label="WAVORA LIVE studio preview"
+              className="w-full h-full object-cover"
+            />
           </div>
           {latestStatement || recentReleases[0] ? (
             <div className="flex items-center justify-between gap-4">

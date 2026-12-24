@@ -207,7 +207,9 @@ export function CatalogueView({
                                   <span className="font-normal text-[#a198ac]"> (feat. {t.featuredArtists})</span>
                                 )}
                               </td>
-                              <td className="py-2.5 pr-3 font-mono text-[#c4d1ca] font-tabular">{t.isrc}</td>
+                              <td className="py-2.5 pr-3 font-mono text-[#c4d1ca] font-tabular">
+                                {t.isrc || <span className="font-sans text-[#a198ac]">Pending Admin ISRC</span>}
+                              </td>
                               <td className="py-2.5 pr-3 text-[#a198ac]">
                                 {[t.producer && `Prod. ${t.producer}`, t.lyricist && `Lyrics ${t.lyricist}`]
                                   .filter(Boolean)

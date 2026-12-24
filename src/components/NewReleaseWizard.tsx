@@ -994,7 +994,7 @@ export function NewReleaseWizard({
             <div>
               <h2 className="font-display text-2xl font-bold text-[#e4dfe9]">Tracklist & Audio Masters</h2>
               <p className="text-xs text-[#a198ac]">
-                Blank ISRC codes are automatically generated on submission.
+                ISRC codes are assigned by an administrator (before approval, after approval, or after going live).
               </p>
             </div>
             {releaseType !== 'Single' && (
@@ -1166,16 +1166,13 @@ export function NewReleaseWizard({
                     ))}
                   </select>
                 </label>
-                <label className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">ISRC (Auto-assign if blank)</span>
-                  <input
-                    type="text"
-                    value={track.isrc}
-                    onChange={(e) => updateTrack(idx, { isrc: e.target.value.toUpperCase() })}
-                    placeholder="INYUM2600001"
-                    className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm font-mono uppercase"
-                  />
-                </label>
+                <div className="block">
+                  <span className="text-xs font-medium text-[#a198ac]">ISRC (Admin Assigned)</span>
+                  <div className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm flex items-center justify-between gap-2 text-[#a198ac] opacity-90 cursor-not-allowed">
+                    <span className="truncate">Assigned by Admin</span>
+                    <Lock className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" />
+                  </div>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1374,8 +1371,8 @@ export function NewReleaseWizard({
                   <span className="font-semibold text-[#e4dfe9]">{t.trackName}</span>
                   <span className="text-xs text-[#a198ac]">{t.audioFileName || (t.driveLink ? 'Drive link attached' : 'No file yet')}</span>
                 </div>
-                <span className="text-xs font-mono text-[#c4d1ca]">
-                  {t.isrc || 'Auto-generated ISRC'}
+                <span className="text-xs text-[#a198ac]">
+                  ISRC: Assigned by Admin
                 </span>
               </div>
             ))}
