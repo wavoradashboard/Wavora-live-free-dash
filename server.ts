@@ -1270,26 +1270,37 @@ function ensureAdminAccount() {
   }
 }
 
-async function startServer() {
-  if (isSupabaseConfigured()) {
-    try {
-      const remote = await loadDatabaseFromSupabase();
-      if (remote && remote.users.length > 0) {
-        setCachedDb(remote);
-        console.log(`Supabase connected — loaded ${remote.users.length} users.`);
-      } else if (remote) {
-        const seed = readDb();
-        await pushDatabaseToSupabase(seed);
-        console.log('Supabase connected — seeded initial WAVORA LIVE records.');
+let readyPromise: Promise<void> | null = null;
+
+export function ensureServerReady(): Promise<void> {
+  if (!readyPromise) {
+    readyPromise = (async () => {
+      if (isSupabaseConfigured()) {
+        try {
+          const remote = await loadDatabaseFromSupabase();
+          if (remote && remote.users.length > 0) {
+            setCachedDb(remote);
+            console.log(`Supabase connected — loaded ${remote.users.length} users.`);
+          } else if (remote) {
+            const seed = readDb();
+            await pushDatabaseToSupabase(seed);
+            console.log('Supabase connected — seeded initial WAVORA LIVE records.');
+          }
+        } catch (err) {
+          console.error(
+            'Supabase startup sync skipped (check SUPABASE_URL, secret key, and schema.sql):',
+            err instanceof Error ? err.message : err,
+          );
+        }
       }
-    } catch (err) {
-      console.error(
-        'Supabase startup sync skipped (check SUPABASE_URL, secret key, and schema.sql):',
-        err instanceof Error ? err.message : err,
-      );
-    }
+      ensureAdminAccount();
+    })();
   }
-  ensureAdminAccount();
+  return readyPromise;
+}
+
+async function startServer() {
+  await ensureServerReady();
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -1311,7 +1322,11 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
+
+export default app;

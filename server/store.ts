@@ -43,7 +43,8 @@ export interface DatabaseState {
   files: StoredFileMeta[];
 }
 
-export const DATA_DIR = path.resolve(process.cwd(), 'data');
+const BASE_DATA_ROOT = process.env.VERCEL ? '/tmp/wavora' : process.cwd();
+export const DATA_DIR = path.resolve(BASE_DATA_ROOT, 'data');
 export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const DB_PATH = path.join(DATA_DIR, 'db.json');
 
