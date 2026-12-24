@@ -1,0 +1,523 @@
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { DatabaseState, StoredFileMeta, StoredUser } from './store.ts';
+import type {
+  ArtistProfile,
+  BroadcastMessage,
+  LabelRecord,
+  OACRequest,
+  PayoutRequest,
+  ReleaseRecord,
+  RoyaltyStatement,
+  SupportTicket,
+} from '../src/types.ts';
+
+function getSupabaseEnv() {
+  const url = (process.env.SUPABASE_URL || '').trim();
+  const key = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    ''
+  ).trim();
+  return { url, key };
+}
+
+let supabaseClient: SupabaseClient | null = null;
+let supabaseInitKey = '';
+
+export function isSupabaseConfigured(): boolean {
+  const { url, key } = getSupabaseEnv();
+  return Boolean(url && key);
+}
+
+export function getSupabase(): SupabaseClient | null {
+  const { url, key } = getSupabaseEnv();
+  if (!url || !key) return null;
+  const sig = `${url}:${key.length}`;
+  if (!supabaseClient || supabaseInitKey !== sig) {
+    supabaseClient = createClient(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    supabaseInitKey = sig;
+  }
+  return supabaseClient;
+}
+
+export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+
+  const [
+    usersRes,
+    labelsRes,
+    artistsRes,
+    releasesRes,
+    statementsRes,
+    payoutsRes,
+    ticketsRes,
+    oacRes,
+    broadcastsRes,
+    filesRes,
+  ] = await Promise.all([
+    sb.from('wavora_users').select('*'),
+    sb.from('wavora_labels').select('*'),
+    sb.from('wavora_artists').select('*'),
+    sb.from('wavora_releases').select('*'),
+    sb.from('wavora_statements').select('*'),
+    sb.from('wavora_payouts').select('*'),
+    sb.from('wavora_tickets').select('*'),
+    sb.from('wavora_oac_requests').select('*'),
+    sb.from('wavora_broadcasts').select('*'),
+    sb.from('wavora_files').select('*'),
+  ]);
+
+  const firstError =
+    usersRes.error ||
+    labelsRes.error ||
+    artistsRes.error ||
+    releasesRes.error ||
+    statementsRes.error ||
+    payoutsRes.error ||
+    ticketsRes.error ||
+    oacRes.error ||
+    broadcastsRes.error ||
+    filesRes.error;
+
+  if (firstError) {
+    throw new Error(`Supabase read error: ${firstError.message}`);
+  }
+
+  const users: StoredUser[] = (usersRes.data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    email: String(r.email),
+    name: String(r.name),
+    stageName: String(r.stage_name),
+    role: r.role === 'admin' ? 'admin' : 'artist',
+    plan: 'Free',
+    status: (r.status as StoredUser['status']) || 'pending',
+    planStartDate: String(r.plan_start_date),
+    planEndDate: String(r.plan_end_date),
+    authorizedCLines: Array.isArray(r.authorized_c_lines) ? (r.authorized_c_lines as string[]) : [],
+    authorizedPLines: Array.isArray(r.authorized_p_lines) ? (r.authorized_p_lines as string[]) : [],
+    payoutDetails: (r.payout_details as StoredUser['payoutDetails']) || {
+      preferredMethod: 'UPI',
+      upiId: '',
+      bankName: '',
+      accountNumber: '',
+      ifscCode: '',
+      accountHolderName: String(r.name),
+    },
+    passwordHash: String(r.password_hash),
+    createdAt: String(r.created_at),
+  }));
+
+  const labels: LabelRecord[] = (labelsRes.data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    userId: r.user_id ? String(r.user_id) : null,
+    name: String(r.name),
+    ownerName: String(r.owner_name),
+    isGlobal: Boolean(r.is_global),
+    createdAt: String(r.created_at),
+  }));
+
+  const artists: ArtistProfile[] = (artistsRes.data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    name: String(r.name),
+    spotifyUrl: String(r.spotify_url || ''),
+    appleMusicUrl: String(r.apple_music_url || ''),
+    instagramUrl: String(r.instagram_url || ''),
+    defaultCLine: String(r.default_c_line || ''),
+    defaultPLine: String(r.default_p_line || ''),
+    createdAt: String(r.created_at),
+  }));
+
+  const releases: ReleaseRecord[] = (releasesRes.data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    artistEmail: String(r.artist_email),
+    releaseName: String(r.release_name),
+    releaseType: (r.release_type as ReleaseRecord['releaseType']) || 'Single',
+    mainArtist: String(r.main_artist),
+    featuredArtists: String(r.featured_artists || ''),
+    otherArtists: String(r.other_artists || ''),
+    language: String(r.language),
+    contentType: (r.content_type as ReleaseRecord['contentType']) || 'Original',
+    primaryGenre: String(r.primary_genre),
+    subGenre: String(r.sub_genre || ''),
+    labelName: String(r.label_name || 'Damn Studios'),
+    upc: String(r.upc || ''),
+    contentId: Boolean(r.content_id),
+    cLine: String(r.c_line),
+    pLine: String(r.p_line),
+    releaseDate: String(r.release_date),
+    coverArtUrl: String(r.cover_art_url || '').startsWith('/api/art/') ? '' : String(r.cover_art_url || ''),
+    pitchingNote: String(r.pitching_note || ''),
+    tracks: Array.isArray(r.tracks) ? (r.tracks as ReleaseRecord['tracks']) : [],
+    status: (r.status as ReleaseRecord['status']) || 'Submitted',
+    reviewerFeedback: String(r.reviewer_feedback || ''),
+    submittedAt: String(r.submitted_at),
+    updatedAt: String(r.updated_at),
+  }));
+
+  const statements: RoyaltyStatement[] = (statementsRes.data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    releaseId: String(r.release_id || ''),
+    releaseName: String(r.release_name),
+    month: String(r.month),
+    currency: r.currency === 'USD' ? 'USD' : 'INR',
+    amount: Number(r.amount || 0),
+    note: String(r.note || ''),
+    createdAt: String(r.created_at),
+  }));
+
+  const payouts: PayoutRequest[] = (payoutsRes.data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    artistName: String(r.artist_name),
+    artistEmail: String(r.artist_email),
+    method: r.method === 'Bank Transfer' ? 'Bank Transfer' : 'UPI',
+    currency: r.currency === 'USD' ? 'USD' : 'INR',
+    amount: Number(r.amount || 0),
+    details: r.details as PayoutRequest['details'],
+    status: (r.status as PayoutRequest['status']) || 'Pending',
+    adminRemark: String(r.admin_remark || ''),
+    transactionId: String(r.transaction_id || ''),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
+
+  const tickets: SupportTicket[] = (ticketsRes.data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    artistName: String(r.artist_name),
+    artistEmail: String(r.artist_email),
+    subject: String(r.subject),
+    category: String(r.category),
+    message: String(r.message),
+    status: r.status === 'Resolved' ? 'Resolved' : 'Pending',
+    adminReply: String(r.admin_reply || ''),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
+
+  const oacRequests: OACRequest[] = (oacRes.data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    artistName: String(r.artist_name),
+    legalName: String(r.legal_name),
+    spotifyUrl: String(r.spotify_url),
+    youtubeUrl: String(r.youtube_url),
+    status: (r.status as OACRequest['status']) || 'Pending',
+    adminNote: String(r.admin_note || ''),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
+
+  const broadcasts: BroadcastMessage[] = (broadcastsRes.data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    title: String(r.title),
+    message: String(r.message),
+    severity: (r.severity as BroadcastMessage['severity']) || 'Info',
+    targetUserId: r.target_user_id ? String(r.target_user_id) : null,
+    targetName: String(r.target_name),
+    createdBy: String(r.created_by),
+    createdAt: String(r.created_at),
+  }));
+
+  const files: StoredFileMeta[] = (filesRes.data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    originalName: String(r.original_name),
+    mimeType: String(r.mime_type),
+    diskName: String(r.storage_key),
+    size: Number(r.size || 0),
+    uploadedBy: String(r.uploaded_by),
+    createdAt: String(r.created_at),
+    provider: r.storage_provider === 'r2' ? 'r2' : 'local',
+  }));
+
+  return {
+    users,
+    labels,
+    artists,
+    releases,
+    statements,
+    payouts,
+    tickets,
+    oacRequests,
+    broadcasts,
+    files,
+  };
+}
+
+export async function pushDatabaseToSupabase(db: DatabaseState): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+
+  if (db.users.length > 0) {
+    await sb.from('wavora_users').upsert(
+      db.users.map((u) => ({
+        id: u.id,
+        email: u.email,
+        name: u.name,
+        stage_name: u.stageName,
+        role: u.role,
+        plan: 'Free',
+        status: u.status,
+        plan_start_date: u.planStartDate,
+        plan_end_date: u.planEndDate,
+        authorized_c_lines: u.authorizedCLines,
+        authorized_p_lines: u.authorizedPLines,
+        payout_details: u.payoutDetails,
+        password_hash: u.passwordHash,
+        created_at: u.createdAt,
+      })),
+    );
+  }
+
+  if (db.labels.length > 0) {
+    await sb.from('wavora_labels').upsert(
+      db.labels.map((l) => ({
+        id: l.id,
+        user_id: l.userId,
+        name: l.name,
+        owner_name: l.ownerName,
+        is_global: l.isGlobal,
+        created_at: l.createdAt,
+      })),
+    );
+  }
+
+  if (db.artists.length > 0) {
+    await sb.from('wavora_artists').upsert(
+      db.artists.map((a) => ({
+        id: a.id,
+        user_id: a.userId,
+        name: a.name,
+        spotify_url: a.spotifyUrl,
+        apple_music_url: a.appleMusicUrl,
+        instagram_url: a.instagramUrl,
+        default_c_line: a.defaultCLine,
+        default_p_line: a.defaultPLine,
+        created_at: a.createdAt,
+      })),
+    );
+  }
+
+  if (db.releases.length > 0) {
+    await sb.from('wavora_releases').upsert(
+      db.releases.map((r) => ({
+        id: r.id,
+        user_id: r.userId,
+        artist_email: r.artistEmail,
+        release_name: r.releaseName,
+        release_type: r.releaseType,
+        main_artist: r.mainArtist,
+        featured_artists: r.featuredArtists,
+        other_artists: r.otherArtists,
+        language: r.language,
+        content_type: r.contentType,
+        primary_genre: r.primaryGenre,
+        sub_genre: r.subGenre,
+        label_name: r.labelName,
+        upc: r.upc,
+        content_id: r.contentId,
+        c_line: r.cLine,
+        p_line: r.pLine,
+        release_date: r.releaseDate,
+        cover_art_url: r.coverArtUrl,
+        pitching_note: r.pitchingNote,
+        tracks: r.tracks,
+        status: r.status,
+        reviewer_feedback: r.reviewerFeedback,
+        submitted_at: r.submittedAt,
+        updated_at: r.updatedAt,
+      })),
+    );
+  }
+
+  if (db.statements.length > 0) {
+    await sb.from('wavora_statements').upsert(
+      db.statements.map((s) => ({
+        id: s.id,
+        user_id: s.userId,
+        release_id: s.releaseId,
+        release_name: s.releaseName,
+        month: s.month,
+        currency: s.currency,
+        amount: s.amount,
+        note: s.note,
+        created_at: s.createdAt,
+      })),
+    );
+  }
+
+  if (db.payouts.length > 0) {
+    await sb.from('wavora_payouts').upsert(
+      db.payouts.map((p) => ({
+        id: p.id,
+        user_id: p.userId,
+        artist_name: p.artistName,
+        artist_email: p.artistEmail,
+        method: p.method,
+        currency: p.currency,
+        amount: p.amount,
+        details: p.details,
+        status: p.status,
+        admin_remark: p.adminRemark,
+        transaction_id: p.transactionId,
+        created_at: p.createdAt,
+        updated_at: p.updatedAt,
+      })),
+    );
+  }
+
+  if (db.tickets.length > 0) {
+    await sb.from('wavora_tickets').upsert(
+      db.tickets.map((t) => ({
+        id: t.id,
+        user_id: t.userId,
+        artist_name: t.artistName,
+        artist_email: t.artistEmail,
+        subject: t.subject,
+        category: t.category,
+        message: t.message,
+        status: t.status,
+        admin_reply: t.adminReply,
+        created_at: t.createdAt,
+        updated_at: t.updatedAt,
+      })),
+    );
+  }
+
+  if (db.oacRequests.length > 0) {
+    await sb.from('wavora_oac_requests').upsert(
+      db.oacRequests.map((o) => ({
+        id: o.id,
+        user_id: o.userId,
+        artist_name: o.artistName,
+        legal_name: o.legalName,
+        spotify_url: o.spotifyUrl,
+        youtube_url: o.youtubeUrl,
+        status: o.status,
+        admin_note: o.adminNote,
+        created_at: o.createdAt,
+        updated_at: o.updatedAt,
+      })),
+    );
+  }
+
+  if (db.broadcasts.length > 0) {
+    await sb.from('wavora_broadcasts').upsert(
+      db.broadcasts.map((b) => ({
+        id: b.id,
+        title: b.title,
+        message: b.message,
+        severity: b.severity,
+        target_user_id: b.targetUserId,
+        target_name: b.targetName,
+        created_by: b.createdBy,
+        created_at: b.createdAt,
+      })),
+    );
+  }
+
+  if (db.files.length > 0) {
+    await sb.from('wavora_files').upsert(
+      db.files.map((f) => ({
+        id: f.id,
+        original_name: f.originalName,
+        mime_type: f.mimeType,
+        storage_key: f.diskName,
+        storage_provider: f.provider || 'local',
+        size: f.size,
+        uploaded_by: f.uploadedBy,
+        created_at: f.createdAt,
+      })),
+    );
+  }
+}
+
+export async function deleteRowFromSupabase(table: string, id: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  await sb.from(table).delete().eq('id', id);
+}
+
+// ------------------------------------------------------------
+// Cloudflare R2 (S3-compatible Object Storage)
+// ------------------------------------------------------------
+function getR2Env() {
+  return {
+    accountId: (process.env.R2_ACCOUNT_ID || '').trim(),
+    accessKeyId: (process.env.R2_ACCESS_KEY_ID || '').trim(),
+    secretAccessKey: (process.env.R2_SECRET_ACCESS_KEY || '').trim(),
+    bucket: (process.env.R2_BUCKET_NAME || '').trim(),
+    publicUrl: (process.env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, ''),
+  };
+}
+
+export function isR2Configured(): boolean {
+  const r2 = getR2Env();
+  return Boolean(r2.accountId && r2.accessKeyId && r2.secretAccessKey && r2.bucket);
+}
+
+let s3Client: S3Client | null = null;
+
+function getR2Client(): S3Client | null {
+  const r2 = getR2Env();
+  if (!isR2Configured()) return null;
+  if (!s3Client) {
+    s3Client = new S3Client({
+      region: 'auto',
+      endpoint: `https://${r2.accountId}.r2.cloudflarestorage.com`,
+      credentials: {
+        accessKeyId: r2.accessKeyId,
+        secretAccessKey: r2.secretAccessKey,
+      },
+    });
+  }
+  return s3Client;
+}
+
+export async function uploadBufferToR2(
+  key: string,
+  buffer: Buffer,
+  contentType: string,
+): Promise<string> {
+  const client = getR2Client();
+  const r2 = getR2Env();
+  if (!client) {
+    throw new Error('Cloudflare R2 is not configured.');
+  }
+  await client.send(
+    new PutObjectCommand({
+      Bucket: r2.bucket,
+      Key: key,
+      Body: buffer,
+      ContentType: contentType,
+    }),
+  );
+  return r2.publicUrl ? `${r2.publicUrl}/${key}` : '';
+}
+
+export async function getR2SignedDownloadUrl(
+  key: string,
+  downloadName?: string,
+): Promise<string> {
+  const client = getR2Client();
+  const r2 = getR2Env();
+  if (!client) {
+    throw new Error('Cloudflare R2 is not configured.');
+  }
+  const command = new GetObjectCommand({
+    Bucket: r2.bucket,
+    Key: key,
+    ...(downloadName
+      ? { ResponseContentDisposition: `attachment; filename="${downloadName}"` }
+      : {}),
+  });
+  return getSignedUrl(client, command, { expiresIn: 3600 });
+}

@@ -1,0 +1,231 @@
+import { useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Disc3, Image as ImageIcon, Search } from 'lucide-react';
+import { formatDate } from '../lib/format';
+import type { ReleaseRecord, ReleaseStatus } from '../types';
+import { CoverArt, EmptyState, StatusBadge } from './ui';
+
+const STATUS_FILTERS: Array<'All' | ReleaseStatus> = [
+  'All',
+  'Submitted',
+  'Approved',
+  'Live',
+  'Rejected',
+];
+
+export function CatalogueView({
+  releases,
+  onOpenPoster,
+  onGoNewRelease,
+}: {
+  releases: ReleaseRecord[];
+  onOpenPoster: (release: ReleaseRecord) => void;
+  onGoNewRelease: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'All' | ReleaseStatus>('All');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return releases.filter((r) => {
+      if (statusFilter !== 'All' && r.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        r.releaseName.toLowerCase().includes(q) ||
+        r.mainArtist.toLowerCase().includes(q) ||
+        r.labelName.toLowerCase().includes(q) ||
+        r.upc.toLowerCase().includes(q) ||
+        r.tracks.some((t) => t.trackName.toLowerCase().includes(q) || t.isrc.toLowerCase().includes(q))
+      );
+    });
+  }, [releases, query, statusFilter]);
+
+  return (
+    <div className="space-y-6">
+      {/* Toolbar */}
+      <div className="yume-card rounded-[26px] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="relative flex-1 max-w-md">
+          <Search className="w-4 h-4 text-[#a198ac]/60 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search releases, artists, labels, ISRC..."
+            className="w-full yume-input rounded-full pl-10 pr-4 py-2.5 text-sm"
+          />
+        </div>
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+          {STATUS_FILTERS.map((status) => (
+            <button
+              key={status}
+              type="button"
+              onClick={() => setStatusFilter(status)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                statusFilter === status
+                  ? 'bg-[#cfa7b8] text-[#16141d]'
+                  : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]'
+              }`}
+            >
+              {status}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {filtered.length === 0 ? (
+        <EmptyState
+          icon={<Disc3 className="w-6 h-6" />}
+          title={releases.length === 0 ? 'Your catalogue is empty' : 'No matching releases'}
+          description={
+            releases.length === 0
+              ? 'Submit your first single, EP, or album to start distributing on the Free plan.'
+              : 'Try adjusting your search keywords or clearing the status filter.'
+          }
+          action={
+            releases.length === 0 ? (
+              <button
+                type="button"
+                onClick={onGoNewRelease}
+                className="yume-cta rounded-full px-5 py-2.5 text-xs font-bold cursor-pointer"
+              >
+                Distribute New Track
+              </button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <div className="space-y-4">
+          {filtered.map((rel) => {
+            const expanded = expandedId === rel.id;
+            return (
+              <article key={rel.id} className="yume-panel rounded-[28px] overflow-hidden">
+                <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-4 min-w-0">
+                    <CoverArt src={rel.coverArtUrl} alt={rel.releaseName} className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl" />
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-display text-lg font-bold text-[#e4dfe9] truncate">
+                          {rel.releaseName}
+                        </h3>
+                        <StatusBadge status={rel.status} />
+                      </div>
+                      <p className="text-sm text-[#cfa7b8] truncate">
+                        {rel.mainArtist}
+                        {rel.featuredArtists ? ` feat. ${rel.featuredArtists}` : ''}
+                      </p>
+                      <p className="text-xs text-[#a198ac] font-tabular">
+                        {rel.releaseType} · {rel.tracks.length} track{rel.tracks.length === 1 ? '' : 's'} · {rel.labelName} · Release {formatDate(rel.releaseDate)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onOpenPoster(rel)}
+                      className="yume-cta rounded-full px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>Releasing Soon Poster</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(expanded ? null : rel.id)}
+                      className="rounded-full px-3.5 py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 border border-white/12 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>Details</span>
+                      {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                {expanded && (
+                  <div className="px-5 sm:px-6 pb-6 pt-4 border-t border-white/10 space-y-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+                      <div>
+                        <p className="text-[#a198ac]">Genre</p>
+                        <p className="mt-0.5 font-semibold text-[#e4dfe9]">
+                          {rel.primaryGenre}{rel.subGenre ? ` / ${rel.subGenre}` : ''}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[#a198ac]">Language / Type</p>
+                        <p className="mt-0.5 font-semibold text-[#e4dfe9]">
+                          {rel.language} · {rel.contentType}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[#a198ac]">UPC</p>
+                        <p className="mt-0.5 font-mono text-[#c4d1ca] font-tabular">
+                          {rel.upc || 'Pending assignment'}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[#a198ac]">Content ID</p>
+                        <p className="mt-0.5 font-semibold text-[#e4dfe9]">
+                          {rel.contentId ? 'Enabled' : 'Disabled'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="rounded-xl bg-[#14121b]/55 border border-white/10 px-3.5 py-2.5">
+                        <span className="text-[#cfa7b8] font-semibold">C-Line:</span>{' '}
+                        <span className="text-[#e4dfe9]">{rel.cLine}</span>
+                      </div>
+                      <div className="rounded-xl bg-[#14121b]/55 border border-white/10 px-3.5 py-2.5">
+                        <span className="text-[#c4d1ca] font-semibold">P-Line:</span>{' '}
+                        <span className="text-[#e4dfe9]">{rel.pLine}</span>
+                      </div>
+                    </div>
+
+                    {rel.reviewerFeedback && (
+                      <div className="rounded-2xl bg-[#4b3f5e]/24 border border-[#b1a2c9]/30 px-4 py-3 text-xs">
+                        <p className="font-semibold text-[#cfa7b8]">Reviewer Feedback</p>
+                        <p className="mt-1 text-[#e4dfe9] leading-relaxed">{rel.reviewerFeedback}</p>
+                      </div>
+                    )}
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-white/10 text-[#a198ac]">
+                            <th className="py-2 pr-3 font-medium">#</th>
+                            <th className="py-2 pr-3 font-medium">Track</th>
+                            <th className="py-2 pr-3 font-medium">ISRC</th>
+                            <th className="py-2 pr-3 font-medium">Credits</th>
+                            <th className="py-2 font-medium text-right">Explicit</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/6">
+                          {rel.tracks.map((t, i) => (
+                            <tr key={t.id}>
+                              <td className="py-2.5 pr-3 text-[#a198ac] font-tabular">{i + 1}</td>
+                              <td className="py-2.5 pr-3 font-semibold text-[#e4dfe9]">
+                                {t.trackName}
+                                {t.featuredArtists && (
+                                  <span className="font-normal text-[#a198ac]"> (feat. {t.featuredArtists})</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 pr-3 font-mono text-[#c4d1ca] font-tabular">{t.isrc}</td>
+                              <td className="py-2.5 pr-3 text-[#a198ac]">
+                                {[t.producer && `Prod. ${t.producer}`, t.lyricist && `Lyrics ${t.lyricist}`]
+                                  .filter(Boolean)
+                                  .join(' · ') || '—'}
+                              </td>
+                              <td className="py-2.5 text-right text-[#e4dfe9]">{t.explicit ? 'Yes' : 'No'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

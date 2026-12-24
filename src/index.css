@@ -1,0 +1,140 @@
+@import "tailwindcss";
+
+@theme {
+  --color-dusk: #16141d;
+  --color-dusk-deep: #110f17;
+  --color-dusk-surface: #1f1c28;
+  --color-plum: #5d4f73;
+  --color-plum-soft: #3c334b;
+  --color-blush: #cfa7b8;
+  --color-peach: #d4c0b4;
+  --color-pearl: #e4dfe9;
+  --color-pearl-muted: #9e96aa;
+  --color-lavender: #b4a4cc;
+
+  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    background-color: #16141d;
+    color: #e4dfe9;
+    font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: #16141d;
+    background-image:
+      radial-gradient(ellipse 70% 50% at 75% 15%, rgba(93, 79, 115, 0.14) 0%, rgba(22, 20, 29, 0) 70%),
+      radial-gradient(ellipse 55% 45% at 15% 88%, rgba(130, 102, 120, 0.08) 0%, rgba(22, 20, 29, 0) 70%);
+    background-attachment: fixed;
+    color: #e4dfe9;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: "Bricolage Grotesque", system-ui, sans-serif;
+  }
+
+  input, select, textarea {
+    color-scheme: dark;
+  }
+}
+
+@layer utilities {
+  .font-tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .yume-panel {
+    background: #1e1b27;
+    border: 1px solid rgba(228, 223, 233, 0.08);
+    box-shadow: 0 12px 32px -20px rgba(6, 4, 12, 0.65);
+  }
+
+  .yume-card {
+    background: #231f2e;
+    border: 1px solid rgba(228, 223, 233, 0.07);
+    box-shadow: 0 10px 24px -18px rgba(6, 4, 12, 0.55);
+  }
+
+  .yume-topbar {
+    background: rgba(30, 27, 39, 0.90);
+    border: 1px solid rgba(228, 223, 233, 0.09);
+    box-shadow: 0 8px 24px -16px rgba(6, 4, 12, 0.6);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .yume-cta {
+    background: #cfa7b8;
+    color: #16141d;
+    box-shadow: 0 4px 14px -6px rgba(10, 8, 18, 0.55);
+    transition: transform 150ms ease, background-color 150ms ease, filter 150ms ease;
+  }
+
+  .yume-cta:hover:not(:disabled) {
+    transform: translateY(-1px);
+    background: #d8b5c4;
+  }
+
+  .yume-cta:active:not(:disabled) {
+    transform: translateY(0px) scale(0.99);
+  }
+
+  .yume-input {
+    background: #14121b;
+    border: 1px solid rgba(228, 223, 233, 0.11);
+    color: #e4dfe9;
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+  }
+
+  .yume-input:focus {
+    outline: none;
+    border-color: rgba(207, 167, 184, 0.52);
+    background: #171420;
+    box-shadow: 0 0 0 3px rgba(207, 167, 184, 0.12);
+  }
+
+  .yume-input::placeholder {
+    color: rgba(158, 150, 170, 0.55);
+  }
+
+  .yume-progress-track {
+    background: rgba(228, 223, 233, 0.10);
+  }
+
+  .yume-progress-fill {
+    background: linear-gradient(90deg, #b89eb2 0%, #cfa7b8 100%);
+  }
+
+  .yume-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .yume-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .yume-scroll::-webkit-scrollbar-thumb {
+    background: rgba(158, 150, 170, 0.22);
+    border-radius: 999px;
+  }
+
+  .yume-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgba(207, 167, 184, 0.38);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

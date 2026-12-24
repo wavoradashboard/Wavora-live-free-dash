@@ -1,0 +1,1317 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
+import { z } from 'zod';
+import {
+  ADMIN_EMAILS,
+  generateISRC,
+  getSessionSecret,
+  hashPassword,
+  makeId,
+  readDb,
+  sanitizeUser,
+  setCachedDb,
+  UPLOADS_DIR,
+  verifyPassword,
+  writeDb,
+  type StoredUser,
+} from './server/store.ts';
+import {
+  deleteRowFromSupabase,
+  getR2SignedDownloadUrl,
+  isR2Configured,
+  isSupabaseConfigured,
+  loadDatabaseFromSupabase,
+  pushDatabaseToSupabase,
+  uploadBufferToR2,
+} from './server/cloud.ts';
+import type {
+  ArtistProfile,
+  BroadcastMessage,
+  LabelRecord,
+  OACRequest,
+  PayoutRequest,
+  ReleaseRecord,
+  RoyaltyStatement,
+  SupportTicket,
+  TrackItem,
+} from './src/types.ts';
+
+dotenv.config();
+
+const PORT = Number(process.env.PORT || 3000);
+const SESSION_SECRET = getSessionSecret();
+
+function signToken(userId: string): string {
+  const payload = Buffer.from(
+    JSON.stringify({ uid: userId, exp: Date.now() + 1000 * 60 * 60 * 24 * 14 }),
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyToken(token: string): string | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return null;
+  const expected = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      uid?: string;
+      exp?: number;
+    };
+    if (!parsed.uid || !parsed.exp || parsed.exp < Date.now()) return null;
+    return parsed.uid;
+  } catch {
+    return null;
+  }
+}
+
+interface AuthedRequest extends Request {
+  currentUser?: StoredUser;
+}
+
+function getBearerUser(req: Request): StoredUser | null {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  const uid = verifyToken(token);
+  if (!uid) return null;
+  const db = readDb();
+  return db.users.find((u) => u.id === uid) ?? null;
+}
+
+function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  const user = getBearerUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Please sign in to access your dashboard.' });
+    return;
+  }
+  req.currentUser = user;
+  next();
+}
+
+function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+  const user = getBearerUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Please sign in to access this workspace.' });
+    return;
+  }
+  if (user.role !== 'admin') {
+    res.status(403).json({ error: 'Administrator access required.' });
+    return;
+  }
+  req.currentUser = user;
+  next();
+}
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    cb(null, UPLOADS_DIR);
+  },
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').replace(/[^a-zA-Z0-9.]/g, '').slice(0, 10);
+    cb(null, `${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`);
+  },
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 80 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowed = [
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+      'audio/wav',
+      'audio/x-wav',
+      'audio/wave',
+      'audio/mpeg',
+      'audio/mp3',
+      'audio/flac',
+    ];
+    if (allowed.includes(file.mimetype) || /\.(png|jpe?g|webp|wav|mp3|flac)$/i.test(file.originalname)) {
+      cb(null, true);
+      return;
+    }
+    cb(new Error('Unsupported file type. Upload PNG/JPG/WEBP artwork or WAV/MP3/FLAC audio.'));
+  },
+});
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '5mb' }));
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    supabaseConfigured: isSupabaseConfigured(),
+    r2Configured: isR2Configured(),
+  });
+});
+
+// Serve uploaded cover art & audio masters safely (Cloudflare R2 or confined local disk)
+app.get('/api/files/:fileId', async (req, res) => {
+  const db = readDb();
+  const meta = db.files.find((f) => f.id === req.params.fileId);
+  if (!meta) {
+    res.status(404).json({ error: 'File not found.' });
+    return;
+  }
+  const cleanName = meta.originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
+  if (meta.provider === 'r2' && isR2Configured()) {
+    try {
+      const signed = await getR2SignedDownloadUrl(
+        meta.diskName,
+        req.query.download === '1' ? cleanName : undefined,
+      );
+      res.redirect(302, signed);
+      return;
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to fetch file from R2.' });
+      return;
+    }
+  }
+  const baseDir = path.resolve(UPLOADS_DIR);
+  const safePath = path.resolve(baseDir, path.basename(meta.diskName));
+  if (!safePath.startsWith(baseDir + path.sep) || !fs.existsSync(safePath)) {
+    res.status(404).json({ error: 'File missing on disk.' });
+    return;
+  }
+  res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (req.query.download === '1') {
+    res.setHeader('Content-Disposition', `attachment; filename="${cleanName}"`);
+  }
+  res.sendFile(safePath);
+});
+
+// File upload endpoint (uses Cloudflare R2 when configured, local disk fallback otherwise)
+app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
+  upload.single('file')(req, res, async (err: unknown) => {
+    if (err) {
+      const message = err instanceof Error ? err.message : 'Upload failed.';
+      res.status(400).json({ error: message });
+      return;
+    }
+    if (!req.file || !req.currentUser) {
+      res.status(400).json({ error: 'No file received.' });
+      return;
+    }
+    const db = readDb();
+    const id = makeId('file');
+    let provider: 'local' | 'r2' = 'local';
+    let storageKey = req.file.filename;
+    let publicUrl = `/api/files/${id}`;
+
+    if (isR2Configured()) {
+      const localPath = path.resolve(UPLOADS_DIR, path.basename(req.file.filename));
+      try {
+        const buffer = fs.readFileSync(localPath);
+        const ext = path.extname(req.file.originalname || '').replace(/[^a-zA-Z0-9.]/g, '').slice(0, 10);
+        storageKey = `uploads/${req.currentUser.id}/${id}${ext}`;
+        const directUrl = await uploadBufferToR2(
+          storageKey,
+          buffer,
+          req.file.mimetype || 'application/octet-stream',
+        );
+        provider = 'r2';
+        if (directUrl) publicUrl = directUrl;
+      } catch (r2Err) {
+        res.status(502).json({
+          error: r2Err instanceof Error ? r2Err.message : 'Cloudflare R2 upload failed.',
+        });
+        return;
+      } finally {
+        if (fs.existsSync(localPath)) {
+          fs.unlinkSync(localPath);
+        }
+      }
+    }
+
+    db.files.push({
+      id,
+      originalName: req.file.originalname,
+      mimeType: req.file.mimetype,
+      diskName: storageKey,
+      size: req.file.size,
+      uploadedBy: req.currentUser.id,
+      createdAt: new Date().toISOString(),
+      provider,
+    });
+    writeDb(db);
+    res.json({
+      id,
+      url: publicUrl,
+      downloadUrl: `/api/files/${id}?download=1`,
+      name: req.file.originalname,
+      size: req.file.size,
+      mimeType: req.file.mimetype,
+      provider,
+    });
+  });
+});
+
+// Auth routes
+const flexibleEmail = z
+  .string()
+  .trim()
+  .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Enter a valid email address.');
+
+const loginSchema = z.object({
+  email: flexibleEmail,
+  password: z.string().min(1, 'Enter your password.'),
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const parsed = loginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid credentials.' });
+    return;
+  }
+  const email = parsed.data.email.trim().toLowerCase();
+  const db = readDb();
+  const user = db.users.find((u) => u.email.toLowerCase() === email);
+  if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
+    res.status(401).json({ error: 'Email or password does not match our records.' });
+    return;
+  }
+  const token = signToken(user.id);
+  res.json({ token, user: sanitizeUser(user) });
+});
+
+const registerSchema = z.object({
+  name: z.string().trim().min(2, 'Enter your full name.').max(120),
+  stageName: z.string().trim().min(2, 'Enter your artist / stage name.').max(120),
+  email: z.string().email('Enter a valid email address.'),
+  password: z.string().min(6, 'Password must be at least 6 characters.').max(128),
+});
+
+app.post('/api/auth/register', (req, res) => {
+  const parsed = registerSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Please check your details.' });
+    return;
+  }
+  const email = parsed.data.email.trim().toLowerCase();
+  const db = readDb();
+  if (db.users.some((u) => u.email.toLowerCase() === email)) {
+    res.status(409).json({ error: 'An account with that email already exists.' });
+    return;
+  }
+  const today = new Date();
+  const nextYear = new Date(today);
+  nextYear.setFullYear(today.getFullYear() + 1);
+  const isBootstrapAdmin = ADMIN_EMAILS.has(email);
+  const newUser: StoredUser = {
+    id: makeId('usr'),
+    email,
+    name: parsed.data.name,
+    stageName: parsed.data.stageName,
+    role: isBootstrapAdmin ? 'admin' : 'artist',
+    plan: 'Free',
+    status: isBootstrapAdmin ? 'approved' : 'pending',
+    planStartDate: today.toISOString().slice(0, 10),
+    planEndDate: nextYear.toISOString().slice(0, 10),
+    authorizedCLines: [],
+    authorizedPLines: [],
+    payoutDetails: {
+      preferredMethod: 'UPI',
+      upiId: '',
+      bankName: '',
+      accountNumber: '',
+      ifscCode: '',
+      accountHolderName: parsed.data.name,
+    },
+    createdAt: today.toISOString(),
+    passwordHash: hashPassword(parsed.data.password),
+  };
+  db.users.push(newUser);
+  writeDb(db);
+  const token = signToken(newUser.id);
+  res.status(201).json({ token, user: sanitizeUser(newUser) });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const user = getBearerUser(req);
+  if (!user) {
+    res.status(200).json({ user: null });
+    return;
+  }
+  res.json({ user: sanitizeUser(user) });
+});
+
+// Scoped snapshot endpoint (respects RBAC and admin impersonation)
+app.get('/api/snapshot', requireAuth, (req: AuthedRequest, res: Response) => {
+  const db = readDb();
+  const me = req.currentUser!;
+  const asUserId = typeof req.query.asUserId === 'string' ? req.query.asUserId : '';
+  const isImpersonating = me.role === 'admin' && asUserId && asUserId !== me.id;
+  const targetUser = isImpersonating
+    ? db.users.find((u) => u.id === asUserId) ?? me
+    : me;
+
+  if (me.role === 'admin' && !isImpersonating) {
+    res.json({
+      users: db.users.map(sanitizeUser),
+      releases: [...db.releases].sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
+      artists: db.artists,
+      labels: db.labels,
+      statements: [...db.statements].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      payouts: [...db.payouts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      tickets: [...db.tickets].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      oacRequests: [...db.oacRequests].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      broadcasts: [...db.broadcasts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    });
+    return;
+  }
+
+  // Scoped strictly to targetUser
+  res.json({
+    users: [sanitizeUser(targetUser)],
+    releases: db.releases
+      .filter((r) => r.userId === targetUser.id)
+      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
+    artists: db.artists.filter((a) => a.userId === targetUser.id),
+    labels: db.labels.filter((l) => l.isGlobal || l.userId === targetUser.id),
+    statements: db.statements
+      .filter((s) => s.userId === targetUser.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    payouts: db.payouts
+      .filter((p) => p.userId === targetUser.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    tickets: db.tickets
+      .filter((t) => t.userId === targetUser.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    oacRequests: db.oacRequests
+      .filter((o) => o.userId === targetUser.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    broadcasts: db.broadcasts
+      .filter((b) => b.targetUserId === null || b.targetUserId === targetUser.id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+  });
+});
+
+// Helper to resolve acting user for artist endpoints (supports admin impersonation)
+function resolveEffectiveUser(req: AuthedRequest, requestedUserId?: string): StoredUser {
+  const me = req.currentUser!;
+  if (me.role === 'admin' && requestedUserId) {
+    const db = readDb();
+    const found = db.users.find((u) => u.id === requestedUserId);
+    if (found) return found;
+  }
+  return me;
+}
+
+// Profile & Payout Details update
+const profileUpdateSchema = z.object({
+  asUserId: z.string().optional(),
+  name: z.string().trim().min(1).max(120).optional(),
+  stageName: z.string().trim().min(1).max(120).optional(),
+  payoutDetails: z
+    .object({
+      preferredMethod: z.enum(['UPI', 'Bank Transfer']),
+      upiId: z.string().trim().max(120),
+      bankName: z.string().trim().max(120),
+      accountNumber: z.string().trim().max(60),
+      ifscCode: z.string().trim().max(30),
+      accountHolderName: z.string().trim().max(120),
+    })
+    .optional(),
+});
+
+app.patch('/api/profile', requireAuth, (req: AuthedRequest, res: Response) => {
+  const parsed = profileUpdateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid profile data.' });
+    return;
+  }
+  const db = readDb();
+  const effective = resolveEffectiveUser(req, parsed.data.asUserId);
+  const idx = db.users.findIndex((u) => u.id === effective.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+  if (parsed.data.name) db.users[idx].name = parsed.data.name;
+  if (parsed.data.stageName) db.users[idx].stageName = parsed.data.stageName;
+  if (parsed.data.payoutDetails) {
+    db.users[idx].payoutDetails = parsed.data.payoutDetails;
+  }
+  db.users[idx].plan = 'Free';
+  writeDb(db);
+  res.json({ user: sanitizeUser(db.users[idx]) });
+});
+
+// Releases
+const trackSchema = z.object({
+  id: z.string().optional(),
+  trackName: z.string().trim().min(1, 'Track name is required.').max(200),
+  mainArtist: z.string().trim().min(1).max(200),
+  featuredArtists: z.string().trim().max(200).default(''),
+  otherArtists: z.string().trim().max(200).default(''),
+  genre: z.string().trim().max(80).default('Pop'),
+  subGenre: z.string().trim().max(80).default(''),
+  language: z.string().trim().max(60).default('English'),
+  producer: z.string().trim().max(160).default(''),
+  lyricist: z.string().trim().max(160).default(''),
+  composer: z.string().trim().max(160).default(''),
+  isrc: z.string().trim().max(32).default(''),
+  explicit: z.boolean().default(false),
+  contentId: z.boolean().default(false),
+  lyrics: z.string().max(12000).default(''),
+  audioUrl: z.string().max(500).default(''),
+  audioFileName: z.string().max(240).default(''),
+  driveLink: z.string().max(500).default(''),
+});
+
+const releaseSchema = z.object({
+  asUserId: z.string().optional(),
+  releaseName: z.string().trim().min(1, 'Release name is required.').max(200),
+  releaseType: z.enum(['Single', 'EP', 'Album']),
+  mainArtist: z.string().trim().min(1, 'Main artist is required.').max(200),
+  featuredArtists: z.string().trim().max(200).default(''),
+  otherArtists: z.string().trim().max(200).default(''),
+  language: z.string().trim().min(1).max(60),
+  contentType: z.enum(['Original', 'Non-Exclusive', 'Licensed', 'AI Music']),
+  primaryGenre: z.string().trim().min(1).max(80),
+  subGenre: z.string().trim().max(80).default(''),
+  labelName: z.string().trim().min(1).max(140),
+  upc: z.string().trim().max(32).default(''),
+  contentId: z.boolean().default(false),
+  cLine: z.string().trim().max(200).default(''),
+  pLine: z.string().trim().max(200).default(''),
+  releaseDate: z.string().trim().min(4).max(30),
+  coverArtUrl: z.string().max(500).default(''),
+  pitchingNote: z.string().max(2000).default(''),
+  tracks: z.array(trackSchema).min(1, 'Add at least one track.').max(30),
+});
+
+app.post('/api/releases', requireAuth, (req: AuthedRequest, res: Response) => {
+  const parsed = releaseSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check release details.' });
+    return;
+  }
+  const db = readDb();
+  const actor = resolveEffectiveUser(req, parsed.data.asUserId);
+  if (actor.status !== 'approved' && req.currentUser!.role !== 'admin') {
+    res.status(403).json({ error: 'Your account must be approved before submitting releases.' });
+    return;
+  }
+
+
+  // Enforce Manage Artists roster for main artist & featured artists
+  const isGlobalAdmin = req.currentUser!.role === 'admin' && !parsed.data.asUserId;
+  const roster = isGlobalAdmin
+    ? db.artists
+    : db.artists.filter((a) => a.userId === actor.id);
+  const allowedArtistMap = new Map<string, string>();
+  for (const a of roster) {
+    const trimmed = a.name.trim();
+    if (trimmed && !allowedArtistMap.has(trimmed.toLowerCase())) {
+      allowedArtistMap.set(trimmed.toLowerCase(), trimmed);
+    }
+  }
+  if (allowedArtistMap.size === 0) {
+    res.status(400).json({
+      error: 'Add at least one artist in Manage Artists before submitting a release.',
+    });
+    return;
+  }
+
+  const resolveRosterList = (raw: string, excludeLower?: string): { value: string; invalid?: string } => {
+    const parts = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const resolved: string[] = [];
+    const seen = new Set<string>();
+    for (const part of parts) {
+      const lower = part.toLowerCase();
+      if (excludeLower && lower === excludeLower) continue;
+      const canonical = allowedArtistMap.get(lower);
+      if (!canonical) {
+        return { value: '', invalid: part };
+      }
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        resolved.push(canonical);
+      }
+    }
+    return { value: resolved.join(', ') };
+  };
+
+  const releaseMainArtist = allowedArtistMap.get(parsed.data.mainArtist.trim().toLowerCase());
+  if (!releaseMainArtist) {
+    res.status(400).json({
+      error: `"${parsed.data.mainArtist}" is not in your Manage Artists roster.`,
+    });
+    return;
+  }
+  const releaseFeatured = resolveRosterList(
+    parsed.data.featuredArtists,
+    releaseMainArtist.toLowerCase(),
+  );
+  if (releaseFeatured.invalid) {
+    res.status(400).json({
+      error: `Featured artist "${releaseFeatured.invalid}" is not in your Manage Artists roster.`,
+    });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const tracks: TrackItem[] = [];
+  for (const t of parsed.data.tracks) {
+    const rawTrackMain = t.mainArtist.trim() || releaseMainArtist;
+    const trackMainArtist = allowedArtistMap.get(rawTrackMain.toLowerCase());
+    if (!trackMainArtist) {
+      res.status(400).json({
+        error: `Track artist "${rawTrackMain}" is not in your Manage Artists roster.`,
+      });
+      return;
+    }
+    const trackFeatured = resolveRosterList(
+      t.featuredArtists,
+      trackMainArtist.toLowerCase(),
+    );
+    if (trackFeatured.invalid) {
+      res.status(400).json({
+        error: `Track featured artist "${trackFeatured.invalid}" is not in your Manage Artists roster.`,
+      });
+      return;
+    }
+    tracks.push({
+      ...t,
+      mainArtist: trackMainArtist,
+      featuredArtists: trackFeatured.value,
+      id: makeId('trk'),
+      isrc: t.isrc.trim() ? t.isrc.trim().toUpperCase() : generateISRC(),
+    });
+  }
+
+  // Enforce locked label (Damn Studios or admin-assigned labels only)
+  const allowedLabels = db.labels.filter(
+    (l) => l.isGlobal || l.userId === actor.id,
+  );
+  const requestedLabel = parsed.data.labelName.trim();
+  const matchedLabel = allowedLabels.find(
+    (l) => l.name.toLowerCase() === requestedLabel.toLowerCase(),
+  );
+  const finalLabelName = matchedLabel ? matchedLabel.name : 'Damn Studios';
+
+  const copyrightYear = new Date().getFullYear();
+  const lockedCLine = `© ${copyrightYear} ${finalLabelName}`;
+  const lockedPLine = `℗ ${copyrightYear} ${finalLabelName}`;
+
+  const record: ReleaseRecord = {
+    id: makeId('rel'),
+    userId: actor.id,
+    artistEmail: actor.email,
+    releaseName: parsed.data.releaseName,
+    releaseType: parsed.data.releaseType,
+    mainArtist: releaseMainArtist,
+    featuredArtists: releaseFeatured.value,
+    otherArtists: parsed.data.otherArtists,
+    language: parsed.data.language,
+    contentType: parsed.data.contentType,
+    primaryGenre: parsed.data.primaryGenre,
+    subGenre: parsed.data.subGenre,
+    labelName: finalLabelName,
+    upc: parsed.data.upc,
+    contentId: parsed.data.contentId,
+    cLine: lockedCLine,
+    pLine: lockedPLine,
+    releaseDate: parsed.data.releaseDate,
+    coverArtUrl: parsed.data.coverArtUrl || '',
+    pitchingNote: parsed.data.pitchingNote,
+    tracks,
+    status: 'Submitted',
+    reviewerFeedback: '',
+    submittedAt: now,
+    updatedAt: now,
+  };
+  db.releases.unshift(record);
+  writeDb(db);
+  res.status(201).json({ release: record });
+});
+
+// Artists
+const artistSchema = z.object({
+  asUserId: z.string().optional(),
+  name: z.string().trim().min(1, 'Artist name is required.').max(140),
+  spotifyUrl: z.string().trim().max(300).default(''),
+  appleMusicUrl: z.string().trim().max(300).default(''),
+  instagramUrl: z.string().trim().max(300).default(''),
+  defaultCLine: z.string().trim().max(200).default(''),
+  defaultPLine: z.string().trim().max(200).default(''),
+});
+
+app.post('/api/artists', requireAuth, (req: AuthedRequest, res: Response) => {
+  const parsed = artistSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid artist details.' });
+    return;
+  }
+  const db = readDb();
+  const actor = resolveEffectiveUser(req, parsed.data.asUserId);
+  const record: ArtistProfile = {
+    id: makeId('art'),
+    userId: actor.id,
+    name: parsed.data.name,
+    spotifyUrl: parsed.data.spotifyUrl,
+    appleMusicUrl: parsed.data.appleMusicUrl,
+    instagramUrl: parsed.data.instagramUrl,
+    defaultCLine: parsed.data.defaultCLine,
+    defaultPLine: parsed.data.defaultPLine,
+    createdAt: new Date().toISOString(),
+  };
+  db.artists.unshift(record);
+  writeDb(db);
+  res.status(201).json({ artist: record });
+});
+
+app.patch('/api/artists/:id', requireAuth, (req: AuthedRequest, res: Response) => {
+  const parsed = artistSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid artist details.' });
+    return;
+  }
+  const db = readDb();
+  const idx = db.artists.findIndex((a) => a.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Artist profile not found.' });
+    return;
+  }
+  const me = req.currentUser!;
+  if (db.artists[idx].userId !== me.id && me.role !== 'admin') {
+    res.status(403).json({ error: 'You cannot edit this artist profile.' });
+    return;
+  }
+  db.artists[idx] = {
+    ...db.artists[idx],
+    name: parsed.data.name,
+    spotifyUrl: parsed.data.spotifyUrl,
+    appleMusicUrl: parsed.data.appleMusicUrl,
+    instagramUrl: parsed.data.instagramUrl,
+    defaultCLine: parsed.data.defaultCLine,
+    defaultPLine: parsed.data.defaultPLine,
+  };
+  writeDb(db);
+  res.json({ artist: db.artists[idx] });
+});
+
+app.delete('/api/artists/:id', requireAuth, (req: AuthedRequest, res: Response) => {
+  const db = readDb();
+  const found = db.artists.find((a) => a.id === req.params.id);
+  if (!found) {
+    res.status(404).json({ error: 'Artist profile not found.' });
+    return;
+  }
+  const me = req.currentUser!;
+  if (found.userId !== me.id && me.role !== 'admin') {
+    res.status(403).json({ error: 'Permission denied.' });
+    return;
+  }
+  db.artists = db.artists.filter((a) => a.id !== req.params.id);
+  writeDb(db);
+  if (isSupabaseConfigured()) {
+    void deleteRowFromSupabase('wavora_artists', req.params.id);
+  }
+  res.json({ ok: true });
+});
+
+// Labels (Admin-managed only; artists cannot add or delete labels)
+const labelSchema = z.object({
+  userId: z.string().nullable().optional(),
+  name: z.string().trim().min(2, 'Label name is required.').max(140),
+  ownerName: z.string().trim().max(140).optional(),
+  isGlobal: z.boolean().optional(),
+});
+
+app.post('/api/labels', requireAdmin, (req: AuthedRequest, res: Response) => {
+  const parsed = labelSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid label name.' });
+    return;
+  }
+  const db = readDb();
+  const isGlobal = parsed.data.isGlobal !== false;
+  const targetUser = !isGlobal && parsed.data.userId
+    ? db.users.find((u) => u.id === parsed.data.userId)
+    : undefined;
+  const record: LabelRecord = {
+    id: makeId('lbl'),
+    userId: isGlobal ? null : (targetUser?.id || null),
+    name: parsed.data.name,
+    ownerName: parsed.data.ownerName || (isGlobal ? 'Damn Studios' : (targetUser?.stageName || 'Admin Assigned')),
+    isGlobal,
+    createdAt: new Date().toISOString(),
+  };
+  db.labels.unshift(record);
+  writeDb(db);
+  res.status(201).json({ label: record });
+});
+
+app.delete('/api/labels/:id', requireAdmin, (req: AuthedRequest, res: Response) => {
+  const db = readDb();
+  const found = db.labels.find((l) => l.id === req.params.id);
+  if (!found) {
+    res.status(404).json({ error: 'Label not found.' });
+    return;
+  }
+  if (found.name.toLowerCase() === 'damn studios') {
+    res.status(400).json({ error: 'Damn Studios is the locked default label and cannot be removed.' });
+    return;
+  }
+  db.labels = db.labels.filter((l) => l.id !== req.params.id);
+  writeDb(db);
+  if (isSupabaseConfigured()) {
+    void deleteRowFromSupabase('wavora_labels', req.params.id);
+  }
+  res.json({ ok: true });
+});
+
+// Payout Requests
+const payoutSchema = z.object({
+  asUserId: z.string().optional(),
+  method: z.enum(['UPI', 'Bank Transfer']),
+  currency: z.enum(['INR', 'USD']),
+  amount: z.number().positive('Enter an amount greater than 0.').max(10000000),
+  details: z.object({
+    preferredMethod: z.enum(['UPI', 'Bank Transfer']),
+    upiId: z.string().trim().max(120),
+    bankName: z.string().trim().max(120),
+    accountNumber: z.string().trim().max(60),
+    ifscCode: z.string().trim().max(30),
+    accountHolderName: z.string().trim().max(120),
+  }),
+});
+
+app.post('/api/payouts', requireAuth, (req: AuthedRequest, res: Response) => {
+  const parsed = payoutSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check payout request details.' });
+    return;
+  }
+  if (parsed.data.method === 'UPI' && !parsed.data.details.upiId) {
+    res.status(400).json({ error: 'Enter your UPI ID for UPI withdrawals.' });
+    return;
+  }
+  if (
+    parsed.data.method === 'Bank Transfer' &&
+    (!parsed.data.details.bankName || !parsed.data.details.accountNumber || !parsed.data.details.ifscCode)
+  ) {
+    res.status(400).json({ error: 'Enter Bank Name, Account Number, and IFSC for bank transfers.' });
+    return;
+  }
+  const db = readDb();
+  const actor = resolveEffectiveUser(req, parsed.data.asUserId);
+  const now = new Date().toISOString();
+  const record: PayoutRequest = {
+    id: makeId('pay'),
+    userId: actor.id,
+    artistName: actor.stageName,
+    artistEmail: actor.email,
+    method: parsed.data.method,
+    currency: parsed.data.currency,
+    amount: Number(parsed.data.amount.toFixed(2)),
+    details: parsed.data.details,
+    status: 'Pending',
+    adminRemark: '',
+    transactionId: '',
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.payouts.unshift(record);
+  writeDb(db);
+  res.status(201).json({ payout: record });
+});
+
+// Support Tickets
+const ticketSchema = z.object({
+  asUserId: z.string().optional(),
+  subject: z.string().trim().min(3, 'Enter a concise subject.').max(180),
+  category: z.string().trim().min(2).max(80),
+  message: z.string().trim().min(5, 'Describe your request in more detail.').max(3000),
+});
+
+app.post('/api/tickets', requireAuth, (req: AuthedRequest, res: Response) => {
+  const parsed = ticketSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check ticket fields.' });
+    return;
+  }
+  const db = readDb();
+  const actor = resolveEffectiveUser(req, parsed.data.asUserId);
+  const now = new Date().toISOString();
+  const record: SupportTicket = {
+    id: makeId('tkt'),
+    userId: actor.id,
+    artistName: actor.stageName,
+    artistEmail: actor.email,
+    subject: parsed.data.subject,
+    category: parsed.data.category,
+    message: parsed.data.message,
+    status: 'Pending',
+    adminReply: '',
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.tickets.unshift(record);
+  writeDb(db);
+  res.status(201).json({ ticket: record });
+});
+
+// OAC Requests
+const oacSchema = z.object({
+  asUserId: z.string().optional(),
+  artistName: z.string().trim().min(1, 'Artist name is required.').max(140),
+  legalName: z.string().trim().min(2, 'Full legal name is required.').max(140),
+  spotifyUrl: z.string().trim().url('Enter a valid Spotify Artist URL.').max(300),
+  youtubeUrl: z.string().trim().url('Enter a valid YouTube Channel URL.').max(300),
+});
+
+app.post('/api/oac', requireAuth, (req: AuthedRequest, res: Response) => {
+  const parsed = oacSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check OAC URLs.' });
+    return;
+  }
+  const db = readDb();
+  const actor = resolveEffectiveUser(req, parsed.data.asUserId);
+  const now = new Date().toISOString();
+  const record: OACRequest = {
+    id: makeId('oac'),
+    userId: actor.id,
+    artistName: parsed.data.artistName,
+    legalName: parsed.data.legalName,
+    spotifyUrl: parsed.data.spotifyUrl,
+    youtubeUrl: parsed.data.youtubeUrl,
+    status: 'Pending',
+    adminNote: '',
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.oacRequests.unshift(record);
+  writeDb(db);
+  res.status(201).json({ oacRequest: record });
+});
+
+// ------------------------------------------------------------
+// ADMIN ENDPOINTS
+// ------------------------------------------------------------
+const adminReleaseDecisionSchema = z.object({
+  status: z.enum(['Submitted', 'Approved', 'Rejected', 'Live']).optional(),
+  reviewerFeedback: z.string().max(2000).optional(),
+  trackIsrcs: z.record(z.string(), z.string().max(40)).optional(),
+  upc: z.string().max(40).optional(),
+});
+
+app.patch('/api/admin/releases/:id', requireAdmin, (req, res) => {
+  const parsed = adminReleaseDecisionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid release decision payload.' });
+    return;
+  }
+  const db = readDb();
+  const idx = db.releases.findIndex((r) => r.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Release not found.' });
+    return;
+  }
+  const target = db.releases[idx];
+  if (parsed.data.status) target.status = parsed.data.status;
+  if (parsed.data.reviewerFeedback !== undefined) {
+    target.reviewerFeedback = parsed.data.reviewerFeedback;
+  }
+  if (parsed.data.upc !== undefined) {
+    target.upc = parsed.data.upc.trim();
+  }
+  if (parsed.data.trackIsrcs) {
+    target.tracks = target.tracks.map((t) =>
+      parsed.data.trackIsrcs && parsed.data.trackIsrcs[t.id] !== undefined
+        ? { ...t, isrc: parsed.data.trackIsrcs[t.id].trim().toUpperCase() }
+        : t,
+    );
+  }
+  target.updatedAt = new Date().toISOString();
+  writeDb(db);
+  res.json({ release: target });
+});
+
+// Admin: Create pre-approved Free-tier account
+const adminCreateUserSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  stageName: z.string().trim().min(2).max(120),
+  email: z.string().email(),
+  password: z.string().min(6).max(128),
+  planStartDate: z.string().trim().min(4).max(30),
+  planEndDate: z.string().trim().min(4).max(30),
+  status: z.enum(['pending', 'approved', 'rejected']).default('approved'),
+});
+
+app.post('/api/admin/users', requireAdmin, (req, res) => {
+  const parsed = adminCreateUserSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check account fields.' });
+    return;
+  }
+  const email = parsed.data.email.trim().toLowerCase();
+  const db = readDb();
+  if (db.users.some((u) => u.email.toLowerCase() === email)) {
+    res.status(409).json({ error: 'An account with this email already exists.' });
+    return;
+  }
+  const newUser: StoredUser = {
+    id: makeId('usr'),
+    email,
+    name: parsed.data.name,
+    stageName: parsed.data.stageName,
+    role: 'artist',
+    plan: 'Free',
+    status: parsed.data.status,
+    planStartDate: parsed.data.planStartDate,
+    planEndDate: parsed.data.planEndDate,
+    authorizedCLines: [],
+    authorizedPLines: [],
+    payoutDetails: {
+      preferredMethod: 'UPI',
+      upiId: '',
+      bankName: '',
+      accountNumber: '',
+      ifscCode: '',
+      accountHolderName: parsed.data.name,
+    },
+    createdAt: new Date().toISOString(),
+    passwordHash: hashPassword(parsed.data.password),
+  };
+  db.users.unshift(newUser);
+  writeDb(db);
+  res.status(201).json({ user: sanitizeUser(newUser) });
+});
+
+// Admin: Update member access / dates / C&P lines / password reset
+const adminUpdateUserSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  stageName: z.string().trim().min(1).max(120).optional(),
+  status: z.enum(['pending', 'approved', 'rejected']).optional(),
+  planStartDate: z.string().trim().max(30).optional(),
+  planEndDate: z.string().trim().max(30).optional(),
+  authorizedCLines: z.array(z.string().trim().min(1).max(200)).max(30).optional(),
+  authorizedPLines: z.array(z.string().trim().min(1).max(200)).max(30).optional(),
+  newPassword: z.string().min(6).max(128).optional(),
+});
+
+app.patch('/api/admin/users/:id', requireAdmin, (req, res) => {
+  const parsed = adminUpdateUserSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid member update.' });
+    return;
+  }
+  const db = readDb();
+  const idx = db.users.findIndex((u) => u.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Member not found.' });
+    return;
+  }
+  const u = db.users[idx];
+  if (parsed.data.name !== undefined) u.name = parsed.data.name;
+  if (parsed.data.stageName !== undefined) u.stageName = parsed.data.stageName;
+  if (parsed.data.status !== undefined) u.status = parsed.data.status;
+  if (parsed.data.planStartDate !== undefined) u.planStartDate = parsed.data.planStartDate;
+  if (parsed.data.planEndDate !== undefined) u.planEndDate = parsed.data.planEndDate;
+  if (parsed.data.authorizedCLines !== undefined) u.authorizedCLines = parsed.data.authorizedCLines;
+  if (parsed.data.authorizedPLines !== undefined) u.authorizedPLines = parsed.data.authorizedPLines;
+  if (parsed.data.newPassword) u.passwordHash = hashPassword(parsed.data.newPassword);
+  u.plan = 'Free';
+  writeDb(db);
+  res.json({ user: sanitizeUser(u) });
+});
+
+// Admin: OAC decision
+app.patch('/api/admin/oac/:id', requireAdmin, (req, res) => {
+  const parsed = z
+    .object({
+      status: z.enum(['Pending', 'Approved', 'Rejected']),
+      adminNote: z.string().max(1000).default(''),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid OAC update.' });
+    return;
+  }
+  const db = readDb();
+  const idx = db.oacRequests.findIndex((o) => o.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'OAC request not found.' });
+    return;
+  }
+  db.oacRequests[idx].status = parsed.data.status;
+  db.oacRequests[idx].adminNote = parsed.data.adminNote;
+  db.oacRequests[idx].updatedAt = new Date().toISOString();
+  writeDb(db);
+  res.json({ oacRequest: db.oacRequests[idx] });
+});
+
+// Admin: Support Ticket reply
+app.patch('/api/admin/tickets/:id', requireAdmin, (req, res) => {
+  const parsed = z
+    .object({
+      status: z.enum(['Pending', 'Resolved']),
+      adminReply: z.string().max(3000),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid ticket update.' });
+    return;
+  }
+  const db = readDb();
+  const idx = db.tickets.findIndex((t) => t.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Ticket not found.' });
+    return;
+  }
+  db.tickets[idx].status = parsed.data.status;
+  db.tickets[idx].adminReply = parsed.data.adminReply;
+  db.tickets[idx].updatedAt = new Date().toISOString();
+  writeDb(db);
+  res.json({ ticket: db.tickets[idx] });
+});
+
+// Admin: Payout decision
+app.patch('/api/admin/payouts/:id', requireAdmin, (req, res) => {
+  const parsed = z
+    .object({
+      status: z.enum(['Pending', 'Approved', 'Rejected']),
+      adminRemark: z.string().max(600).default(''),
+      transactionId: z.string().max(120).default(''),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid payout update.' });
+    return;
+  }
+  const db = readDb();
+  const idx = db.payouts.findIndex((p) => p.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Payout request not found.' });
+    return;
+  }
+  db.payouts[idx].status = parsed.data.status;
+  db.payouts[idx].adminRemark = parsed.data.adminRemark;
+  db.payouts[idx].transactionId = parsed.data.transactionId;
+  db.payouts[idx].updatedAt = new Date().toISOString();
+  writeDb(db);
+  res.json({ payout: db.payouts[idx] });
+});
+
+// Admin: Post Royalty Statement
+app.post('/api/admin/statements', requireAdmin, (req, res) => {
+  const parsed = z
+    .object({
+      userId: z.string().min(1),
+      releaseId: z.string().default(''),
+      releaseName: z.string().trim().min(1).max(200),
+      month: z.string().trim().min(4).max(20),
+      currency: z.enum(['INR', 'USD']),
+      amount: z.number().nonnegative().max(100000000),
+      note: z.string().trim().max(400).default(''),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check royalty entry fields.' });
+    return;
+  }
+  const db = readDb();
+  const record: RoyaltyStatement = {
+    id: makeId('stmt'),
+    userId: parsed.data.userId,
+    releaseId: parsed.data.releaseId,
+    releaseName: parsed.data.releaseName,
+    month: parsed.data.month,
+    currency: parsed.data.currency,
+    amount: Number(parsed.data.amount.toFixed(2)),
+    note: parsed.data.note,
+    createdAt: new Date().toISOString(),
+  };
+  db.statements.unshift(record);
+  writeDb(db);
+  res.status(201).json({ statement: record });
+});
+
+// Admin: Broadcasts
+app.post('/api/admin/broadcasts', requireAdmin, (req: AuthedRequest, res: Response) => {
+  const parsed = z
+    .object({
+      title: z.string().trim().min(2, 'Enter a headline.').max(140),
+      message: z.string().trim().min(4, 'Enter the announcement text.').max(1500),
+      severity: z.enum(['Info', 'Success', 'Warning', 'Critical']),
+      targetUserId: z.string().nullable(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check broadcast fields.' });
+    return;
+  }
+  const db = readDb();
+  let targetName = 'Everyone';
+  if (parsed.data.targetUserId) {
+    const found = db.users.find((u) => u.id === parsed.data.targetUserId);
+    if (!found) {
+      res.status(404).json({ error: 'Selected artist was not found.' });
+      return;
+    }
+    targetName = found.stageName;
+  }
+  const record: BroadcastMessage = {
+    id: makeId('brd'),
+    title: parsed.data.title,
+    message: parsed.data.message,
+    severity: parsed.data.severity,
+    targetUserId: parsed.data.targetUserId,
+    targetName,
+    createdBy: req.currentUser!.name,
+    createdAt: new Date().toISOString(),
+  };
+  db.broadcasts.unshift(record);
+  writeDb(db);
+  res.status(201).json({ broadcast: record });
+});
+
+app.delete('/api/admin/broadcasts/:id', requireAdmin, (req, res) => {
+  const db = readDb();
+  db.broadcasts = db.broadcasts.filter((b) => b.id !== req.params.id);
+  writeDb(db);
+  if (isSupabaseConfigured()) {
+    void deleteRowFromSupabase('wavora_broadcasts', req.params.id);
+  }
+  res.json({ ok: true });
+});
+
+function ensureAdminAccount() {
+  const adminEmail = (process.env.ADMIN_EMAIL || 'admin@g.g').trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD || '232323';
+  const db = readDb();
+  const existing = db.users.find((u) => u.email.toLowerCase() === adminEmail);
+  let changed = false;
+
+  if (existing) {
+    if (existing.role !== 'admin') {
+      existing.role = 'admin';
+      changed = true;
+    }
+    if (existing.status !== 'approved') {
+      existing.status = 'approved';
+      changed = true;
+    }
+    if (!verifyPassword(adminPassword, existing.passwordHash)) {
+      existing.passwordHash = hashPassword(adminPassword);
+      changed = true;
+    }
+  } else {
+    const now = new Date();
+    const end = new Date(now.getTime() + 365 * 86400_000 * 5);
+    db.users.unshift({
+      id: 'usr_admin_yume',
+      email: adminEmail,
+      name: 'WAVORA Admin',
+      stageName: 'WAVORA Admin',
+      role: 'admin',
+      plan: 'Free',
+      status: 'approved',
+      planStartDate: now.toISOString().slice(0, 10),
+      planEndDate: end.toISOString().slice(0, 10),
+      authorizedCLines: ['© 2026 WAVORA LIVE', '© 2026 Damn Studios'],
+      authorizedPLines: ['℗ 2026 WAVORA LIVE', '℗ 2026 Damn Studios'],
+      payoutDetails: {
+        preferredMethod: 'UPI',
+        upiId: '',
+        bankName: '',
+        accountNumber: '',
+        ifscCode: '',
+        accountHolderName: 'WAVORA Admin',
+      },
+      passwordHash: hashPassword(adminPassword),
+      createdAt: now.toISOString(),
+    });
+    changed = true;
+  }
+
+  // Always guarantee global Damn Studios label exists
+  if (!db.labels.some((l) => l.name.toLowerCase() === 'damn studios')) {
+    db.labels.unshift({
+      id: 'lbl_damn_studios',
+      userId: null,
+      name: 'Damn Studios',
+      ownerName: 'WAVORA LIVE Global',
+      isGlobal: true,
+      createdAt: new Date().toISOString(),
+    });
+    changed = true;
+  }
+
+  if (changed) {
+    writeDb(db);
+  }
+}
+
+async function startServer() {
+  if (isSupabaseConfigured()) {
+    try {
+      const remote = await loadDatabaseFromSupabase();
+      if (remote && remote.users.length > 0) {
+        setCachedDb(remote);
+        console.log(`Supabase connected — loaded ${remote.users.length} users.`);
+      } else if (remote) {
+        const seed = readDb();
+        await pushDatabaseToSupabase(seed);
+        console.log('Supabase connected — seeded initial WAVORA LIVE records.');
+      }
+    } catch (err) {
+      console.error(
+        'Supabase startup sync skipped (check SUPABASE_URL, secret key, and schema.sql):',
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+  ensureAdminAccount();
+  const isProd = process.env.NODE_ENV === 'production';
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`WAVORA LIVE server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

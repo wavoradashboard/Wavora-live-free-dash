@@ -1,0 +1,676 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowLeft,
+  Bell,
+  Building2,
+  Database,
+  Disc3,
+  Home,
+  IndianRupee,
+  LifeBuoy,
+  Lightbulb,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Shield,
+  UploadCloud,
+  UserCircle2,
+  Users,
+  X,
+} from 'lucide-react';
+import { AdminSuiteView } from './components/AdminSuiteView';
+import { ArtistDBView, LabelDBView, MemberPoolView } from './components/AdminDirectoryViews';
+import { AuthScreen } from './components/AuthScreen';
+import { YumeWordmark } from './components/BrandMark';
+import { CatalogueView } from './components/CatalogueView';
+import { HomeView } from './components/HomeView';
+import { ManageArtistsView } from './components/ManageArtistsView';
+import { ManageLabelsView } from './components/ManageLabelsView';
+import { NewReleaseWizard } from './components/NewReleaseWizard';
+import { PosterGeneratorModal } from './components/PosterGeneratorModal';
+import { ProfileModal } from './components/ProfileModal';
+import { RevenueDetailsModal, RevenueView } from './components/RevenueView';
+import { SupportView } from './components/SupportView';
+import { Modal, ToastNotice } from './components/ui';
+import { apiRequest, getStoredToken, setStoredToken } from './lib/api';
+import { DAILY_MUSIC_FACTS, formatDate, severityClasses } from './lib/format';
+import type {
+  AppViewId,
+  DashboardSnapshot,
+  ReleaseRecord,
+  UserProfile,
+} from './types';
+
+const EMPTY_SNAPSHOT: DashboardSnapshot = {
+  users: [],
+  releases: [],
+  artists: [],
+  labels: [],
+  statements: [],
+  payouts: [],
+  tickets: [],
+  oacRequests: [],
+  broadcasts: [],
+};
+
+const VIEW_TITLES: Record<AppViewId, string> = {
+  home: 'Your Studio',
+  'new-release': 'New Release',
+  artists: 'Manage Artists',
+  labels: 'Manage Labels',
+  catalogue: 'Music Catalogue',
+  revenue: 'Revenue Reports',
+  support: 'Help & Support',
+  'admin-suite': 'Administration Suite',
+  'member-pool': 'Member Pool',
+  'artist-db': 'Artist DB',
+  'label-db': 'Label DB',
+};
+
+export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [impersonatedUser, setImpersonatedUser] = useState<UserProfile | null>(null);
+  const [activeView, setActiveView] = useState<AppViewId>('home');
+  const [snapshot, setSnapshot] = useState<DashboardSnapshot>(EMPTY_SNAPSHOT);
+  const [loadingSnapshot, setLoadingSnapshot] = useState(false);
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [revenueModalOpen, setRevenueModalOpen] = useState(false);
+  const [factOpen, setFactOpen] = useState(false);
+  const [posterRelease, setPosterRelease] = useState<ReleaseRecord | null>(null);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const showNotice = useCallback((type: 'success' | 'error', message: string) => {
+    setNotice({ type, message });
+    window.setTimeout(() => {
+      setNotice((prev) => (prev?.message === message ? null : prev));
+    }, 3600);
+  }, []);
+
+  // Safe session check on boot
+  useEffect(() => {
+    let active = true;
+    async function restore() {
+      const token = getStoredToken();
+      if (!token) {
+        if (active) setAuthReady(true);
+        return;
+      }
+      try {
+        const res = await apiRequest<{ user: UserProfile | null }>('/api/auth/me');
+        if (!active) return;
+        if (res.user) {
+          setCurrentUser(res.user);
+          setActiveView(res.user.role === 'admin' ? 'admin-suite' : 'home');
+        } else {
+          setStoredToken(null);
+        }
+      } catch {
+        setStoredToken(null);
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    }
+    void restore();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const refreshSnapshot = useCallback(async () => {
+    if (!currentUser) return;
+    setLoadingSnapshot(true);
+    try {
+      const query = impersonatedUser
+        ? `?asUserId=${encodeURIComponent(impersonatedUser.id)}`
+        : '';
+      const data = await apiRequest<DashboardSnapshot>(`/api/snapshot${query}`);
+      setSnapshot(data);
+      // Keep active profile in sync
+      if (impersonatedUser) {
+        const refreshedTarget = data.users.find((u) => u.id === impersonatedUser.id);
+        if (refreshedTarget) setImpersonatedUser(refreshedTarget);
+      } else {
+        const refreshedMe = data.users.find((u) => u.id === currentUser.id);
+        if (refreshedMe) setCurrentUser(refreshedMe);
+      }
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Unable to sync studio data.');
+    } finally {
+      setLoadingSnapshot(false);
+    }
+  }, [currentUser?.id, impersonatedUser?.id, showNotice]);
+
+  useEffect(() => {
+    if (currentUser) {
+      void refreshSnapshot();
+    }
+  }, [currentUser?.id, impersonatedUser?.id, refreshSnapshot]);
+
+  const effectiveUser = impersonatedUser || currentUser;
+
+  const artistNav = useMemo(
+    () => [
+      { id: 'home' as AppViewId, label: 'Home Feed', icon: Home },
+      { id: 'new-release' as AppViewId, label: 'New Release', icon: UploadCloud },
+      { id: 'artists' as AppViewId, label: 'Manage Artists', icon: Users },
+      { id: 'labels' as AppViewId, label: 'Manage Labels', icon: Building2 },
+      { id: 'catalogue' as AppViewId, label: 'Music Catalogue', icon: Disc3 },
+      { id: 'revenue' as AppViewId, label: 'Revenue Reports', icon: IndianRupee },
+      { id: 'support' as AppViewId, label: 'Help & Support', icon: LifeBuoy },
+    ],
+    [],
+  );
+
+  const adminNav = useMemo(
+    () => [
+      { id: 'admin-suite' as AppViewId, label: 'Administration Suite', icon: Shield },
+      { id: 'member-pool' as AppViewId, label: 'Member Pool', icon: Users },
+      { id: 'artist-db' as AppViewId, label: 'Artist DB', icon: Database },
+      { id: 'label-db' as AppViewId, label: 'Label DB', icon: Building2 },
+    ],
+    [],
+  );
+
+  const dailyFact = useMemo(() => {
+    const dayIndex = new Date().getDate() % DAILY_MUSIC_FACTS.length;
+    return DAILY_MUSIC_FACTS[dayIndex];
+  }, []);
+
+  function navigateTo(view: AppViewId) {
+    setActiveView(view);
+    setMobileMenuOpen(false);
+  }
+
+  function handleImpersonate(user: UserProfile) {
+    setImpersonatedUser(user);
+    setActiveView('home');
+    setMobileMenuOpen(false);
+    showNotice('success', `Viewing dashboard as ${user.stageName}.`);
+  }
+
+  function handleBackToAdmin() {
+    setImpersonatedUser(null);
+    setActiveView('admin-suite');
+    showNotice('success', 'Returned to Admin Console.');
+  }
+
+  function handleLogout() {
+    setStoredToken(null);
+    setCurrentUser(null);
+    setImpersonatedUser(null);
+    setSnapshot(EMPTY_SNAPSHOT);
+    setActiveView('home');
+  }
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <YumeWordmark />
+          <p className="text-sm text-[#a198ac]">Connecting Dashboard...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser || !effectiveUser) {
+    return (
+      <AuthScreen
+        onAuthenticated={(user) => {
+          setCurrentUser(user);
+          setActiveView(user.role === 'admin' ? 'admin-suite' : 'home');
+        }}
+      />
+    );
+  }
+
+  const showAdminLinks = currentUser.role === 'admin' && !impersonatedUser;
+
+  const sidebarContent = (collapsed: boolean) => (
+    <div className="h-full flex flex-col justify-between gap-4 p-4">
+      <div className="space-y-6">
+        <div className="flex items-center justify-between gap-2 px-1">
+          {!collapsed ? <YumeWordmark /> : <span className="font-display font-extrabold text-xl text-[#cfa7b8] mx-auto">W</span>}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="hidden lg:flex w-8 h-8 rounded-full bg-white/8 hover:bg-white/15 items-center justify-center text-[#a198ac] cursor-pointer shrink-0"
+          >
+            {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
+        </div>
+
+        <nav className="space-y-1.5" aria-label="Primary navigation">
+          {!collapsed && (
+            <p className="px-3 text-[11px] font-semibold text-[#a198ac]/70 pb-1">
+              Artist Studio
+            </p>
+          )}
+          {artistNav.map((item) => {
+            const Icon = item.icon;
+            const active = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateTo(item.id)}
+                title={collapsed ? item.label : undefined}
+                className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-[#cfa7b8] text-[#16141d] shadow-lg shadow-[#cfa7b8]/20'
+                    : 'text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/6'
+                }`}
+              >
+                <Icon className={`w-4 h-4 shrink-0 ${collapsed ? '' : 'mr-3'}`} />
+                {!collapsed && <span className="truncate">{item.label}</span>}
+              </button>
+            );
+          })}
+
+          {showAdminLinks && (
+            <div className="pt-5 space-y-1.5">
+              {!collapsed && (
+                <p className="px-3 text-[11px] font-semibold text-[#c4d1ca]/80 pb-1">
+                  Administration
+                </p>
+              )}
+              {adminNav.map((item) => {
+                const Icon = item.icon;
+                const active = activeView === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTo(item.id)}
+                    title={collapsed ? item.label : undefined}
+                    className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-[#c4d1ca] text-[#16141d] shadow-lg shadow-[#c4d1ca]/20'
+                        : 'text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/6'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 shrink-0 ${collapsed ? '' : 'mr-3'}`} />
+                    {!collapsed && <span className="truncate">{item.label}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </nav>
+      </div>
+
+      {/* Bottom Settings / Logout */}
+      <div className="space-y-1.5 pt-4 border-t border-white/10">
+        <button
+          type="button"
+          onClick={() => {
+            setProfileOpen(true);
+            setMobileMenuOpen(false);
+          }}
+          className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} py-2.5 rounded-2xl text-xs font-semibold text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/6 cursor-pointer`}
+        >
+          <UserCircle2 className={`w-4 h-4 shrink-0 ${collapsed ? '' : 'mr-3'}`} />
+          {!collapsed && <span>Profile & Payouts</span>}
+        </button>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} py-2.5 rounded-2xl text-xs font-semibold text-[#a198ac] hover:text-[#dfb0b3] hover:bg-white/6 cursor-pointer`}
+        >
+          <LogOut className={`w-4 h-4 shrink-0 ${collapsed ? '' : 'mr-3'}`} />
+          {!collapsed && <span>Sign Out</span>}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen w-full flex p-3 sm:p-5 lg:p-6 gap-5 lg:gap-6">
+      {/* Desktop Floating Collapsible Sidebar (matches Main_3ce34f19.png) */}
+      <aside
+        className={`hidden lg:block shrink-0 transition-[width] duration-200 ease-out ${
+          sidebarCollapsed ? 'w-[84px]' : 'w-[258px]'
+        }`}
+      >
+        <div className="sticky top-6 h-[calc(100vh-48px)] yume-panel rounded-[34px] overflow-y-auto yume-scroll">
+          {sidebarContent(sidebarCollapsed)}
+        </div>
+      </aside>
+
+      {/* Mobile Swipeable Slide-Out Drawer */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setMobileMenuOpen(false)}
+              className="fixed inset-0 bg-[#0d0918]/75 backdrop-blur-sm"
+            />
+            <motion.aside
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+              drag="x"
+              dragConstraints={{ left: -280, right: 0 }}
+              dragElastic={0.12}
+              onDragEnd={(_e, info) => {
+                if (info.offset.x < -75 || info.velocity.x < -300) {
+                  setMobileMenuOpen(false);
+                }
+              }}
+              className="relative z-10 w-[280px] max-w-[84vw] h-full yume-panel rounded-r-[32px] overflow-y-auto yume-scroll"
+            >
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation menu"
+                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-[#e4dfe9]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              {sidebarContent(false)}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Main Content Shell */}
+      <div className="flex-1 min-w-0 flex flex-col gap-5">
+        {/* Impersonation Banner */}
+        {impersonatedUser && (
+          <div className="rounded-full bg-[#c4d1ca] text-[#16141d] px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-bold shadow-lg">
+            <span>
+              Impersonation Mode — Viewing Free Artist workspace for {impersonatedUser.stageName} ({impersonatedUser.email})
+            </span>
+            <button
+              type="button"
+              onClick={handleBackToAdmin}
+              className="rounded-full bg-[#16141d] text-[#e4dfe9] px-4 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Admin</span>
+            </button>
+          </div>
+        )}
+
+        {/* Pill-shaped frosted Top Bar matching reference image */}
+        <header className="yume-topbar rounded-full px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open menu"
+              className="lg:hidden w-9 h-9 rounded-full bg-white/10 flex items-center justify-center text-[#e4dfe9] shrink-0"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <span className="font-display font-bold text-sm sm:text-base text-[#e4dfe9] truncate">
+              {VIEW_TITLES[activeView]}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setFactOpen(true)}
+              title="Daily Music Fact"
+              aria-label="Daily Music Fact"
+              className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 flex items-center justify-center text-[#c4d1ca] transition-colors cursor-pointer"
+            >
+              <Lightbulb className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setNotificationsOpen(true)}
+              title="Notifications"
+              aria-label="Notifications"
+              className="relative w-9 h-9 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 flex items-center justify-center text-[#e4dfe9] transition-colors cursor-pointer"
+            >
+              <Bell className="w-4 h-4" />
+              {snapshot.broadcasts.length > 0 && (
+                <span className="w-2 h-2 rounded-full bg-[#cfa7b8] absolute top-1.5 right-1.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setProfileOpen(true)}
+              title="Profile & Payouts"
+              aria-label="Profile & Payouts"
+              className="hidden sm:inline-flex items-center gap-2 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 px-3 py-1.5 text-xs font-semibold text-[#e4dfe9] transition-colors cursor-pointer"
+            >
+              <UserCircle2 className="w-4 h-4 text-[#cfa7b8]" />
+              <span className="max-w-[110px] truncate">{effectiveUser.stageName}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateTo('new-release')}
+              className="yume-cta rounded-full px-4 sm:px-5 py-2 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Upload a track
+            </button>
+          </div>
+        </header>
+
+        {/* Active View Surface */}
+        <main className="flex-1 min-w-0 pb-10">
+          {loadingSnapshot && snapshot.releases.length === 0 ? (
+            <div className="yume-card rounded-[28px] p-12 text-center text-sm text-[#a198ac]">
+              Syncing your studio...
+            </div>
+          ) : (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeView}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              >
+                {activeView === 'home' && (
+                  <HomeView
+                    user={effectiveUser}
+                    releases={snapshot.releases}
+                    statements={snapshot.statements}
+                    broadcasts={snapshot.broadcasts}
+                    onNavigate={navigateTo}
+                    onOpenRevenueModal={() => setRevenueModalOpen(true)}
+                    onOpenPoster={(rel) => setPosterRelease(rel)}
+                  />
+                )}
+                {activeView === 'new-release' && (
+                  <NewReleaseWizard
+                    user={effectiveUser}
+                    labels={snapshot.labels}
+                    artists={snapshot.artists}
+                    impersonatingUserId={impersonatedUser?.id || null}
+                    onCreated={() => {
+                      void refreshSnapshot();
+                    }}
+                    onOpenPoster={(rel) => setPosterRelease(rel)}
+                    onGoCatalogue={() => navigateTo('catalogue')}
+                    onGoArtists={() => navigateTo('artists')}
+                    onNotify={showNotice}
+                  />
+                )}
+                {activeView === 'artists' && (
+                  <ManageArtistsView
+                    artists={snapshot.artists}
+                    impersonatingUserId={impersonatedUser?.id || null}
+                    onChanged={() => void refreshSnapshot()}
+                    onNotify={showNotice}
+                  />
+                )}
+                {activeView === 'labels' && (
+                  <ManageLabelsView
+                    labels={snapshot.labels}
+                    impersonatingUserId={impersonatedUser?.id || null}
+                    onChanged={() => void refreshSnapshot()}
+                    onNotify={showNotice}
+                  />
+                )}
+                {activeView === 'catalogue' && (
+                  <CatalogueView
+                    releases={snapshot.releases}
+                    onOpenPoster={(rel) => setPosterRelease(rel)}
+                    onGoNewRelease={() => navigateTo('new-release')}
+                  />
+                )}
+                {activeView === 'revenue' && (
+                  <RevenueView
+                    user={effectiveUser}
+                    statements={snapshot.statements}
+                    payouts={snapshot.payouts}
+                    impersonatingUserId={impersonatedUser?.id || null}
+                    onChanged={() => void refreshSnapshot()}
+                    onNotify={showNotice}
+                  />
+                )}
+                {activeView === 'support' && (
+                  <SupportView
+                    user={effectiveUser}
+                    tickets={snapshot.tickets}
+                    oacRequests={snapshot.oacRequests}
+                    impersonatingUserId={impersonatedUser?.id || null}
+                    onChanged={() => void refreshSnapshot()}
+                    onNotify={showNotice}
+                  />
+                )}
+                {activeView === 'admin-suite' && showAdminLinks && (
+                  <AdminSuiteView
+                    snapshot={snapshot}
+                    onRefresh={refreshSnapshot}
+                    onImpersonate={handleImpersonate}
+                    onNotify={showNotice}
+                  />
+                )}
+                {activeView === 'member-pool' && showAdminLinks && (
+                  <MemberPoolView
+                    snapshot={snapshot}
+                    onImpersonate={handleImpersonate}
+                    onRefresh={refreshSnapshot}
+                    onNotify={showNotice}
+                  />
+                )}
+                {activeView === 'artist-db' && showAdminLinks && (
+                  <ArtistDBView
+                    snapshot={snapshot}
+                    onImpersonate={handleImpersonate}
+                    onNotify={showNotice}
+                  />
+                )}
+                {activeView === 'label-db' && showAdminLinks && (
+                  <LabelDBView
+                    snapshot={snapshot}
+                    onRefresh={refreshSnapshot}
+                    onNotify={showNotice}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          )}
+        </main>
+      </div>
+
+      {/* Modals & Drawers */}
+      <ProfileModal
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        user={effectiveUser}
+        impersonatingUserId={impersonatedUser?.id || null}
+        onUpdated={(updated) => {
+          if (impersonatedUser) {
+            setImpersonatedUser(updated);
+          } else {
+            setCurrentUser(updated);
+          }
+          void refreshSnapshot();
+        }}
+        onNotify={showNotice}
+      />
+
+      <RevenueDetailsModal
+        open={revenueModalOpen}
+        onClose={() => setRevenueModalOpen(false)}
+        statements={snapshot.statements}
+      />
+
+      <PosterGeneratorModal
+        open={Boolean(posterRelease)}
+        onClose={() => setPosterRelease(null)}
+        release={posterRelease}
+      />
+
+      {/* Notifications Drawer Modal */}
+      <Modal
+        open={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        title="Studio Notifications"
+        subtitle="Live announcements targeted to Everyone or your artist account."
+        maxWidth="max-w-lg"
+      >
+        {snapshot.broadcasts.length === 0 ? (
+          <p className="text-sm text-[#a198ac] py-6 text-center">You are all caught up.</p>
+        ) : (
+          <div className="space-y-3">
+            {snapshot.broadcasts.map((b) => (
+              <div key={b.id} className="yume-card rounded-2xl p-4 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-bold text-[#e4dfe9]">{b.title}</p>
+                  <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${severityClasses(b.severity)}`}>
+                    {b.severity}
+                  </span>
+                </div>
+                <p className="text-xs text-[#a198ac] leading-relaxed">{b.message}</p>
+                <p className="text-[11px] text-[#a198ac]/70">
+                  {b.targetName} · {formatDate(b.createdAt)}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
+
+      {/* Daily Music Fact Popup */}
+      <Modal
+        open={factOpen}
+        onClose={() => setFactOpen(false)}
+        title="Daily Music Fact"
+        subtitle="A quick note from recording & distribution history."
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="yume-card rounded-2xl p-5 space-y-2">
+            <h3 className="font-display text-lg font-bold text-[#c4d1ca]">{dailyFact.title}</h3>
+            <p className="text-sm text-[#e4dfe9]/90 leading-relaxed">{dailyFact.body}</p>
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setFactOpen(false)}
+              className="yume-cta rounded-full px-5 py-2 text-xs font-bold cursor-pointer"
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <ToastNotice notice={notice} onDismiss={() => setNotice(null)} />
+    </div>
+  );
+}

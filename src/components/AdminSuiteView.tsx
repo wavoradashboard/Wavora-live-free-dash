@@ -1,0 +1,2039 @@
+import { useMemo, useState, type FormEvent } from 'react';
+import {
+  BadgeCheck,
+  Bell,
+  Building2,
+  Check,
+  Copy,
+  Disc3,
+  Download,
+  ExternalLink,
+  FileText,
+  IndianRupee,
+  LifeBuoy,
+  LogIn,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Shield,
+  Trash2,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { apiRequest } from '../lib/api';
+import { formatCurrency, formatDate, formatMonth, severityClasses } from '../lib/format';
+import type {
+  AdminTabId,
+  BroadcastSeverity,
+  CurrencyCode,
+  DashboardSnapshot,
+  ReleaseRecord,
+  UserProfile,
+} from '../types';
+import { CoverArt, Modal, StatusBadge } from './ui';
+
+type ReleaseQueueFilter = 'active' | 'stage1' | 'stage2' | 'audit';
+
+export function AdminSuiteView({
+  snapshot,
+  initialTab = 'releases',
+  onRefresh,
+  onImpersonate,
+  onNotify,
+}: {
+  snapshot: DashboardSnapshot;
+  initialTab?: AdminTabId;
+  onRefresh: () => Promise<void>;
+  onImpersonate: (user: UserProfile) => void;
+  onNotify: (type: 'success' | 'error', message: string) => void;
+}) {
+  const [activeTab, setActiveTab] = useState<AdminTabId>(initialTab);
+  const [syncing, setSyncing] = useState(false);
+
+  // Release queue state
+  const [queueFilter, setQueueFilter] = useState<ReleaseQueueFilter>('active');
+  const [feedbackDrafts, setFeedbackDrafts] = useState<Record<string, string>>({});
+  const [specsRelease, setSpecsRelease] = useState<ReleaseRecord | null>(null);
+  const [specsIsrcs, setSpecsIsrcs] = useState<Record<string, string>>({});
+  const [specsUpc, setSpecsUpc] = useState('');
+
+  // Member provisioning & edits
+  const [memberSearch, setMemberSearch] = useState('');
+  const [newUserForm, setNewUserForm] = useState({
+    name: '',
+    stageName: '',
+    email: '',
+    password: '',
+    planStartDate: new Date().toISOString().slice(0, 10),
+    planEndDate: new Date(Date.now() + 365 * 86400_000).toISOString().slice(0, 10),
+  });
+  const [editingMember, setEditingMember] = useState<UserProfile | null>(null);
+  const [memberEditDraft, setMemberEditDraft] = useState({
+    planStartDate: '',
+    planEndDate: '',
+    newPassword: '',
+    status: 'approved' as UserProfile['status'],
+  });
+
+  // Support replies
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+
+  // Payout ledger
+  const [payoutFilter, setPayoutFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All');
+  const [payoutMeta, setPayoutMeta] = useState<Record<string, { tx: string; remark: string }>>({});
+
+  // Post Royalties
+  const artistUsers = snapshot.users.filter((u) => u.role === 'artist');
+  const [royaltyCurrency, setRoyaltyCurrency] = useState<CurrencyCode>('INR');
+  const [royaltyUserId, setRoyaltyUserId] = useState(artistUsers[0]?.id || '');
+  const [royaltyReleaseId, setRoyaltyReleaseId] = useState('');
+  const [royaltyReleaseName, setRoyaltyReleaseName] = useState('');
+  const [royaltyMonth, setRoyaltyMonth] = useState('2026-12');
+  const [royaltyAmount, setRoyaltyAmount] = useState('');
+  const [royaltyNote, setRoyaltyNote] = useState('');
+
+  // Broadcasts
+  const [brdTitle, setBrdTitle] = useState('');
+  const [brdMessage, setBrdMessage] = useState('');
+  const [brdSeverity, setBrdSeverity] = useState<BroadcastSeverity>('Info');
+  const [brdTarget, setBrdTarget] = useState<string>('ALL');
+  const [confirmDeleteBrd, setConfirmDeleteBrd] = useState<string | null>(null);
+
+  // C & P Lines
+  const [cpSearch, setCpSearch] = useState('');
+  const [cpDrafts, setCpDrafts] = useState<Record<string, { c: string; p: string }>>({});
+
+  // Labels & Artists
+  const [labelSearch, setLabelSearch] = useState('');
+  const [newLabelName, setNewLabelName] = useState('');
+  const [newLabelGlobal, setNewLabelGlobal] = useState(true);
+  const [artistDirSearch, setArtistDirSearch] = useState('');
+
+  const pendingReleases = snapshot.releases.filter((r) => r.status === 'Submitted').length;
+  const pendingPayouts = snapshot.payouts.filter((p) => p.status === 'Pending').length;
+  const pendingTickets = snapshot.tickets.filter((t) => t.status === 'Pending').length;
+  const pendingUsers = snapshot.users.filter((u) => u.status === 'pending').length;
+  const pendingOac = snapshot.oacRequests.filter((o) => o.status === 'Pending').length;
+
+  async function handleSync() {
+    setSyncing(true);
+    try {
+      await onRefresh();
+      onNotify('success', 'Database synced.');
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  // Filter releases by queue stage
+  const filteredReleases = useMemo(() => {
+    switch (queueFilter) {
+      case 'stage1':
+        return snapshot.releases.filter((r) => r.status === 'Submitted');
+      case 'stage2':
+        return snapshot.releases.filter((r) => r.status === 'Approved');
+      case 'audit':
+        return snapshot.releases.filter((r) => r.status === 'Live' || r.status === 'Rejected');
+      default:
+        return snapshot.releases.filter((r) => r.status === 'Submitted' || r.status === 'Approved');
+    }
+  }, [snapshot.releases, queueFilter]);
+
+  async function decideRelease(rel: ReleaseRecord, status: ReleaseRecord['status']) {
+    try {
+      const reviewerFeedback = feedbackDrafts[rel.id] ?? rel.reviewerFeedback;
+      await apiRequest(`/api/admin/releases/${rel.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, reviewerFeedback }),
+      });
+      onNotify('success', `${rel.releaseName} marked as ${status}.`);
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Update failed.');
+    }
+  }
+
+  function openSpecs(rel: ReleaseRecord) {
+    setSpecsRelease(rel);
+    setSpecsUpc(rel.upc);
+    const map: Record<string, string> = {};
+    for (const t of rel.tracks) map[t.id] = t.isrc;
+    setSpecsIsrcs(map);
+  }
+
+  async function saveSpecs() {
+    if (!specsRelease) return;
+    try {
+      await apiRequest(`/api/admin/releases/${specsRelease.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          upc: specsUpc,
+          trackIsrcs: specsIsrcs,
+        }),
+      });
+      onNotify('success', 'UPC & ISRC codes updated.');
+      setSpecsRelease(null);
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to save specs.');
+    }
+  }
+
+  async function copyText(val: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(val);
+      onNotify('success', `Copied ${label}.`);
+    } catch {
+      onNotify('error', 'Clipboard unavailable.');
+    }
+  }
+
+  function downloadCover(rel: ReleaseRecord) {
+    if (!rel.coverArtUrl) return;
+    const a = document.createElement('a');
+    a.href = rel.coverArtUrl;
+    a.download = `${rel.releaseName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-cover`;
+    a.click();
+  }
+
+  async function handleProvisionUser(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({ ...newUserForm, status: 'approved' }),
+      });
+      setNewUserForm({
+        name: '',
+        stageName: '',
+        email: '',
+        password: '',
+        planStartDate: new Date().toISOString().slice(0, 10),
+        planEndDate: new Date(Date.now() + 365 * 86400_000).toISOString().slice(0, 10),
+      });
+      onNotify('success', 'Free-tier account provisioned and pre-approved.');
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not create account.');
+    }
+  }
+
+  async function updateMemberStatus(u: UserProfile, status: UserProfile['status']) {
+    try {
+      await apiRequest(`/api/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      onNotify('success', `${u.stageName} set to ${status}.`);
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not update member.');
+    }
+  }
+
+  async function saveMemberEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!editingMember) return;
+    try {
+      await apiRequest(`/api/admin/users/${editingMember.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          planStartDate: memberEditDraft.planStartDate,
+          planEndDate: memberEditDraft.planEndDate,
+          status: memberEditDraft.status,
+          newPassword: memberEditDraft.newPassword.trim() || undefined,
+        }),
+      });
+      setEditingMember(null);
+      onNotify('success', 'Member details updated.');
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not save member.');
+    }
+  }
+
+  async function decideOac(id: string, status: 'Approved' | 'Rejected') {
+    try {
+      await apiRequest(`/api/admin/oac/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status,
+          adminNote: status === 'Approved' ? 'Verified and queued for YouTube OAC merge.' : 'Channel did not meet eligibility criteria.',
+        }),
+      });
+      onNotify('success', `OAC request ${status.toLowerCase()}.`);
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Update failed.');
+    }
+  }
+
+  async function resolveTicket(id: string, status: 'Pending' | 'Resolved') {
+    const adminReply = replyDrafts[id] ?? '';
+    try {
+      await apiRequest(`/api/admin/tickets/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, adminReply }),
+      });
+      onNotify('success', 'Support ticket updated.');
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Reply failed.');
+    }
+  }
+
+  async function decidePayout(id: string, status: 'Approved' | 'Rejected') {
+    const draft = payoutMeta[id] || { tx: '', remark: '' };
+    try {
+      await apiRequest(`/api/admin/payouts/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status,
+          transactionId: draft.tx,
+          adminRemark: draft.remark,
+        }),
+      });
+      onNotify('success', `Payout marked ${status}.`);
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Payout update failed.');
+    }
+  }
+
+  async function handlePostRoyalty(e: FormEvent) {
+    e.preventDefault();
+    const numeric = Number(royaltyAmount);
+    if (!royaltyUserId || !royaltyReleaseName.trim() || !Number.isFinite(numeric)) {
+      onNotify('error', 'Complete artist, release name, and amount.');
+      return;
+    }
+    try {
+      await apiRequest('/api/admin/statements', {
+        method: 'POST',
+        body: JSON.stringify({
+          userId: royaltyUserId,
+          releaseId: royaltyReleaseId,
+          releaseName: royaltyReleaseName.trim(),
+          month: royaltyMonth,
+          currency: royaltyCurrency,
+          amount: numeric,
+          note: royaltyNote.trim(),
+        }),
+      });
+      setRoyaltyAmount('');
+      setRoyaltyNote('');
+      onNotify('success', 'Royalty statement posted.');
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not post royalty.');
+    }
+  }
+
+  async function handleSendBroadcast(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/admin/broadcasts', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: brdTitle,
+          message: brdMessage,
+          severity: brdSeverity,
+          targetUserId: brdTarget === 'ALL' ? null : brdTarget,
+        }),
+      });
+      setBrdTitle('');
+      setBrdMessage('');
+      onNotify('success', 'Broadcast dispatched.');
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not dispatch broadcast.');
+    }
+  }
+
+  async function handleDeleteBroadcast(id: string) {
+    try {
+      await apiRequest(`/api/admin/broadcasts/${id}`, { method: 'DELETE' });
+      setConfirmDeleteBrd(null);
+      onNotify('success', 'Broadcast recalled.');
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not recall broadcast.');
+    }
+  }
+
+  async function saveCpLines(u: UserProfile) {
+    const draft = cpDrafts[u.id] || {
+      c: u.authorizedCLines.join('\n'),
+      p: u.authorizedPLines.join('\n'),
+    };
+    const authorizedCLines = draft.c.split('\n').map((s) => s.trim()).filter(Boolean);
+    const authorizedPLines = draft.p.split('\n').map((s) => s.trim()).filter(Boolean);
+    try {
+      await apiRequest(`/api/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ authorizedCLines, authorizedPLines }),
+      });
+      onNotify('success', `Updated C & P lines for ${u.stageName}.`);
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Update failed.');
+    }
+  }
+
+  async function handleAddLabel(e: FormEvent) {
+    e.preventDefault();
+    if (!newLabelName.trim()) return;
+    try {
+      await apiRequest('/api/labels', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newLabelName.trim(),
+          isGlobal: newLabelGlobal,
+        }),
+      });
+      setNewLabelName('');
+      onNotify('success', 'Imprint label added.');
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not add label.');
+    }
+  }
+
+  async function handleDeleteLabel(id: string) {
+    try {
+      await apiRequest(`/api/labels/${id}`, { method: 'DELETE' });
+      onNotify('success', 'Label deleted.');
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not delete label.');
+    }
+  }
+
+  const navGroups: { label: string; items: { id: AdminTabId; title: string; count?: number; icon: typeof Disc3 }[] }[] = [
+    {
+      label: 'Queues & Approvals',
+      items: [
+        { id: 'releases', title: 'Release Queue', count: pendingReleases, icon: Disc3 },
+        { id: 'members', title: 'Members & Access', count: pendingUsers, icon: Users },
+        { id: 'oac', title: 'OAC Requests', count: pendingOac, icon: BadgeCheck },
+        { id: 'support', title: 'Support Desk', count: pendingTickets, icon: LifeBuoy },
+      ],
+    },
+    {
+      label: 'Finance & Alerts',
+      items: [
+        { id: 'payouts', title: 'Payout Ledger', count: pendingPayouts, icon: Wallet },
+        { id: 'royalties', title: 'Post Royalties', icon: IndianRupee },
+        { id: 'broadcasts', title: 'Broadcasts', icon: Bell },
+      ],
+    },
+    {
+      label: 'Catalog & Rights',
+      items: [
+        { id: 'cp-lines', title: 'C & P Line Tags', icon: Shield },
+        { id: 'labels', title: 'Imprint Labels', icon: Building2 },
+        { id: 'artists', title: 'Artists Directory', icon: FileText },
+      ],
+    },
+  ];
+
+  // Payout totals
+  const filteredPayouts =
+    payoutFilter === 'All'
+      ? snapshot.payouts
+      : snapshot.payouts.filter((p) => p.status === payoutFilter);
+
+  const payoutTotals = (status: 'Pending' | 'Approved' | 'Rejected') => {
+    const inr = snapshot.payouts
+      .filter((p) => p.status === status && p.currency === 'INR')
+      .reduce((s, p) => s + p.amount, 0);
+    const usd = snapshot.payouts
+      .filter((p) => p.status === status && p.currency === 'USD')
+      .reduce((s, p) => s + p.amount, 0);
+    return { inr, usd };
+  };
+
+  const selectedArtistForRoyalty = snapshot.users.find((u) => u.id === royaltyUserId);
+  const artistReleasesForRoyalty = snapshot.releases.filter((r) => r.userId === royaltyUserId);
+
+  return (
+    <div className="space-y-5">
+      {/* Compact top command header */}
+      <div className="yume-panel rounded-[28px] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="font-display text-xl sm:text-2xl font-extrabold text-[#e4dfe9]">
+            Administration Suite
+          </h1>
+          <span className="text-xs text-[#a198ac] font-tabular">
+            {snapshot.releases.length} Releases · {artistUsers.length} Free Artists
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('releases')}
+            className="rounded-full px-3 py-1.5 text-xs font-semibold bg-[#cfa7b8]/15 hover:bg-[#cfa7b8]/25 text-[#cfa7b8] border border-[#cfa7b8]/30 cursor-pointer font-tabular"
+          >
+            {pendingReleases} Pending Releases
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('payouts')}
+            className="rounded-full px-3 py-1.5 text-xs font-semibold bg-[#c4d1ca]/15 hover:bg-[#c4d1ca]/25 text-[#c4d1ca] border border-[#c4d1ca]/30 cursor-pointer font-tabular"
+          >
+            {pendingPayouts} Pending Payouts
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('support')}
+            className="rounded-full px-3 py-1.5 text-xs font-semibold bg-[#4b3f5e]/40 hover:bg-[#4b3f5e]/60 text-[#e4dfe9] border border-white/15 cursor-pointer font-tabular"
+          >
+            {pendingTickets} Open Tickets
+          </button>
+          <button
+            type="button"
+            onClick={handleSync}
+            disabled={syncing}
+            className="yume-cta rounded-full px-4 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            <span>Sync Database</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 2-Column Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left grouped vertical navigation rail (horizontal scrollable on mobile) */}
+        <aside className="lg:col-span-3 yume-card rounded-[26px] p-3 lg:p-4 lg:sticky lg:top-6">
+          <div className="flex lg:flex-col gap-4 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0">
+            {navGroups.map((group) => (
+              <div key={group.label} className="flex lg:flex-col gap-1 shrink-0">
+                <p className="hidden lg:block px-3 pb-1 text-[11px] font-semibold text-[#a198ac]/75">
+                  {group.label}
+                </p>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveTab(item.id)}
+                      className={`flex items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#cfa7b8] text-[#16141d] shadow-md'
+                          : 'text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/6'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span>{item.title}</span>
+                      </span>
+                      {typeof item.count === 'number' && item.count > 0 && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold font-tabular ${
+                            active ? 'bg-[#16141d]/20 text-[#16141d]' : 'bg-white/12 text-[#c4d1ca]'
+                          }`}
+                        >
+                          {item.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </aside>
+
+        {/* Main admin content pane */}
+        <div className="lg:col-span-9 space-y-5 min-w-0">
+          {/* 1. RELEASE INGESTION QUEUE */}
+          {activeTab === 'releases' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {([
+                  { id: 'active', label: 'Active Queue' },
+                  { id: 'stage1', label: 'Stage 1 Audit' },
+                  { id: 'stage2', label: 'Stage 2 Ready' },
+                  { id: 'audit', label: 'Audit Log' },
+                ] as { id: ReleaseQueueFilter; label: string }[]).map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setQueueFilter(pill.id)}
+                    className={`px-4 py-2 rounded-full text-xs font-semibold cursor-pointer ${
+                      queueFilter === pill.id
+                        ? 'bg-[#cfa7b8] text-[#16141d]'
+                        : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+
+              {filteredReleases.length === 0 ? (
+                <div className="yume-card rounded-[28px] p-10 text-center text-sm text-[#a198ac]">
+                  No releases in this queue view.
+                </div>
+              ) : (
+                filteredReleases.map((rel) => (
+                  <div key={rel.id} className="yume-panel rounded-[28px] p-5 sm:p-6 grid grid-cols-1 xl:grid-cols-12 gap-6">
+                    {/* Left metadata & tracklist */}
+                    <div className="xl:col-span-7 space-y-4 min-w-0">
+                      <div className="flex items-start gap-4">
+                        <CoverArt src={rel.coverArtUrl} alt={rel.releaseName} className="w-20 h-20 rounded-2xl" />
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-display text-xl font-bold text-[#e4dfe9]">{rel.releaseName}</h3>
+                            <StatusBadge status={rel.status} />
+                          </div>
+                          <p className="text-sm text-[#cfa7b8]">{rel.mainArtist}</p>
+                          <p className="text-xs text-[#a198ac]">
+                            {rel.releaseType} · {rel.labelName} · Release {formatDate(rel.releaseDate)}
+                          </p>
+                          <p className="text-xs text-[#a198ac]/80">
+                            {rel.cLine} / {rel.pLine}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="divide-y divide-white/8 border-y border-white/10">
+                        {rel.tracks.map((t, i) => (
+                          <div key={t.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <span className="text-[#a198ac] font-tabular mr-2">{i + 1}.</span>
+                              <span className="font-semibold text-[#e4dfe9]">{t.trackName}</span>
+                              <span className="ml-2 font-mono text-[#c4d1ca]">{t.isrc}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {t.audioUrl && (
+                                <a
+                                  href={`${t.audioUrl}?download=1`}
+                                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 bg-white/10 hover:bg-white/16 text-[#e4dfe9]"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  <span>Audio</span>
+                                </a>
+                              )}
+                              {t.driveLink && (
+                                <a
+                                  href={t.driveLink}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 bg-white/10 hover:bg-white/16 text-[#cfa7b8]"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>Drive</span>
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Right Reviewer Decision Dock */}
+                    <div className="xl:col-span-5 rounded-2xl bg-[#14121b]/60 border border-white/10 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-[#e4dfe9]">Reviewer Decision Dock</p>
+                        <div className="flex items-center gap-1.5">
+                          {rel.coverArtUrl && (
+                            <button
+                              type="button"
+                              onClick={() => downloadCover(rel)}
+                              className="rounded-full px-2.5 py-1 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>Cover</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openSpecs(rel)}
+                            className="rounded-full px-2.5 py-1 text-[11px] font-semibold bg-[#4b3f5e]/45 hover:bg-[#4b3f5e]/65 text-[#e4dfe9] cursor-pointer"
+                          >
+                            Full Specs
+                          </button>
+                        </div>
+                      </div>
+
+                      <textarea
+                        rows={3}
+                        value={feedbackDrafts[rel.id] ?? rel.reviewerFeedback}
+                        onChange={(e) =>
+                          setFeedbackDrafts((d) => ({ ...d, [rel.id]: e.target.value }))
+                        }
+                        placeholder="Add reviewer feedback or rejection reason..."
+                        className="w-full yume-input rounded-xl px-3 py-2 text-xs resize-none"
+                      />
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => decideRelease(rel, 'Live')}
+                          className="rounded-full py-2 text-[11px] font-bold bg-[#c4d1ca] text-[#16141d] hover:brightness-105 cursor-pointer"
+                        >
+                          Ship Live
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => decideRelease(rel, 'Approved')}
+                          className="rounded-full py-2 text-[11px] font-bold bg-[#cfa7b8] text-[#16141d] hover:brightness-105 cursor-pointer"
+                        >
+                          Pre-Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => decideRelease(rel, 'Rejected')}
+                          className="rounded-full py-2 text-[11px] font-bold bg-[#d49a9e]/25 border border-[#d49a9e]/45 text-[#dfb0b3] hover:bg-[#d49a9e]/35 cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* 2. MEMBERS & ACCESS */}
+          {activeTab === 'members' && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+              <div className="xl:col-span-8 space-y-4">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#a198ac]/60 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    placeholder="Search Free-tier members by name or email..."
+                    className="w-full yume-input rounded-full pl-10 pr-4 py-2.5 text-sm"
+                  />
+                </div>
+                <div className="space-y-3">
+                  {snapshot.users
+                    .filter((u) => {
+                      const q = memberSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        u.stageName.toLowerCase().includes(q) ||
+                        u.name.toLowerCase().includes(q) ||
+                        u.email.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((u) => (
+                      <div key={u.id} className="yume-card rounded-[24px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-display text-base font-bold text-[#e4dfe9]">{u.stageName}</p>
+                            <StatusBadge status={u.status} />
+                            <span className="text-[11px] font-semibold text-[#a198ac]">Free</span>
+                          </div>
+                          <p className="text-xs text-[#a198ac] truncate">{u.email}</p>
+                          <p className="text-[11px] text-[#a198ac]/75 font-tabular mt-0.5">
+                            Plan: {u.planStartDate} → {u.planEndDate}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {u.status === 'pending' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => updateMemberStatus(u, 'approved')}
+                                className="rounded-full px-3 py-1.5 text-xs font-bold bg-[#c4d1ca] text-[#16141d] cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => updateMemberStatus(u, 'rejected')}
+                                className="rounded-full px-3 py-1.5 text-xs font-bold bg-[#d49a9e]/25 text-[#dfb0b3] cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMember(u);
+                              setMemberEditDraft({
+                                planStartDate: u.planStartDate,
+                                planEndDate: u.planEndDate,
+                                status: u.status,
+                                newPassword: '',
+                              });
+                            }}
+                            className="rounded-full px-3 py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          {u.role !== 'admin' && (
+                            <button
+                              type="button"
+                              onClick={() => onImpersonate(u)}
+                              className="rounded-full px-3 py-1.5 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <LogIn className="w-3 h-3" />
+                              <span>Access</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+
+              {/* Provision new Free-tier account */}
+              <form onSubmit={handleProvisionUser} className="xl:col-span-4 yume-panel rounded-[26px] p-5 space-y-3">
+                <h3 className="font-display text-lg font-bold text-[#e4dfe9]">Provision Free Account</h3>
+                <p className="text-xs text-[#a198ac]">Create a pre-approved Free-tier artist account immediately.</p>
+                <input
+                  type="text"
+                  required
+                  placeholder="Full Legal Name"
+                  value={newUserForm.name}
+                  onChange={(e) => setNewUserForm((f) => ({ ...f, name: e.target.value }))}
+                  className="w-full yume-input rounded-xl px-3.5 py-2 text-xs"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Artist / Stage Name"
+                  value={newUserForm.stageName}
+                  onChange={(e) => setNewUserForm((f) => ({ ...f, stageName: e.target.value }))}
+                  className="w-full yume-input rounded-xl px-3.5 py-2 text-xs"
+                />
+                <input
+                  type="email"
+                  required
+                  placeholder="Email Address"
+                  value={newUserForm.email}
+                  onChange={(e) => setNewUserForm((f) => ({ ...f, email: e.target.value }))}
+                  className="w-full yume-input rounded-xl px-3.5 py-2 text-xs"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="Temporary Password"
+                  value={newUserForm.password}
+                  onChange={(e) => setNewUserForm((f) => ({ ...f, password: e.target.value }))}
+                  className="w-full yume-input rounded-xl px-3.5 py-2 text-xs"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="date"
+                    value={newUserForm.planStartDate}
+                    onChange={(e) => setNewUserForm((f) => ({ ...f, planStartDate: e.target.value }))}
+                    className="w-full yume-input rounded-xl px-2.5 py-2 text-[11px] font-tabular"
+                  />
+                  <input
+                    type="date"
+                    value={newUserForm.planEndDate}
+                    onChange={(e) => setNewUserForm((f) => ({ ...f, planEndDate: e.target.value }))}
+                    className="w-full yume-input rounded-xl px-2.5 py-2 text-[11px] font-tabular"
+                  />
+                </div>
+                <button type="submit" className="w-full yume-cta rounded-full py-2.5 text-xs font-bold cursor-pointer">
+                  Create Pre-Approved Account
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* 3. OAC REQUESTS */}
+          {activeTab === 'oac' && (
+            <div className="space-y-4">
+              {snapshot.oacRequests.length === 0 ? (
+                <div className="yume-card rounded-[26px] p-10 text-center text-sm text-[#a198ac]">
+                  No OAC verification applications submitted.
+                </div>
+              ) : (
+                snapshot.oacRequests.map((o) => (
+                  <div key={o.id} className="yume-panel rounded-[26px] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-display text-lg font-bold text-[#e4dfe9]">{o.artistName}</h3>
+                        <StatusBadge status={o.status} />
+                      </div>
+                      <p className="text-xs text-[#a198ac]">Legal Name: {o.legalName} · {formatDate(o.createdAt)}</p>
+                      <div className="flex flex-wrap gap-3 text-xs pt-1">
+                        <a href={o.spotifyUrl} target="_blank" rel="noreferrer" className="text-[#c4d1ca] hover:underline inline-flex items-center gap-1">
+                          Spotify <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <a href={o.youtubeUrl} target="_blank" rel="noreferrer" className="text-[#cfa7b8] hover:underline inline-flex items-center gap-1">
+                          YouTube <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => decideOac(o.id, 'Approved')}
+                        className="rounded-full px-4 py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Confirm</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => decideOac(o.id, 'Rejected')}
+                        className="rounded-full px-4 py-2 text-xs font-bold bg-[#d49a9e]/25 border border-[#d49a9e]/40 text-[#dfb0b3] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Deny</span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* 4. SUPPORT DESK */}
+          {activeTab === 'support' && (
+            <div className="space-y-4">
+              {snapshot.tickets.map((t) => (
+                <div key={t.id} className="yume-panel rounded-[26px] p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-lg font-bold text-[#e4dfe9]">{t.subject}</h3>
+                      <p className="text-xs text-[#a198ac]">
+                        {t.artistName} ({t.artistEmail}) · {t.category} · {formatDate(t.createdAt)}
+                      </p>
+                    </div>
+                    <StatusBadge status={t.status} />
+                  </div>
+                  <p className="text-sm text-[#e4dfe9]/90 leading-relaxed">{t.message}</p>
+                  <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                    <input
+                      type="text"
+                      value={replyDrafts[t.id] ?? t.adminReply}
+                      onChange={(e) => setReplyDrafts((r) => ({ ...r, [t.id]: e.target.value }))}
+                      placeholder="Write admin reply..."
+                      className="flex-1 yume-input rounded-full px-4 py-2 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => resolveTicket(t.id, 'Resolved')}
+                      className="yume-cta rounded-full px-5 py-2 text-xs font-bold cursor-pointer"
+                    >
+                      Reply & Resolve
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 5. PAYOUT LEDGER */}
+          {activeTab === 'payouts' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {(['Pending', 'Approved', 'Rejected'] as const).map((st) => {
+                  const totals = payoutTotals(st);
+                  return (
+                    <div key={st} className="yume-card rounded-[24px] p-4">
+                      <p className="text-xs text-[#a198ac]">{st === 'Rejected' ? 'Declined' : st} Total</p>
+                      <p className="mt-1 font-display text-xl font-extrabold text-[#e4dfe9] font-tabular">
+                        {formatCurrency(totals.inr, 'INR')}
+                      </p>
+                      <p className="text-xs text-[#cfa7b8] font-tabular">
+                        {formatCurrency(totals.usd, 'USD')}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {(['All', 'Pending', 'Approved', 'Rejected'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setPayoutFilter(tab)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                      payoutFilter === tab ? 'bg-[#cfa7b8] text-[#16141d]' : 'bg-white/8 text-[#a198ac]'
+                    }`}
+                  >
+                    {tab === 'Rejected' ? 'Declined' : tab}
+                  </button>
+                ))}
+              </div>
+
+              <div className="yume-panel rounded-[26px] p-4 overflow-x-auto">
+                <table className="w-full text-left text-xs min-w-[780px]">
+                  <thead>
+                    <tr className="border-b border-white/10 text-[#a198ac]">
+                      <th className="py-2 pr-3">Artist</th>
+                      <th className="py-2 pr-3">Method / Details</th>
+                      <th className="py-2 pr-3">Amount</th>
+                      <th className="py-2 pr-3">Status</th>
+                      <th className="py-2 pr-3">UTR / Remarks</th>
+                      <th className="py-2 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/8">
+                    {filteredPayouts.map((p) => {
+                      const draft = payoutMeta[p.id] || {
+                        tx: p.transactionId,
+                        remark: p.adminRemark,
+                      };
+                      return (
+                        <tr key={p.id}>
+                          <td className="py-3 pr-3">
+                            <p className="font-semibold text-[#e4dfe9]">{p.artistName}</p>
+                            <p className="text-[11px] text-[#a198ac]">{formatDate(p.createdAt)}</p>
+                          </td>
+                          <td className="py-3 pr-3 text-[#a198ac]">
+                            <p className="text-[#e4dfe9] font-medium">{p.method}</p>
+                            <p className="text-[11px]">
+                              {p.method === 'UPI'
+                                ? p.details.upiId
+                                : `${p.details.bankName} · ${p.details.accountNumber} (${p.details.ifscCode})`}
+                            </p>
+                          </td>
+                          <td className="py-3 pr-3 font-mono font-bold text-[#c4d1ca] font-tabular">
+                            {formatCurrency(p.amount, p.currency)}
+                          </td>
+                          <td className="py-3 pr-3"><StatusBadge status={p.status} /></td>
+                          <td className="py-3 pr-3 space-y-1.5">
+                            <input
+                              type="text"
+                              value={draft.tx}
+                              onChange={(e) =>
+                                setPayoutMeta((m) => ({
+                                  ...m,
+                                  [p.id]: { ...draft, tx: e.target.value },
+                                }))
+                              }
+                              placeholder="UTR / Ref ID"
+                              className="w-36 yume-input rounded-lg px-2.5 py-1 text-[11px] font-mono"
+                            />
+                            <input
+                              type="text"
+                              value={draft.remark}
+                              onChange={(e) =>
+                                setPayoutMeta((m) => ({
+                                  ...m,
+                                  [p.id]: { ...draft, remark: e.target.value },
+                                }))
+                              }
+                              placeholder="Remark"
+                              className="w-36 yume-input rounded-lg px-2.5 py-1 text-[11px] block"
+                            />
+                          </td>
+                          <td className="py-3 text-right space-x-1.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => decidePayout(p.id, 'Approved')}
+                              className="rounded-full px-3 py-1 text-[11px] font-bold bg-[#c4d1ca] text-[#16141d] cursor-pointer"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => decidePayout(p.id, 'Rejected')}
+                              className="rounded-full px-3 py-1 text-[11px] font-bold bg-[#d49a9e]/25 text-[#dfb0b3] cursor-pointer"
+                            >
+                              Decline
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* 6. POST ROYALTIES */}
+          {activeTab === 'royalties' && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+              <form onSubmit={handlePostRoyalty} className="xl:col-span-7 yume-panel rounded-[28px] p-6 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="font-display text-xl font-bold text-[#e4dfe9]">Post Monthly Statement</h3>
+                  <div className="flex items-center gap-1 p-1 rounded-xl bg-[#14121b]/70 border border-white/10">
+                    {(['INR', 'USD'] as const).map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => setRoyaltyCurrency(code)}
+                        className={`px-3.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                          royaltyCurrency === code ? 'bg-[#c4d1ca] text-[#16141d]' : 'text-[#a198ac]'
+                        }`}
+                      >
+                        {code}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <label className="block">
+                  <span className="text-xs font-medium text-[#a198ac]">Artist Account</span>
+                  <select
+                    value={royaltyUserId}
+                    onChange={(e) => {
+                      setRoyaltyUserId(e.target.value);
+                      setRoyaltyReleaseId('');
+                    }}
+                    className="mt-1.5 w-full yume-input rounded-xl px-4 py-2.5 text-sm"
+                  >
+                    {artistUsers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.stageName} ({u.email})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <label className="block">
+                    <span className="text-xs font-medium text-[#a198ac]">Release (Optional Select)</span>
+                    <select
+                      value={royaltyReleaseId}
+                      onChange={(e) => {
+                        setRoyaltyReleaseId(e.target.value);
+                        const match = artistReleasesForRoyalty.find((r) => r.id === e.target.value);
+                        if (match) setRoyaltyReleaseName(match.releaseName);
+                      }}
+                      className="mt-1.5 w-full yume-input rounded-xl px-4 py-2.5 text-sm"
+                    >
+                      <option value="">Custom title...</option>
+                      {artistReleasesForRoyalty.map((r) => (
+                        <option key={r.id} value={r.id}>{r.releaseName}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-medium text-[#a198ac]">Statement Month</span>
+                    <input
+                      type="month"
+                      value={royaltyMonth}
+                      onChange={(e) => setRoyaltyMonth(e.target.value)}
+                      className="mt-1.5 w-full yume-input rounded-xl px-4 py-2.5 text-sm font-tabular"
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <label className="block">
+                    <span className="text-xs font-medium text-[#a198ac]">Release Name *</span>
+                    <input
+                      type="text"
+                      required
+                      value={royaltyReleaseName}
+                      onChange={(e) => setRoyaltyReleaseName(e.target.value)}
+                      placeholder="Midnight Lipstick"
+                      className="mt-1.5 w-full yume-input rounded-xl px-4 py-2.5 text-sm"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-medium text-[#a198ac]">Amount ({royaltyCurrency}) *</span>
+                    <input
+                      type="number"
+                      required
+                      step="0.01"
+                      min="0"
+                      value={royaltyAmount}
+                      onChange={(e) => setRoyaltyAmount(e.target.value)}
+                      placeholder={royaltyCurrency === 'INR' ? '12500.00' : '145.50'}
+                      className="mt-1.5 w-full yume-input rounded-xl px-4 py-2.5 text-sm font-mono font-tabular"
+                    />
+                  </label>
+                </div>
+                <input
+                  type="text"
+                  value={royaltyNote}
+                  onChange={(e) => setRoyaltyNote(e.target.value)}
+                  placeholder="Optional statement note"
+                  className="w-full yume-input rounded-xl px-4 py-2.5 text-sm"
+                />
+                <button type="submit" className="yume-cta rounded-full px-6 py-3 text-sm font-bold cursor-pointer">
+                  Post Statement Entry
+                </button>
+              </form>
+
+              {/* Live preview card */}
+              <div className="xl:col-span-5 yume-card rounded-[28px] p-6 space-y-4">
+                <p className="text-xs font-semibold text-[#cfa7b8]">Live Statement Entry Preview</p>
+                <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-5 space-y-2">
+                  <p className="text-xs text-[#a198ac]">{formatMonth(royaltyMonth)}</p>
+                  <p className="font-display text-xl font-bold text-[#e4dfe9]">
+                    {royaltyReleaseName || 'Release Title'}
+                  </p>
+                  <p className="text-xs text-[#a198ac]">
+                    For: {selectedArtistForRoyalty?.stageName || 'Select Artist'}
+                  </p>
+                  <p className="pt-3 font-display text-3xl font-extrabold text-[#c4d1ca] font-tabular">
+                    {formatCurrency(Number(royaltyAmount || 0), royaltyCurrency)}
+                  </p>
+                  {royaltyNote && <p className="text-xs text-[#a198ac] pt-1">{royaltyNote}</p>}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 7. BROADCASTS */}
+          {activeTab === 'broadcasts' && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+              <div className="xl:col-span-7 space-y-3">
+                <h3 className="font-display text-lg font-bold text-[#e4dfe9]">Dispatched Notifications</h3>
+                {snapshot.broadcasts.map((b) => (
+                  <div key={b.id} className="yume-card rounded-[24px] p-4 space-y-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-bold text-[#e4dfe9]">{b.title}</p>
+                          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${severityClasses(b.severity)}`}>
+                            {b.severity}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#a198ac]">
+                          Target: {b.targetName} · {formatDate(b.createdAt)}
+                        </p>
+                      </div>
+                      {confirmDeleteBrd === b.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBroadcast(b.id)}
+                            className="rounded-full px-3 py-1 text-[11px] font-bold bg-[#d49a9e] text-[#16141d] cursor-pointer"
+                          >
+                            Confirm Recall
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteBrd(null)}
+                            className="rounded-full px-2 py-1 text-[11px] text-[#a198ac] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteBrd(b.id)}
+                          className="w-8 h-8 rounded-full bg-white/8 hover:bg-[#d49a9e]/20 flex items-center justify-center text-[#a198ac] hover:text-[#dfb0b3] cursor-pointer"
+                          aria-label="Recall broadcast"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs text-[#a198ac] leading-relaxed">{b.message}</p>
+                  </div>
+                ))}
+              </div>
+
+              <form onSubmit={handleSendBroadcast} className="xl:col-span-5 yume-panel rounded-[28px] p-5 space-y-4">
+                <h3 className="font-display text-lg font-bold text-[#e4dfe9]">Broadcast Composer</h3>
+                <label className="block">
+                  <span className="text-xs font-medium text-[#a198ac]">Target Audience</span>
+                  <select
+                    value={brdTarget}
+                    onChange={(e) => setBrdTarget(e.target.value)}
+                    className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-xs"
+                  >
+                    <option value="ALL">Everyone (All Free Artists)</option>
+                    {artistUsers.map((u) => (
+                      <option key={u.id} value={u.id}>{u.stageName} ({u.email})</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(['Info', 'Success', 'Warning', 'Critical'] as BroadcastSeverity[]).map((sev) => (
+                    <button
+                      key={sev}
+                      type="button"
+                      onClick={() => setBrdSeverity(sev)}
+                      className={`py-1.5 rounded-full text-[11px] font-semibold cursor-pointer ${
+                        brdSeverity === sev ? 'bg-[#cfa7b8] text-[#16141d]' : 'bg-white/8 text-[#a198ac]'
+                      }`}
+                    >
+                      {sev}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={brdTitle}
+                  onChange={(e) => setBrdTitle(e.target.value)}
+                  placeholder="Headline"
+                  className="w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
+                />
+                <textarea
+                  rows={4}
+                  required
+                  value={brdMessage}
+                  onChange={(e) => setBrdMessage(e.target.value)}
+                  placeholder="Announcement text..."
+                  className="w-full yume-input rounded-xl px-3.5 py-2.5 text-sm resize-none"
+                />
+                <button
+                  type="submit"
+                  className="w-full yume-cta rounded-full py-2.5 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Dispatch Broadcast</span>
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* 8. C & P LINE TAGS */}
+          {activeTab === 'cp-lines' && (
+            <div className="space-y-4">
+              <div className="relative max-w-md">
+                <Search className="w-4 h-4 text-[#a198ac]/60 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={cpSearch}
+                  onChange={(e) => setCpSearch(e.target.value)}
+                  placeholder="Search members..."
+                  className="w-full yume-input rounded-full pl-10 pr-4 py-2.5 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {artistUsers
+                  .filter((u) => {
+                    const q = cpSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return u.stageName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+                  })
+                  .map((u) => {
+                    const draft = cpDrafts[u.id] || {
+                      c: u.authorizedCLines.join('\n'),
+                      p: u.authorizedPLines.join('\n'),
+                    };
+                    return (
+                      <div key={u.id} className="yume-panel rounded-[26px] p-5 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <p className="font-display text-base font-bold text-[#e4dfe9]">{u.stageName}</p>
+                            <p className="text-xs text-[#a198ac]">{u.email}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => saveCpLines(u)}
+                            className="yume-cta rounded-full px-4 py-1.5 text-xs font-bold cursor-pointer"
+                          >
+                            Save
+                          </button>
+                        </div>
+                        <label className="block">
+                          <span className="text-[11px] text-[#cfa7b8] font-semibold">Allowed C-Lines (one per line)</span>
+                          <textarea
+                            rows={2}
+                            value={draft.c}
+                            onChange={(e) =>
+                              setCpDrafts((m) => ({ ...m, [u.id]: { ...draft, c: e.target.value } }))
+                            }
+                            placeholder="© 2026 Artist Label"
+                            className="mt-1 w-full yume-input rounded-xl px-3 py-2 text-xs resize-none"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[11px] text-[#c4d1ca] font-semibold">Allowed P-Lines (one per line)</span>
+                          <textarea
+                            rows={2}
+                            value={draft.p}
+                            onChange={(e) =>
+                              setCpDrafts((m) => ({ ...m, [u.id]: { ...draft, p: e.target.value } }))
+                            }
+                            placeholder="℗ 2026 Artist Label"
+                            className="mt-1 w-full yume-input rounded-xl px-3 py-2 text-xs resize-none"
+                          />
+                        </label>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
+          {/* 9. IMPRINT LABELS */}
+          {activeTab === 'labels' && (
+            <div className="space-y-4">
+              <form onSubmit={handleAddLabel} className="yume-panel rounded-[26px] p-5 flex flex-col sm:flex-row gap-3 items-center">
+                <input
+                  type="text"
+                  required
+                  value={newLabelName}
+                  onChange={(e) => setNewLabelName(e.target.value)}
+                  placeholder="New imprint label name..."
+                  className="flex-1 w-full yume-input rounded-full px-4 py-2.5 text-sm"
+                />
+                <label className="inline-flex items-center gap-2 text-xs text-[#a198ac] whitespace-nowrap cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newLabelGlobal}
+                    onChange={(e) => setNewLabelGlobal(e.target.checked)}
+                    className="accent-[#cfa7b8]"
+                  />
+                  <span>Global label</span>
+                </label>
+                <button type="submit" className="yume-cta rounded-full px-5 py-2.5 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer">
+                  <Plus className="w-4 h-4" />
+                  <span>Add Label</span>
+                </button>
+              </form>
+              <div className="relative max-w-sm">
+                <Search className="w-4 h-4 text-[#a198ac]/60 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={labelSearch}
+                  onChange={(e) => setLabelSearch(e.target.value)}
+                  placeholder="Search labels..."
+                  className="w-full yume-input rounded-full pl-10 pr-4 py-2 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {snapshot.labels
+                  .filter((l) => l.name.toLowerCase().includes(labelSearch.toLowerCase()))
+                  .map((l) => (
+                    <div key={l.id} className="yume-card rounded-[22px] p-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-[#e4dfe9] truncate">{l.name}</p>
+                        <p className="text-xs text-[#a198ac]">
+                          {l.isGlobal ? 'Global Imprint' : l.ownerName}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteLabel(l.id)}
+                        className="w-8 h-8 rounded-full bg-white/8 hover:bg-[#d49a9e]/20 flex items-center justify-center text-[#a198ac] hover:text-[#dfb0b3] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {/* 10. ARTISTS DIRECTORY */}
+          {activeTab === 'artists' && (
+            <div className="space-y-4">
+              <div className="relative max-w-sm">
+                <Search className="w-4 h-4 text-[#a198ac]/60 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={artistDirSearch}
+                  onChange={(e) => setArtistDirSearch(e.target.value)}
+                  placeholder="Search artists directory..."
+                  className="w-full yume-input rounded-full pl-10 pr-4 py-2.5 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {snapshot.artists
+                  .filter((a) => a.name.toLowerCase().includes(artistDirSearch.toLowerCase()))
+                  .map((a) => {
+                    const owner = snapshot.users.find((u) => u.id === a.userId);
+                    const artistRows = [
+                      { label: 'Spotify', value: a.spotifyUrl, isLink: true },
+                      { label: 'Apple Music', value: a.appleMusicUrl, isLink: true },
+                      { label: 'Instagram', value: a.instagramUrl, isLink: true },
+                      { label: 'Default C-Line', value: a.defaultCLine, isLink: false },
+                      { label: 'Default P-Line', value: a.defaultPLine, isLink: false },
+                    ];
+                    const artistAllText = [
+                      `Artist: ${a.name}`,
+                      `Owner Email: ${owner?.email || '—'}`,
+                      `Spotify: ${a.spotifyUrl || '—'}`,
+                      `Apple Music: ${a.appleMusicUrl || '—'}`,
+                      `Instagram: ${a.instagramUrl || '—'}`,
+                      `Default C-Line: ${a.defaultCLine || '—'}`,
+                      `Default P-Line: ${a.defaultPLine || '—'}`,
+                    ].join('\n');
+
+                    return (
+                      <div key={a.id} className="yume-panel rounded-[26px] p-5 space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <h3 className="font-display text-lg font-bold text-[#e4dfe9] truncate">{a.name}</h3>
+                            <p className="text-xs text-[#a198ac] truncate">{owner?.email || 'Unknown owner'}</p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => copyText(artistAllText, `${a.name} details`)}
+                              className="rounded-full px-2.5 py-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3" />
+                              <span>Copy All</span>
+                            </button>
+                            {owner && owner.role !== 'admin' && (
+                              <button
+                                type="button"
+                                onClick={() => onImpersonate(owner)}
+                                className="rounded-full px-3 py-1.5 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <LogIn className="w-3 h-3" />
+                                <span>Access</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="space-y-1.5">
+                          {artistRows.map((row) => (
+                            <div
+                              key={row.label}
+                              className="flex items-center justify-between gap-2 rounded-xl bg-[#14121b]/55 border border-white/8 px-3 py-2"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">{row.label}</p>
+                                <p className="text-xs text-[#e4dfe9] truncate">{row.value || 'Not added'}</p>
+                              </div>
+                              {row.value && (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {row.isLink && (
+                                    <a
+                                      href={row.value}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      aria-label={`Open ${row.label}`}
+                                      className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca]"
+                                    >
+                                      <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => copyText(row.value, `${a.name} ${row.label}`)}
+                                    aria-label={`Copy ${row.label}`}
+                                    className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Full Specs Modal with complete release/track/artist details, copy buttons, & ISRC/UPC editing */}
+      <Modal
+        open={Boolean(specsRelease)}
+        onClose={() => setSpecsRelease(null)}
+        title={specsRelease ? `${specsRelease.releaseName} — Full Specs` : 'Full Specs'}
+        subtitle="Inspect every release, artist link, and track detail, copy anything in one click, or update ISRC/UPC."
+        maxWidth="max-w-4xl"
+      >
+        {specsRelease && (() => {
+          const referencedArtistNames = new Set(
+            [
+              specsRelease.mainArtist,
+              ...specsRelease.featuredArtists.split(','),
+              ...specsRelease.tracks.flatMap((t) => [t.mainArtist, ...t.featuredArtists.split(',')]),
+            ]
+              .map((n) => n.trim().toLowerCase())
+              .filter(Boolean),
+          );
+          const linkedArtists = snapshot.artists.filter((a) =>
+            referencedArtistNames.has(a.name.trim().toLowerCase()),
+          );
+
+          const releaseFields: Array<{ label: string; value: string; mono?: boolean }> = [
+            { label: 'Release Name', value: specsRelease.releaseName },
+            { label: 'Release Type', value: specsRelease.releaseType },
+            { label: 'Status', value: specsRelease.status },
+            { label: 'Main Artist', value: specsRelease.mainArtist },
+            { label: 'Featured Artists', value: specsRelease.featuredArtists },
+            { label: 'Other Artists / Contributors', value: specsRelease.otherArtists },
+            { label: 'Imprint Label', value: specsRelease.labelName },
+            { label: 'Primary Genre', value: specsRelease.primaryGenre },
+            { label: 'Sub-Genre', value: specsRelease.subGenre },
+            { label: 'Language', value: specsRelease.language },
+            { label: 'Content Type', value: specsRelease.contentType },
+            { label: 'Content ID (Release)', value: specsRelease.contentId ? 'Yes' : 'No' },
+            { label: 'Release Date', value: specsRelease.releaseDate, mono: true },
+            { label: 'C-Line (©)', value: specsRelease.cLine },
+            { label: 'P-Line (℗)', value: specsRelease.pLine },
+            { label: 'Artist Account Email', value: specsRelease.artistEmail },
+            { label: 'Submitted At', value: formatDate(specsRelease.submittedAt) },
+            { label: 'Updated At', value: formatDate(specsRelease.updatedAt) },
+          ];
+
+          const fullReleaseText = [
+            `=== RELEASE DETAILS ===`,
+            `Release Name: ${specsRelease.releaseName}`,
+            `Format: ${specsRelease.releaseType}`,
+            `Status: ${specsRelease.status}`,
+            `UPC: ${specsUpc || '—'}`,
+            `Main Artist: ${specsRelease.mainArtist}`,
+            `Featured Artists: ${specsRelease.featuredArtists || '—'}`,
+            `Other Artists: ${specsRelease.otherArtists || '—'}`,
+            `Label: ${specsRelease.labelName}`,
+            `Primary Genre: ${specsRelease.primaryGenre}`,
+            `Sub-Genre: ${specsRelease.subGenre || '—'}`,
+            `Language: ${specsRelease.language}`,
+            `Content Type: ${specsRelease.contentType}`,
+            `Content ID: ${specsRelease.contentId ? 'Yes' : 'No'}`,
+            `Release Date: ${specsRelease.releaseDate}`,
+            `C-Line: ${specsRelease.cLine}`,
+            `P-Line: ${specsRelease.pLine}`,
+            `Artist Email: ${specsRelease.artistEmail}`,
+            `Cover Art URL: ${specsRelease.coverArtUrl || '—'}`,
+            `Pitching Note: ${specsRelease.pitchingNote || '—'}`,
+            `Reviewer Feedback: ${specsRelease.reviewerFeedback || '—'}`,
+            ...linkedArtists.flatMap((a) => [
+              ``,
+              `--- ARTIST PROFILE: ${a.name} ---`,
+              `Spotify: ${a.spotifyUrl || '—'}`,
+              `Apple Music: ${a.appleMusicUrl || '—'}`,
+              `Instagram: ${a.instagramUrl || '—'}`,
+              `Default C-Line: ${a.defaultCLine || '—'}`,
+              `Default P-Line: ${a.defaultPLine || '—'}`,
+            ]),
+            ...specsRelease.tracks.flatMap((t, i) => [
+              ``,
+              `=== TRACK ${i + 1}: ${t.trackName} ===`,
+              `Track Name: ${t.trackName}`,
+              `ISRC: ${specsIsrcs[t.id] ?? t.isrc}`,
+              `Main Artist: ${t.mainArtist}`,
+              `Featured Artists: ${t.featuredArtists || '—'}`,
+              `Other Artists: ${t.otherArtists || '—'}`,
+              `Genre: ${t.genre}`,
+              `Sub-Genre: ${t.subGenre || '—'}`,
+              `Language: ${t.language}`,
+              `Producer: ${t.producer || '—'}`,
+              `Lyricist: ${t.lyricist || '—'}`,
+              `Composer: ${t.composer || '—'}`,
+              `Explicit: ${t.explicit ? 'Yes' : 'No'}`,
+              `Content ID: ${t.contentId ? 'Yes' : 'No'}`,
+              `Audio File: ${t.audioFileName || '—'}`,
+              `Audio URL: ${t.audioUrl || '—'}`,
+              `Drive Link: ${t.driveLink || '—'}`,
+              `Lyrics:\n${t.lyrics || 'No lyrics provided.'}`,
+            ]),
+          ].join('\n');
+
+          return (
+            <div className="space-y-5">
+              {/* Header bar with Cover + Copy All */}
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[#14121b]/60 border border-white/10 p-4">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <CoverArt src={specsRelease.coverArtUrl} alt={specsRelease.releaseName} className="w-16 h-16 rounded-xl" />
+                  <div className="min-w-0">
+                    <p className="font-display text-base font-bold text-[#e4dfe9] truncate">
+                      {specsRelease.releaseName}
+                    </p>
+                    <p className="text-xs text-[#cfa7b8] truncate">
+                      {specsRelease.mainArtist}
+                      {specsRelease.featuredArtists ? ` feat. ${specsRelease.featuredArtists}` : ''}
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      {specsRelease.coverArtUrl && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => downloadCover(specsRelease)}
+                            className="rounded-full px-2.5 py-1 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>Cover</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyText(specsRelease.coverArtUrl, 'Cover Art URL')}
+                            className="rounded-full px-2.5 py-1 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>Cover URL</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyText(fullReleaseText, 'all release & track details')}
+                  className="yume-cta rounded-full px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy All Details</span>
+                </button>
+              </div>
+
+              {/* Editable UPC + Release Fields */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                <div className="sm:col-span-2 lg:col-span-1 rounded-xl bg-[#14121b]/60 border border-white/10 px-3 py-2">
+                  <span className="text-[10px] uppercase tracking-wider text-[#a198ac]">UPC Code</span>
+                  <div className="mt-1 flex gap-1.5">
+                    <input
+                      type="text"
+                      value={specsUpc}
+                      onChange={(e) => setSpecsUpc(e.target.value)}
+                      className="flex-1 min-w-0 yume-input rounded-lg px-2.5 py-1 text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => copyText(specsUpc, 'UPC')}
+                      className="p-1.5 rounded-lg bg-white/10 hover:bg-white/18 text-[#e4dfe9] cursor-pointer"
+                      aria-label="Copy UPC"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {releaseFields.map((field) => (
+                  <div
+                    key={field.label}
+                    className="rounded-xl bg-[#14121b]/55 border border-white/8 px-3 py-2 flex items-start justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">{field.label}</p>
+                      <p className={`text-xs text-[#e4dfe9] mt-0.5 break-words ${field.mono ? 'font-mono' : ''}`}>
+                        {field.value || '—'}
+                      </p>
+                    </div>
+                    {field.value && (
+                      <button
+                        type="button"
+                        onClick={() => copyText(field.value, field.label)}
+                        aria-label={`Copy ${field.label}`}
+                        className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] shrink-0 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* Pitching Note & Reviewer Feedback */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl bg-[#14121b]/55 border border-white/10 p-3 flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">Pitching / Editorial Note</p>
+                    <p className="text-xs text-[#e4dfe9] mt-1 whitespace-pre-wrap break-words">
+                      {specsRelease.pitchingNote || 'None provided.'}
+                    </p>
+                  </div>
+                  {specsRelease.pitchingNote && (
+                    <button
+                      type="button"
+                      onClick={() => copyText(specsRelease.pitchingNote, 'Pitching Note')}
+                      className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] shrink-0 cursor-pointer"
+                      aria-label="Copy Pitching Note"
+                    >
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+                <div className="rounded-xl bg-[#14121b]/55 border border-white/10 p-3 flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">Reviewer Feedback</p>
+                    <p className="text-xs text-[#e4dfe9] mt-1 whitespace-pre-wrap break-words">
+                      {specsRelease.reviewerFeedback || 'None yet.'}
+                    </p>
+                  </div>
+                  {specsRelease.reviewerFeedback && (
+                    <button
+                      type="button"
+                      onClick={() => copyText(specsRelease.reviewerFeedback, 'Reviewer Feedback')}
+                      className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] shrink-0 cursor-pointer"
+                      aria-label="Copy Reviewer Feedback"
+                    >
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Linked Artist Social Profiles */}
+              {linkedArtists.length > 0 && (
+                <div className="space-y-2.5">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[#c4d1ca]">
+                    Artist Social Profiles
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {linkedArtists.map((a) => (
+                      <div key={a.id} className="rounded-2xl bg-[#14121b]/55 border border-white/10 p-3.5 space-y-2">
+                        <p className="text-sm font-bold text-[#e4dfe9]">{a.name}</p>
+                        {[
+                          { label: 'Spotify', value: a.spotifyUrl, isLink: true },
+                          { label: 'Apple Music', value: a.appleMusicUrl, isLink: true },
+                          { label: 'Instagram', value: a.instagramUrl, isLink: true },
+                        ].map((row) => (
+                          <div
+                            key={row.label}
+                            className="flex items-center justify-between gap-2 rounded-xl bg-white/4 border border-white/8 px-3 py-1.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[10px] text-[#a198ac]">{row.label}</p>
+                              <p className="text-xs text-[#e4dfe9] truncate">{row.value || 'Not added'}</p>
+                            </div>
+                            {row.value && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                {row.isLink && (
+                                  <a
+                                    href={row.value}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca]"
+                                    aria-label={`Open ${row.label}`}
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => copyText(row.value, `${a.name} ${row.label}`)}
+                                  className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+                                  aria-label={`Copy ${row.label}`}
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Tracks Full Detail Cards */}
+              <div className="space-y-3">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#cfa7b8]">
+                  Tracks ({specsRelease.tracks.length})
+                </p>
+                {specsRelease.tracks.map((t, i) => {
+                  const trackIsrc = specsIsrcs[t.id] ?? t.isrc;
+                  const trackFields: Array<{ label: string; value: string; mono?: boolean; isLink?: boolean }> = [
+                    { label: 'Track Name', value: t.trackName },
+                    { label: 'Main Artist', value: t.mainArtist },
+                    { label: 'Featured Artists', value: t.featuredArtists },
+                    { label: 'Other Artists', value: t.otherArtists },
+                    { label: 'Genre', value: t.genre },
+                    { label: 'Sub-Genre', value: t.subGenre },
+                    { label: 'Language', value: t.language },
+                    { label: 'Producer', value: t.producer },
+                    { label: 'Lyricist', value: t.lyricist },
+                    { label: 'Composer', value: t.composer },
+                    { label: 'Explicit', value: t.explicit ? 'Yes' : 'No' },
+                    { label: 'Content ID', value: t.contentId ? 'Yes' : 'No' },
+                    { label: 'Audio File Name', value: t.audioFileName },
+                    { label: 'Audio URL', value: t.audioUrl, isLink: true },
+                    { label: 'Drive Link', value: t.driveLink, isLink: true },
+                  ];
+                  const trackAllText = [
+                    `Track ${i + 1}: ${t.trackName}`,
+                    `ISRC: ${trackIsrc || '—'}`,
+                    ...trackFields.map((f) => `${f.label}: ${f.value || '—'}`),
+                    `Lyrics:\n${t.lyrics || 'No lyrics provided.'}`,
+                  ].join('\n');
+
+                  return (
+                    <div key={t.id} className="yume-card rounded-2xl p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+                        <p className="text-sm font-bold text-[#e4dfe9]">
+                          {i + 1}. {t.trackName}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] uppercase text-[#a198ac]">ISRC</span>
+                            <input
+                              type="text"
+                              value={trackIsrc}
+                              onChange={(e) =>
+                                setSpecsIsrcs((m) => ({ ...m, [t.id]: e.target.value.toUpperCase() }))
+                              }
+                              className="w-36 yume-input rounded-lg px-2.5 py-1 text-xs font-mono uppercase"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => copyText(trackIsrc, `Track ${i + 1} ISRC`)}
+                              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/18 text-[#e4dfe9] cursor-pointer"
+                              aria-label="Copy ISRC"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyText(trackAllText, `Track ${i + 1} details`)}
+                            className="rounded-full px-3 py-1 text-[11px] font-semibold bg-[#c4d1ca]/18 hover:bg-[#c4d1ca]/28 text-[#c4d1ca] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>Copy Track</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {trackFields.map((field) => (
+                          <div
+                            key={field.label}
+                            className="rounded-xl bg-[#14121b]/55 border border-white/8 px-3 py-2 flex items-start justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">{field.label}</p>
+                              <p className={`text-xs text-[#e4dfe9] mt-0.5 break-all ${field.mono ? 'font-mono' : ''}`}>
+                                {field.value || '—'}
+                              </p>
+                            </div>
+                            {field.value && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                {field.isLink && (
+                                  <a
+                                    href={field.value}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="p-1 rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca]"
+                                    aria-label={`Open ${field.label}`}
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => copyText(field.value, `Track ${i + 1} ${field.label}`)}
+                                  className="p-1 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+                                  aria-label={`Copy ${field.label}`}
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="rounded-xl bg-[#14121b]/65 border border-white/10 p-3">
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <p className="text-[11px] font-semibold text-[#cfa7b8]">Lyrics</p>
+                          {t.lyrics && (
+                            <button
+                              type="button"
+                              onClick={() => copyText(t.lyrics, `Track ${i + 1} lyrics`)}
+                              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold bg-white/10 hover:bg-white/18 text-[#e4dfe9] cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3" />
+                              <span>Copy Lyrics</span>
+                            </button>
+                          )}
+                        </div>
+                        <pre className="whitespace-pre-wrap text-xs text-[#e4dfe9]/90 font-sans leading-relaxed">
+                          {t.lyrics || 'No lyrics provided.'}
+                        </pre>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex justify-end gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSpecsRelease(null)}
+                  className="rounded-full px-5 py-2 text-xs font-semibold bg-white/8 text-[#a198ac] cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={saveSpecs}
+                  className="yume-cta rounded-full px-6 py-2 text-xs font-bold cursor-pointer"
+                >
+                  Save ISRC / UPC
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      {/* Edit Member Modal */}
+      <Modal
+        open={Boolean(editingMember)}
+        onClose={() => setEditingMember(null)}
+        title={editingMember ? `Edit ${editingMember.stageName}` : 'Edit Member'}
+        subtitle="Update Free-tier access status, plan dates, or reset password."
+        maxWidth="max-w-md"
+      >
+        {editingMember && (
+          <form onSubmit={saveMemberEdit} className="space-y-4">
+            <label className="block">
+              <span className="text-xs font-medium text-[#a198ac]">Approval Status</span>
+              <select
+                value={memberEditDraft.status}
+                onChange={(e) =>
+                  setMemberEditDraft((d) => ({ ...d, status: e.target.value as UserProfile['status'] }))
+                }
+                className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
+              >
+                <option value="approved">Approved</option>
+                <option value="pending">Pending</option>
+                <option value="rejected">Rejected</option>
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-xs font-medium text-[#a198ac]">Plan Start</span>
+                <input
+                  type="date"
+                  value={memberEditDraft.planStartDate}
+                  onChange={(e) => setMemberEditDraft((d) => ({ ...d, planStartDate: e.target.value }))}
+                  className="mt-1.5 w-full yume-input rounded-xl px-3 py-2 text-xs font-tabular"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-medium text-[#a198ac]">Plan End</span>
+                <input
+                  type="date"
+                  value={memberEditDraft.planEndDate}
+                  onChange={(e) => setMemberEditDraft((d) => ({ ...d, planEndDate: e.target.value }))}
+                  className="mt-1.5 w-full yume-input rounded-xl px-3 py-2 text-xs font-tabular"
+                />
+              </label>
+            </div>
+            <label className="block">
+              <span className="text-xs font-medium text-[#a198ac]">Reset Password (optional)</span>
+              <input
+                type="password"
+                minLength={6}
+                value={memberEditDraft.newPassword}
+                onChange={(e) => setMemberEditDraft((d) => ({ ...d, newPassword: e.target.value }))}
+                placeholder="Leave blank to keep existing"
+                className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingMember(null)}
+                className="rounded-full px-4 py-2 text-xs font-semibold bg-white/8 text-[#a198ac] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="yume-cta rounded-full px-5 py-2 text-xs font-bold cursor-pointer">
+                Save Changes
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+    </div>
+  );
+}

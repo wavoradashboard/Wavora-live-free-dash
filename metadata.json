@@ -1,0 +1,6 @@
+{
+  "name": "Yume — Free Music Distribution",
+  "description": "Free-tier music distribution dashboard for independent artists and administrators, featuring release submission, catalogue management, promotional posters, royalty reports, payouts, support, and OAC tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
