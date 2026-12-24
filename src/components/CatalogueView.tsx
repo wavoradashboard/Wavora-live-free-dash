@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Disc3, Image as ImageIcon, Search } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Disc3, Image as ImageIcon, Search, Sparkles } from 'lucide-react';
 import { formatDate } from '../lib/format';
-import type { ReleaseRecord, ReleaseStatus } from '../types';
+import type { ReleaseRecord, ReleaseStatus, UserProfile } from '../types';
+import { ReleaseSuccessView } from './ReleaseSuccessView';
 import { CoverArt, EmptyState, StatusBadge } from './ui';
 
 const STATUS_FILTERS: Array<'All' | ReleaseStatus> = [
@@ -13,17 +14,22 @@ const STATUS_FILTERS: Array<'All' | ReleaseStatus> = [
 ];
 
 export function CatalogueView({
+  user,
   releases,
   onOpenPoster,
   onGoNewRelease,
+  onNotify,
 }: {
+  user: UserProfile;
   releases: ReleaseRecord[];
   onOpenPoster: (release: ReleaseRecord) => void;
   onGoNewRelease: () => void;
+  onNotify: (type: 'success' | 'error', message: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | ReleaseStatus>('All');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [deliveryRelease, setDeliveryRelease] = useState<ReleaseRecord | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -39,6 +45,31 @@ export function CatalogueView({
       );
     });
   }, [releases, query, statusFilter]);
+
+  if (deliveryRelease) {
+    return (
+      <div className="space-y-4">
+        <button
+          type="button"
+          onClick={() => setDeliveryRelease(null)}
+          className="rounded-full px-4 py-2 text-xs font-semibold bg-white/8 hover:bg-white/15 border border-white/12 text-[#e4dfe9] inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back to Music Catalogue</span>
+        </button>
+        <ReleaseSuccessView
+          release={deliveryRelease}
+          user={user}
+          onSubmitAnother={() => {
+            setDeliveryRelease(null);
+            onGoNewRelease();
+          }}
+          onViewCatalogue={() => setDeliveryRelease(null)}
+          onNotify={onNotify}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -122,11 +153,19 @@ export function CatalogueView({
                   <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => onOpenPoster(rel)}
+                      onClick={() => setDeliveryRelease(rel)}
                       className="yume-cta rounded-full px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Delivery View</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenPoster(rel)}
+                      className="rounded-full px-3.5 py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 border border-white/12 text-[#e4dfe9] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
                       <ImageIcon className="w-3.5 h-3.5" />
-                      <span>Releasing Soon Poster</span>
+                      <span>Poster</span>
                     </button>
                     <button
                       type="button"

@@ -605,9 +605,11 @@ export default function App() {
                 )}
                 {activeView === 'catalogue' && (
                   <CatalogueView
+                    user={effectiveUser}
                     releases={snapshot.releases}
                     onOpenPoster={(rel) => setPosterRelease(rel)}
                     onGoNewRelease={() => navigateTo('new-release')}
+                    onNotify={showNotice}
                   />
                 )}
                 {activeView === 'revenue' && (

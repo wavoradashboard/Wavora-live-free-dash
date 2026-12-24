@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  CheckCircle2,
   Lock,
   Music2,
   Plus,
@@ -25,6 +24,7 @@ import type {
   UserProfile,
 } from '../types';
 import { CoverArt } from './ui';
+import { ReleaseSuccessView } from './ReleaseSuccessView';
 
 interface ReleaseDraft {
   step: 1 | 2 | 3;
@@ -501,57 +501,16 @@ export function NewReleaseWizard({
 
   if (submittedRelease) {
     return (
-      <div className="yume-panel rounded-[32px] p-8 sm:p-10 text-center max-w-2xl mx-auto space-y-6">
-        <div className="w-16 h-16 rounded-full bg-[#c4d1ca]/20 border border-[#c4d1ca]/40 text-[#c4d1ca] flex items-center justify-center mx-auto">
-          <CheckCircle2 className="w-8 h-8" />
-        </div>
-        <div className="space-y-2">
-          <h2 className="font-display text-3xl font-extrabold text-[#e4dfe9]">
-            Release Submitted
-          </h2>
-          <p className="text-sm text-[#a198ac] max-w-md mx-auto">
-            <strong className="text-[#e4dfe9]">{submittedRelease.releaseName}</strong> is now in our queue for the 10-day release time to Spotify, Apple Music, YouTube & Amazon Music.
-          </p>
-        </div>
-
-        <div className="yume-card rounded-2xl p-4 inline-flex items-center gap-4 text-left">
-          <CoverArt src={submittedRelease.coverArtUrl} alt={submittedRelease.releaseName} className="w-16 h-16 rounded-xl" />
-          <div>
-            <p className="text-sm font-bold text-[#e4dfe9]">{submittedRelease.releaseName}</p>
-            <p className="text-xs text-[#cfa7b8]">{submittedRelease.mainArtist}</p>
-            <p className="text-[11px] text-[#a198ac]">
-              {submittedRelease.releaseType} · {submittedRelease.tracks.length} track{submittedRelease.tracks.length === 1 ? '' : 's'} · {submittedRelease.labelName}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-          <button
-            type="button"
-            onClick={() => onOpenPoster(submittedRelease)}
-            className="yume-cta rounded-full px-6 py-3 text-sm font-bold cursor-pointer"
-          >
-            Generate Releasing Soon Poster
-          </button>
-          <button
-            type="button"
-            onClick={onGoCatalogue}
-            className="rounded-full px-5 py-3 text-sm font-semibold bg-white/10 hover:bg-white/16 border border-white/12 text-[#e4dfe9] cursor-pointer"
-          >
-            Open Music Catalogue
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSubmittedRelease(null);
-              resetWizard(true);
-            }}
-            className="rounded-full px-5 py-3 text-sm font-semibold text-[#a198ac] hover:text-[#e4dfe9] cursor-pointer"
-          >
-            Submit Another
-          </button>
-        </div>
-      </div>
+      <ReleaseSuccessView
+        release={submittedRelease}
+        user={user}
+        onSubmitAnother={() => {
+          setSubmittedRelease(null);
+          resetWizard(true);
+        }}
+        onViewCatalogue={onGoCatalogue}
+        onNotify={onNotify}
+      />
     );
   }
 
