@@ -21,6 +21,7 @@ import {
 import {
   deleteObjectFromR2,
   deleteRowFromSupabase,
+  deleteRowsByColumnFromSupabase,
   extractR2KeyFromUrl,
   getR2SignedDownloadUrl,
   isR2Configured,
@@ -1285,6 +1286,141 @@ app.patch('/api/admin/users/:id', requireAdmin, async (req, res) => {
   }
 
   res.json({ user: sanitizeUser(u) });
+});
+
+// Admin: Permanently remove a non-admin user and their associated records/files from database & cloud storage
+app.delete('/api/admin/users/:id', requireAdmin, async (req: AuthedRequest, res: Response) => {
+  const db = readDb();
+  const idx = db.users.findIndex((u) => u.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Member not found.' });
+    return;
+  }
+  const target = db.users[idx];
+  if (target.id === req.currentUser?.id) {
+    res.status(400).json({ error: 'You cannot delete your own admin account.' });
+    return;
+  }
+  if (target.role === 'admin') {
+    res.status(400).json({ error: 'Admin accounts cannot be removed here.' });
+    return;
+  }
+
+  const userReleases = db.releases.filter((r) => r.userId === target.id);
+  const remainingReleases = db.releases.filter((r) => r.userId !== target.id);
+  const userLabelsToRemove = db.labels.filter((l) => l.userId === target.id && !l.isGlobal);
+
+  // Collect URLs still referenced by remaining releases so we never delete shared assets
+  const sharedUrls = new Set<string>();
+  for (const rel of remainingReleases) {
+    if (rel.coverArtUrl) sharedUrls.add(rel.coverArtUrl.trim());
+    for (const tr of rel.tracks) {
+      if (tr.audioUrl) sharedUrls.add(tr.audioUrl.trim());
+    }
+  }
+
+  const fileIdsToRemove = new Set<string>();
+  const r2KeysToDelete = new Set<string>();
+  const localFilesToDelete = new Set<string>();
+
+  const candidateUrls = new Set<string>();
+  for (const rel of userReleases) {
+    if (rel.coverArtUrl) candidateUrls.add(rel.coverArtUrl.trim());
+    for (const tr of rel.tracks) {
+      if (tr.audioUrl) candidateUrls.add(tr.audioUrl.trim());
+    }
+  }
+
+  for (const rawUrl of candidateUrls) {
+    if (!rawUrl || sharedUrls.has(rawUrl)) continue;
+    const apiMatch = rawUrl.match(/\/api\/files\/([^/?#]+)/);
+    if (apiMatch && apiMatch[1]) {
+      const meta = db.files.find((f) => f.id === apiMatch[1]);
+      if (meta) {
+        fileIdsToRemove.add(meta.id);
+        if (meta.provider === 'r2') r2KeysToDelete.add(meta.diskName);
+        else localFilesToDelete.add(meta.diskName);
+      }
+      continue;
+    }
+    const r2Key = extractR2KeyFromUrl(rawUrl);
+    if (r2Key) {
+      r2KeysToDelete.add(r2Key);
+      const matchingMeta = db.files.find((f) => f.diskName === r2Key);
+      if (matchingMeta) fileIdsToRemove.add(matchingMeta.id);
+    }
+  }
+
+  // Also clean up any unreferenced files uploaded directly by this user
+  const sharedFileIds = new Set<string>();
+  for (const url of sharedUrls) {
+    const apiMatch = url.match(/\/api\/files\/([^/?#]+)/);
+    if (apiMatch && apiMatch[1]) sharedFileIds.add(apiMatch[1]);
+    const r2Key = extractR2KeyFromUrl(url);
+    if (r2Key) {
+      const m = db.files.find((f) => f.diskName === r2Key);
+      if (m) sharedFileIds.add(m.id);
+    }
+  }
+  for (const f of db.files) {
+    if (f.uploadedBy === target.id && !sharedFileIds.has(f.id)) {
+      fileIdsToRemove.add(f.id);
+      if (f.provider === 'r2') r2KeysToDelete.add(f.diskName);
+      else localFilesToDelete.add(f.diskName);
+    }
+  }
+
+  let deletedFilesCount = 0;
+  for (const key of r2KeysToDelete) {
+    const removed = await deleteObjectFromR2(key);
+    if (removed) deletedFilesCount += 1;
+  }
+
+  for (const diskName of localFilesToDelete) {
+    try {
+      const baseDir = path.resolve(UPLOADS_DIR);
+      const safePath = path.resolve(baseDir, path.basename(diskName));
+      if (safePath.startsWith(baseDir + path.sep) && fs.existsSync(safePath)) {
+        fs.unlinkSync(safePath);
+        deletedFilesCount += 1;
+      }
+    } catch (err) {
+      console.error('Local file delete error:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  db.users = db.users.filter((u) => u.id !== target.id);
+  db.releases = remainingReleases;
+  db.artists = db.artists.filter((a) => a.userId !== target.id);
+  db.statements = db.statements.filter((s) => s.userId !== target.id);
+  db.payouts = db.payouts.filter((p) => p.userId !== target.id);
+  db.tickets = db.tickets.filter((t) => t.userId !== target.id);
+  db.oacRequests = db.oacRequests.filter((o) => o.userId !== target.id);
+  db.broadcasts = db.broadcasts.filter((b) => b.targetUserId !== target.id);
+  const labelIdsToRemove = new Set(userLabelsToRemove.map((l) => l.id));
+  db.labels = db.labels.filter((l) => !labelIdsToRemove.has(l.id));
+  db.files = db.files.filter((f) => !fileIdsToRemove.has(f.id));
+  writeDb(db);
+
+  await Promise.allSettled([
+    deleteRowFromSupabase('wavora_users', target.id),
+    deleteRowsByColumnFromSupabase('wavora_releases', 'user_id', target.id),
+    deleteRowsByColumnFromSupabase('wavora_artists', 'user_id', target.id),
+    deleteRowsByColumnFromSupabase('wavora_statements', 'user_id', target.id),
+    deleteRowsByColumnFromSupabase('wavora_payouts', 'user_id', target.id),
+    deleteRowsByColumnFromSupabase('wavora_tickets', 'user_id', target.id),
+    deleteRowsByColumnFromSupabase('wavora_oac_requests', 'user_id', target.id),
+    deleteRowsByColumnFromSupabase('wavora_broadcasts', 'target_user_id', target.id),
+    ...Array.from(labelIdsToRemove).map((lid) => deleteRowFromSupabase('wavora_labels', lid)),
+    ...Array.from(fileIdsToRemove).map((fid) => deleteRowFromSupabase('wavora_files', fid)),
+  ]);
+
+  res.json({
+    ok: true,
+    deletedUserId: target.id,
+    deletedReleasesCount: userReleases.length,
+    deletedFilesCount,
+  });
 });
 
 // Admin: OAC decision

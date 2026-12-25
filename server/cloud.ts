@@ -60,7 +60,7 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     broadcastsRes,
     filesRes,
   ] = await Promise.all([
-    sb.from('wavora_users').select('*'),
+    sb.from('wavora_users').select('*').order('created_at', { ascending: false }),
     sb.from('wavora_labels').select('*'),
     sb.from('wavora_artists').select('*'),
     sb.from('wavora_releases').select('*'),
@@ -252,29 +252,41 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
   };
 }
 
+export function toSupabaseUserRow(u: StoredUser) {
+  return {
+    id: u.id,
+    email: u.email.trim().toLowerCase(),
+    name: u.name,
+    stage_name: u.stageName,
+    role: u.role,
+    plan: 'Free' as const,
+    status: u.status,
+    plan_start_date: u.planStartDate,
+    plan_end_date: u.planEndDate,
+    authorized_c_lines: u.authorizedCLines,
+    authorized_p_lines: u.authorizedPLines,
+    payout_details: u.payoutDetails,
+    password_hash: u.passwordHash,
+    created_at: u.createdAt,
+  };
+}
+
+export async function upsertUserToSupabase(u: StoredUser): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  const { error } = await sb.from('wavora_users').upsert(toSupabaseUserRow(u));
+  if (error) {
+    throw new Error(`Supabase user save error: ${error.message}`);
+  }
+}
+
 export async function pushDatabaseToSupabase(db: DatabaseState): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
 
   if (db.users.length > 0) {
-    await sb.from('wavora_users').upsert(
-      db.users.map((u) => ({
-        id: u.id,
-        email: u.email,
-        name: u.name,
-        stage_name: u.stageName,
-        role: u.role,
-        plan: 'Free',
-        status: u.status,
-        plan_start_date: u.planStartDate,
-        plan_end_date: u.planEndDate,
-        authorized_c_lines: u.authorizedCLines,
-        authorized_p_lines: u.authorizedPLines,
-        payout_details: u.payoutDetails,
-        password_hash: u.passwordHash,
-        created_at: u.createdAt,
-      })),
-    );
+    const { error } = await sb.from('wavora_users').upsert(db.users.map(toSupabaseUserRow));
+    if (error) console.error('Supabase upsert wavora_users error:', error.message);
   }
 
   if (db.labels.length > 0) {
@@ -444,6 +456,16 @@ export async function deleteRowFromSupabase(table: string, id: string): Promise<
   const sb = getSupabase();
   if (!sb) return;
   await sb.from(table).delete().eq('id', id);
+}
+
+export async function deleteRowsByColumnFromSupabase(
+  table: string,
+  column: string,
+  value: string,
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  await sb.from(table).delete().eq(column, value);
 }
 
 // ------------------------------------------------------------

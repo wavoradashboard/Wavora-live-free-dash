@@ -249,9 +249,9 @@ export async function notifyUserAccountStatusChanged(
   user: { id: string; name: string; stageName?: string; email: string },
   newStatus: 'approved' | 'rejected',
   options?: { preApproved?: boolean },
-): Promise<void> {
-  if (!isEmailConfigured()) return;
-  if (newStatus !== 'approved' && newStatus !== 'rejected') return;
+): Promise<boolean> {
+  if (!isEmailConfigured()) return false;
+  if (newStatus !== 'approved' && newStatus !== 'rejected') return false;
 
   const { adminEmail } = getEmailConfig();
   const isApproved = newStatus === 'approved';
@@ -294,7 +294,7 @@ export async function notifyUserAccountStatusChanged(
       intro,
       rows,
     }),
-    text: `${heading}\n\n${intro}\nAccount Name: ${user.name || displayName}\nEmail: ${user.email}\nStatus: ${isApproved ? 'Approved' : 'Rejected'}\nAccount ID: ${user.id}`,
+    text: `${heading}\n\n${intro}\nAccount Name: ${user.name || displayName}\nEmail: ${user.email}\nStatus: ${isPreApproved ? 'Pre-Approved' : isApproved ? 'Approved' : 'Rejected'}\nAccount ID: ${user.id}`,
   });
 
   const adminTask =
@@ -313,7 +313,8 @@ export async function notifyUserAccountStatusChanged(
         })
       : Promise.resolve(false);
 
-  await Promise.allSettled([userTask, adminTask]);
+  const [userRes] = await Promise.allSettled([userTask, adminTask]);
+  return userRes.status === 'fulfilled' && Boolean(userRes.value);
 }
 
 export async function notifyNewArtistApplication(user: {

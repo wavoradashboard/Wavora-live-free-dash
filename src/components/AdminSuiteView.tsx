@@ -102,6 +102,8 @@ export function AdminSuiteView({
   const [confirmDeleteBrd, setConfirmDeleteBrd] = useState<string | null>(null);
   const [confirmDeleteRelId, setConfirmDeleteRelId] = useState<string | null>(null);
   const [deletingRelId, setDeletingRelId] = useState<string | null>(null);
+  const [confirmDeleteMemberId, setConfirmDeleteMemberId] = useState<string | null>(null);
+  const [deletingMemberId, setDeletingMemberId] = useState<string | null>(null);
 
   // C & P Lines
   const [cpSearch, setCpSearch] = useState('');
@@ -270,6 +272,23 @@ export function AdminSuiteView({
       await onRefresh();
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Could not save member.');
+    }
+  }
+
+  async function deleteMember(u: UserProfile) {
+    setDeletingMemberId(u.id);
+    try {
+      await apiRequest(`/api/admin/users/${u.id}`, {
+        method: 'DELETE',
+      });
+      setConfirmDeleteMemberId(null);
+      if (editingMember?.id === u.id) setEditingMember(null);
+      onNotify('success', `Removed ${u.stageName} (${u.email}) from database.`);
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not remove user.');
+    } finally {
+      setDeletingMemberId(null);
     }
   }
 
@@ -837,14 +856,46 @@ export function AdminSuiteView({
                             Edit
                           </button>
                           {u.role !== 'admin' && (
-                            <button
-                              type="button"
-                              onClick={() => onImpersonate(u)}
-                              className="rounded-full px-3 py-1.5 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <LogIn className="w-3 h-3" />
-                              <span>Access</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onImpersonate(u)}
+                                className="rounded-full px-3 py-1.5 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <LogIn className="w-3 h-3" />
+                                <span>Access</span>
+                              </button>
+                              {confirmDeleteMemberId === u.id ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={deletingMemberId === u.id}
+                                    onClick={() => void deleteMember(u)}
+                                    className="rounded-full px-3 py-1.5 text-xs font-bold bg-[#d49a9e] text-[#16141d] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>{deletingMemberId === u.id ? 'Removing…' : 'Confirm'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteMemberId(null)}
+                                    className="rounded-full px-2.5 py-1.5 text-xs font-semibold bg-white/8 text-[#a198ac] cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteMemberId(u.id)}
+                                  title={`Remove ${u.stageName} from database`}
+                                  className="rounded-full px-3 py-1.5 text-xs font-semibold bg-[#d49a9e]/14 hover:bg-[#d49a9e]/25 border border-[#d49a9e]/25 text-[#dfb0b3] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Remove</span>
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       </div>
@@ -2080,6 +2131,9 @@ export function AdminSuiteView({
                 placeholder="Leave blank to keep existing"
                 className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
               />
+              <span className="mt-1 block text-[11px] text-[#a198ac]/80">
+                Existing passwords are encrypted one-way for security and cannot be viewed. Set a new password here to reset access anytime.
+              </span>
             </label>
             <div className="flex justify-end gap-2 pt-2">
               <button
