@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,10 +10,11 @@ import {
   Save,
   Trash2,
   Upload,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { apiRequest, uploadMediaFile } from '../lib/api';
-import { CONTENT_TYPES, GENRES, LANGUAGES } from '../lib/format';
+import { CONTENT_TYPES, GENRES, LANGUAGES, SUB_GENRES_BY_GENRE } from '../lib/format';
 import type {
   ArtistProfile,
   ContentType,
@@ -23,8 +24,16 @@ import type {
   TrackItem,
   UserProfile,
 } from '../types';
-import { CoverArt } from './ui';
+import { CoverArt, Modal } from './ui';
 import { ReleaseSuccessView } from './ReleaseSuccessView';
+
+type AddArtistTarget =
+  | { scope: 'release-main' }
+  | { scope: 'release-featured' }
+  | { scope: 'track-main'; trackIdx: number }
+  | { scope: 'track-featured'; trackIdx: number };
+
+const CUSTOM_SUB_GENRE = '__custom__';
 
 interface ReleaseDraft {
   step: 1 | 2 | 3;
@@ -100,6 +109,7 @@ export function NewReleaseWizard({
   artists,
   impersonatingUserId,
   onCreated,
+  onArtistAdded,
   onOpenPoster,
   onGoCatalogue,
   onGoArtists,
@@ -110,6 +120,7 @@ export function NewReleaseWizard({
   artists: ArtistProfile[];
   impersonatingUserId: string | null;
   onCreated: (release: ReleaseRecord) => void;
+  onArtistAdded: (artist: ArtistProfile) => void;
   onOpenPoster: (release: ReleaseRecord) => void;
   onGoCatalogue: () => void;
   onGoArtists: () => void;
@@ -167,6 +178,99 @@ export function NewReleaseWizard({
   const [tracks, setTracks] = useState<TrackItem[]>([
     createBlankTrack(firstRosterArtist, 'Pop', 'English'),
   ]);
+
+  // Quick-add artist popup state
+  const [addArtistOpen, setAddArtistOpen] = useState(false);
+  const [addArtistTarget, setAddArtistTarget] = useState<AddArtistTarget>({ scope: 'release-main' });
+  const [newArtistName, setNewArtistName] = useState('');
+  const [newArtistSpotify, setNewArtistSpotify] = useState('');
+  const [newArtistApple, setNewArtistApple] = useState('');
+  const [newArtistInstagram, setNewArtistInstagram] = useState('');
+  const [savingArtist, setSavingArtist] = useState(false);
+
+  // Track custom sub-genre input mode when "Other (Custom)" is chosen
+  const [releaseCustomSubGenre, setReleaseCustomSubGenre] = useState(false);
+  const [trackCustomSubGenres, setTrackCustomSubGenres] = useState<Record<string, boolean>>({});
+
+  function openAddArtistModal(target: AddArtistTarget) {
+    setAddArtistTarget(target);
+    setNewArtistName('');
+    setNewArtistSpotify('');
+    setNewArtistApple('');
+    setNewArtistInstagram('');
+    setAddArtistOpen(true);
+  }
+
+  async function handleQuickAddArtist(e: FormEvent) {
+    e.preventDefault();
+    const trimmedName = newArtistName.trim();
+    if (!trimmedName) {
+      onNotify('error', 'Artist name is required.');
+      return;
+    }
+    setSavingArtist(true);
+    try {
+      const res = await apiRequest<{ artist: ArtistProfile }>('/api/artists', {
+        method: 'POST',
+        body: JSON.stringify({
+          asUserId: impersonatingUserId || undefined,
+          name: trimmedName,
+          spotifyUrl: newArtistSpotify.trim(),
+          appleMusicUrl: newArtistApple.trim(),
+          instagramUrl: newArtistInstagram.trim(),
+        }),
+      });
+      const created = res.artist;
+      onArtistAdded(created);
+
+      if (addArtistTarget.scope === 'release-main') {
+        setMainArtist(created.name);
+        setFeaturedArtists((prev) =>
+          parseArtistCsv(prev)
+            .filter((n) => n.toLowerCase() !== created.name.toLowerCase())
+            .join(', '),
+        );
+        setTracks((prev) => prev.map((t) => (t.mainArtist ? t : { ...t, mainArtist: created.name })));
+      } else if (addArtistTarget.scope === 'release-featured') {
+        if (created.name.toLowerCase() !== mainArtist.toLowerCase()) {
+          setFeaturedArtists((prev) => toggleArtistInCsv(prev, created.name));
+        }
+      } else if (addArtistTarget.scope === 'track-main') {
+        const idx = addArtistTarget.trackIdx;
+        setTracks((prev) =>
+          prev.map((t, i) =>
+            i === idx
+              ? {
+                  ...t,
+                  mainArtist: created.name,
+                  featuredArtists: parseArtistCsv(t.featuredArtists)
+                    .filter((n) => n.toLowerCase() !== created.name.toLowerCase())
+                    .join(', '),
+                }
+              : t,
+          ),
+        );
+      } else if (addArtistTarget.scope === 'track-featured') {
+        const idx = addArtistTarget.trackIdx;
+        setTracks((prev) =>
+          prev.map((t, i) => {
+            if (i !== idx || created.name.toLowerCase() === t.mainArtist.toLowerCase()) return t;
+            return {
+              ...t,
+              featuredArtists: toggleArtistInCsv(t.featuredArtists, created.name),
+            };
+          }),
+        );
+      }
+
+      setAddArtistOpen(false);
+      onNotify('success', `${created.name} added to Manage Artists.`);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Unable to add artist.');
+    } finally {
+      setSavingArtist(false);
+    }
+  }
 
   // Helper to filter any CSV list strictly to the current Manage Artists roster
   function filterToRoster(csv: string, excludeLower?: string): string {
@@ -358,6 +462,8 @@ export function NewReleaseWizard({
     setContentType('Original');
     setPrimaryGenre('Pop');
     setSubGenre('');
+    setReleaseCustomSubGenre(false);
+    setTrackCustomSubGenres({});
     setLabelName(defaultLabel);
     setUpc('');
     setContentId(true);
@@ -594,19 +700,29 @@ export function NewReleaseWizard({
           <div className="flex items-center gap-2.5 text-xs text-[#e4dfe9]">
             <Users className="w-4 h-4 text-[#dfb0b3] shrink-0" />
             <span>
-              Add artists in <strong>Manage Artists</strong> first. Only artists from your roster can be used as Main or Featured Artist.
+              Add artists first — only artists from your <strong>Manage Artists</strong> roster can be used as Main or Featured Artist.
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (hasDraftContent) persistDraftNow(false);
-              onGoArtists();
-            }}
-            className="rounded-full px-4 py-1.5 text-xs font-bold bg-[#cfa7b8] text-[#16141d] cursor-pointer whitespace-nowrap"
-          >
-            Open Manage Artists
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openAddArtistModal({ scope: 'release-main' })}
+              className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold bg-[#cfa7b8] text-[#16141d] cursor-pointer whitespace-nowrap"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Add Artist</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (hasDraftContent) persistDraftNow(false);
+                onGoArtists();
+              }}
+              className="rounded-full px-3.5 py-1.5 text-xs font-semibold bg-white/8 hover:bg-white/14 border border-white/12 text-[#e4dfe9] cursor-pointer whitespace-nowrap"
+            >
+              Manage Artists
+            </button>
+          </div>
         </div>
       )}
 
@@ -684,8 +800,18 @@ export function NewReleaseWizard({
                 />
               </label>
 
-              <label className="block">
-                <span className="text-xs font-medium text-[#a198ac]">Main Artist (from Manage Artists) *</span>
+              <div className="block">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#a198ac]">Main Artist *</span>
+                  <button
+                    type="button"
+                    onClick={() => openAddArtistModal({ scope: 'release-main' })}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add Artist</span>
+                  </button>
+                </div>
                 <select
                   value={mainArtist}
                   onChange={(e) => {
@@ -707,21 +833,31 @@ export function NewReleaseWizard({
                     </>
                   )}
                 </select>
-              </label>
+              </div>
 
               <div className="block">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[#a198ac]">Featured Artists (Optional)</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (hasDraftContent) persistDraftNow(false);
-                      onGoArtists();
-                    }}
-                    className="text-[11px] font-semibold text-[#cfa7b8] hover:underline cursor-pointer"
-                  >
-                    + Manage
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => openAddArtistModal({ scope: 'release-featured' })}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Artist</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (hasDraftContent) persistDraftNow(false);
+                        onGoArtists();
+                      }}
+                      className="text-[11px] font-semibold text-[#cfa7b8] hover:underline cursor-pointer"
+                    >
+                      Manage
+                    </button>
+                  </div>
                 </div>
                 {(() => {
                   const featCandidates = uniqueArtistNames.filter(
@@ -799,7 +935,15 @@ export function NewReleaseWizard({
                 <span className="text-xs font-medium text-[#a198ac]">Primary Genre</span>
                 <select
                   value={primaryGenre}
-                  onChange={(e) => setPrimaryGenre(e.target.value)}
+                  onChange={(e) => {
+                    const nextGenre = e.target.value;
+                    setPrimaryGenre(nextGenre);
+                    const allowedSubs = SUB_GENRES_BY_GENRE[nextGenre] || [];
+                    if (subGenre && !allowedSubs.includes(subGenre)) {
+                      setSubGenre('');
+                      setReleaseCustomSubGenre(false);
+                    }
+                  }}
                   className="mt-1.5 w-full yume-input rounded-xl px-4 py-2.5 text-sm"
                 >
                   {GENRES.map((g) => (
@@ -807,16 +951,47 @@ export function NewReleaseWizard({
                   ))}
                 </select>
               </label>
-              <label className="block">
+              <div className="block">
                 <span className="text-xs font-medium text-[#a198ac]">Sub-Genre</span>
-                <input
-                  type="text"
-                  value={subGenre}
-                  onChange={(e) => setSubGenre(e.target.value)}
-                  placeholder="Dream Pop, Trap, Lo-Fi..."
-                  className="mt-1.5 w-full yume-input rounded-xl px-4 py-2.5 text-sm"
-                />
-              </label>
+                {(() => {
+                  const subOptions = SUB_GENRES_BY_GENRE[primaryGenre] || [];
+                  const isCustom =
+                    releaseCustomSubGenre || (Boolean(subGenre) && !subOptions.includes(subGenre));
+                  return (
+                    <div className="mt-1.5 space-y-2">
+                      <select
+                        value={isCustom ? CUSTOM_SUB_GENRE : subGenre}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === CUSTOM_SUB_GENRE) {
+                            setReleaseCustomSubGenre(true);
+                            if (subOptions.includes(subGenre)) setSubGenre('');
+                          } else {
+                            setReleaseCustomSubGenre(false);
+                            setSubGenre(val);
+                          }
+                        }}
+                        className="w-full yume-input rounded-xl px-4 py-2.5 text-sm"
+                      >
+                        <option value="">Select sub-genre...</option>
+                        {subOptions.map((sg) => (
+                          <option key={sg} value={sg}>{sg}</option>
+                        ))}
+                        <option value={CUSTOM_SUB_GENRE}>Other (Custom)</option>
+                      </select>
+                      {isCustom && (
+                        <input
+                          type="text"
+                          value={subGenre}
+                          onChange={(e) => setSubGenre(e.target.value)}
+                          placeholder="Enter custom sub-genre..."
+                          className="w-full yume-input rounded-xl px-4 py-2 text-sm"
+                        />
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
 
               <label className="block">
                 <span className="text-xs font-medium text-[#a198ac]">Language</span>
@@ -1004,8 +1179,18 @@ export function NewReleaseWizard({
                     className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
                   />
                 </label>
-                <label className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">Main Artist (from Manage Artists)</span>
+                <div className="block">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[#a198ac]">Main Artist</span>
+                    <button
+                      type="button"
+                      onClick={() => openAddArtistModal({ scope: 'track-main', trackIdx: idx })}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Artist</span>
+                    </button>
+                  </div>
                   <select
                     value={track.mainArtist}
                     onChange={(e) => {
@@ -1029,9 +1214,19 @@ export function NewReleaseWizard({
                       </>
                     )}
                   </select>
-                </label>
+                </div>
                 <div className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">Featured Artists</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[#a198ac]">Featured Artists</span>
+                    <button
+                      type="button"
+                      onClick={() => openAddArtistModal({ scope: 'track-featured', trackIdx: idx })}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Artist</span>
+                    </button>
+                  </div>
                   {(() => {
                     const featCandidates = uniqueArtistNames.filter(
                       (n) => n.toLowerCase() !== track.mainArtist.toLowerCase(),
@@ -1105,7 +1300,18 @@ export function NewReleaseWizard({
                   <span className="text-xs font-medium text-[#a198ac]">Genre</span>
                   <select
                     value={track.genre}
-                    onChange={(e) => updateTrack(idx, { genre: e.target.value })}
+                    onChange={(e) => {
+                      const nextGenre = e.target.value;
+                      const allowedSubs = SUB_GENRES_BY_GENRE[nextGenre] || [];
+                      const resetSub = Boolean(track.subGenre) && !allowedSubs.includes(track.subGenre);
+                      updateTrack(idx, {
+                        genre: nextGenre,
+                        ...(resetSub ? { subGenre: '' } : {}),
+                      });
+                      if (resetSub) {
+                        setTrackCustomSubGenres((prev) => ({ ...prev, [track.id]: false }));
+                      }
+                    }}
                     className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
                   >
                     {GENRES.map((g) => (
@@ -1113,6 +1319,50 @@ export function NewReleaseWizard({
                     ))}
                   </select>
                 </label>
+                <div className="block">
+                  <span className="text-xs font-medium text-[#a198ac]">Sub-Genre</span>
+                  {(() => {
+                    const subOptions = SUB_GENRES_BY_GENRE[track.genre] || [];
+                    const isCustom =
+                      Boolean(trackCustomSubGenres[track.id]) ||
+                      (Boolean(track.subGenre) && !subOptions.includes(track.subGenre));
+                    return (
+                      <div className="mt-1.5 space-y-2">
+                        <select
+                          value={isCustom ? CUSTOM_SUB_GENRE : track.subGenre}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === CUSTOM_SUB_GENRE) {
+                              setTrackCustomSubGenres((prev) => ({ ...prev, [track.id]: true }));
+                              if (subOptions.includes(track.subGenre)) {
+                                updateTrack(idx, { subGenre: '' });
+                              }
+                            } else {
+                              setTrackCustomSubGenres((prev) => ({ ...prev, [track.id]: false }));
+                              updateTrack(idx, { subGenre: val });
+                            }
+                          }}
+                          className="w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
+                        >
+                          <option value="">Select sub-genre...</option>
+                          {subOptions.map((sg) => (
+                            <option key={sg} value={sg}>{sg}</option>
+                          ))}
+                          <option value={CUSTOM_SUB_GENRE}>Other (Custom)</option>
+                        </select>
+                        {isCustom && (
+                          <input
+                            type="text"
+                            value={track.subGenre}
+                            onChange={(e) => updateTrack(idx, { subGenre: e.target.value })}
+                            placeholder="Enter custom sub-genre..."
+                            className="w-full yume-input rounded-xl px-3.5 py-2 text-sm"
+                          />
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
                 <label className="block">
                   <span className="text-xs font-medium text-[#a198ac]">Language</span>
                   <select
@@ -1367,6 +1617,77 @@ export function NewReleaseWizard({
           </div>
         </div>
       )}
+
+      {/* Compact Quick-Add Artist Popup (syncs directly to Manage Artists) */}
+      <Modal
+        open={addArtistOpen}
+        onClose={() => !savingArtist && setAddArtistOpen(false)}
+        title="Add Artist"
+        subtitle="Directly saves to your Manage Artists roster."
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleQuickAddArtist} className="space-y-3.5">
+          <label className="block">
+            <span className="text-xs font-medium text-[#a198ac]">Artist Name *</span>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={newArtistName}
+              onChange={(e) => setNewArtistName(e.target.value)}
+              placeholder="e.g. Aarya Verma"
+              className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-medium text-[#a198ac]">Spotify Artist URL (optional)</span>
+            <input
+              type="url"
+              value={newArtistSpotify}
+              onChange={(e) => setNewArtistSpotify(e.target.value)}
+              placeholder="https://open.spotify.com/artist/..."
+              className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2 text-sm"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-medium text-[#a198ac]">Apple Music URL (optional)</span>
+            <input
+              type="url"
+              value={newArtistApple}
+              onChange={(e) => setNewArtistApple(e.target.value)}
+              placeholder="https://music.apple.com/artist/..."
+              className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2 text-sm"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-medium text-[#a198ac]">Instagram URL (optional)</span>
+            <input
+              type="url"
+              value={newArtistInstagram}
+              onChange={(e) => setNewArtistInstagram(e.target.value)}
+              placeholder="https://instagram.com/..."
+              className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2 text-sm"
+            />
+          </label>
+          <div className="flex justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={savingArtist}
+              onClick={() => setAddArtistOpen(false)}
+              className="rounded-full px-4 py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 text-[#a198ac] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingArtist}
+              className="yume-cta rounded-full px-5 py-2 text-xs font-bold cursor-pointer disabled:opacity-60"
+            >
+              {savingArtist ? 'Saving...' : 'Save & Select'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

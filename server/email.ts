@@ -1,0 +1,246 @@
+import type { ReleaseRecord, ReleaseStatus } from '../src/types.ts';
+
+const BRAND_NAME = 'WAVORA LIVE';
+const DEFAULT_FROM = 'WAVORA LIVE <distribution@wavora.live>';
+const DEFAULT_ADMIN_EMAIL = 'wavoralive@gmail.com';
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getEmailConfig() {
+  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  const from = (process.env.EMAIL_FROM || DEFAULT_FROM).trim();
+  const adminEmail = (process.env.ADMIN_NOTIFY_EMAIL || DEFAULT_ADMIN_EMAIL).trim();
+  return { apiKey, from, adminEmail };
+}
+
+export function isEmailConfigured(): boolean {
+  return Boolean(getEmailConfig().apiKey);
+}
+
+function buildEmailLayout({
+  badge,
+  badgeColor,
+  heading,
+  intro,
+  rows,
+  note,
+}: {
+  badge: string;
+  badgeColor: string;
+  heading: string;
+  intro: string;
+  rows: Array<{ label: string; value: string }>;
+  note?: string;
+}): string {
+  const rowsHtml = rows
+    .map(
+      (r) => `
+        <tr>
+          <td style="padding:8px 0;color:#a198ac;font-size:13px;border-bottom:1px solid #2e293d;width:150px;">${escapeHtml(r.label)}</td>
+          <td style="padding:8px 0;color:#e4dfe9;font-size:13px;font-weight:600;border-bottom:1px solid #2e293d;">${escapeHtml(r.value)}</td>
+        </tr>`,
+    )
+    .join('');
+
+  const noteHtml = note
+    ? `<div style="margin-top:18px;padding:12px 14px;border-radius:12px;background:#14121b;border:1px solid #3c334b;color:#e4dfe9;font-size:13px;line-height:1.5;">
+         <div style="font-size:11px;font-weight:700;color:#cfa7b8;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">Reviewer Note</div>
+         ${escapeHtml(note)}
+       </div>`
+    : '';
+
+  return `
+  <div style="margin:0;padding:24px;background:#16141d;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#e4dfe9;">
+    <div style="max-width:560px;margin:0 auto;background:#1e1b27;border:1px solid #2f2a3d;border-radius:20px;padding:28px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;">
+        <span style="font-size:16px;font-weight:800;letter-spacing:0.02em;color:#e4dfe9;">${BRAND_NAME}</span>
+      </div>
+      <div style="display:inline-block;padding:5px 12px;border-radius:999px;background:${badgeColor};color:#16141d;font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">
+        ${escapeHtml(badge)}
+      </div>
+      <h1 style="margin:14px 0 8px;font-size:22px;line-height:1.25;color:#e4dfe9;">${escapeHtml(heading)}</h1>
+      <p style="margin:0 0 18px;font-size:14px;line-height:1.55;color:#a198ac;">${escapeHtml(intro)}</p>
+      <table style="width:100%;border-collapse:collapse;">${rowsHtml}</table>
+      ${noteHtml}
+      <p style="margin:22px 0 0;font-size:11px;color:#7d7489;line-height:1.5;">
+        Free Plan · 70% royalties to artist · 10-day release time · Spotify, Apple Music, YouTube &amp; Amazon Music.<br/>
+        Sent automatically by ${BRAND_NAME}.
+      </p>
+    </div>
+  </div>`;
+}
+
+async function sendResendEmail({
+  to,
+  subject,
+  html,
+  text,
+}: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<boolean> {
+  const { apiKey, from } = getEmailConfig();
+  if (!apiKey || !to || !to.includes('@')) return false;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from,
+        to: [to],
+        subject,
+        html,
+        text,
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      console.error(`Resend email failed (${res.status}) to ${to}:`, body.slice(0, 300));
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error(`Resend email error to ${to}:`, err instanceof Error ? err.message : err);
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function notifyReleaseSubmitted(
+  release: ReleaseRecord,
+  submitterName: string,
+): Promise<void> {
+  if (!isEmailConfigured()) return;
+  const { adminEmail } = getEmailConfig();
+
+  const rows = [
+    { label: 'Release Title', value: release.releaseName },
+    { label: 'Format', value: `${release.releaseType} (${release.tracks.length} track${release.tracks.length === 1 ? '' : 's'})` },
+    { label: 'Main Artist', value: release.mainArtist },
+    { label: 'Label / Imprint', value: release.labelName },
+    { label: 'Release Date', value: release.releaseDate },
+    { label: 'C-Line / P-Line', value: `${release.cLine} | ${release.pLine}` },
+    { label: 'Reference ID', value: release.id },
+  ];
+
+  const artistTask = sendResendEmail({
+    to: release.artistEmail,
+    subject: `Release Submitted: ${release.releaseName} (${BRAND_NAME})`,
+    html: buildEmailLayout({
+      badge: 'Submission Received',
+      badgeColor: '#cfa7b8',
+      heading: `${release.releaseName} is in review`,
+      intro: `Hi ${submitterName || release.mainArtist}, we received your ${release.releaseType.toLowerCase()} submission. Our team reviews releases within the 10-day release window.`,
+      rows,
+    }),
+    text: `Hi ${submitterName || release.mainArtist},\n\nYour release "${release.releaseName}" (${release.releaseType}) by ${release.mainArtist} has been submitted to ${BRAND_NAME}.\nReference ID: ${release.id}\nLabel: ${release.labelName}\nTarget Release Date: ${release.releaseDate}\n\nWe will email you again once it is approved, live, or needs updates.`,
+  });
+
+  const adminTask =
+    adminEmail.toLowerCase() !== release.artistEmail.toLowerCase()
+      ? sendResendEmail({
+          to: adminEmail,
+          subject: `New Release Pending Review: ${release.releaseName} — ${release.mainArtist}`,
+          html: buildEmailLayout({
+            badge: 'Admin Alert · New Release',
+            badgeColor: '#c4d1ca',
+            heading: `New ${release.releaseType}: ${release.releaseName}`,
+            intro: `Submitted by ${submitterName} (${release.artistEmail}). Open Admin Suite to review tracks, assign ISRC/UPC, and approve or reject.`,
+            rows,
+          }),
+          text: `New release submitted on ${BRAND_NAME}.\nTitle: ${release.releaseName}\nArtist: ${release.mainArtist}\nAccount: ${submitterName} (${release.artistEmail})\nRef: ${release.id}\nLabel: ${release.labelName}\nTarget Date: ${release.releaseDate}`,
+        })
+      : Promise.resolve(false);
+
+  await Promise.allSettled([artistTask, adminTask]);
+}
+
+export async function notifyReleaseStatusChanged(
+  release: ReleaseRecord,
+  newStatus: ReleaseStatus,
+): Promise<void> {
+  if (!isEmailConfigured()) return;
+  if (newStatus !== 'Approved' && newStatus !== 'Live' && newStatus !== 'Rejected') return;
+
+  const { adminEmail } = getEmailConfig();
+  const isRejected = newStatus === 'Rejected';
+  const isLive = newStatus === 'Live';
+
+  const badge = isRejected ? 'Needs Updates · Rejected' : isLive ? 'Out Now · Live' : 'Approved';
+  const badgeColor = isRejected ? '#dfb0b3' : '#c4d1ca';
+  const heading = isRejected
+    ? `${release.releaseName} was rejected`
+    : isLive
+      ? `${release.releaseName} is now live`
+      : `${release.releaseName} is approved`;
+  const intro = isRejected
+    ? `Your submission "${release.releaseName}" could not be approved as submitted. Review the feedback below, fix the details, and resubmit.`
+    : isLive
+      ? `Congratulations! "${release.releaseName}" is now live across Spotify, Apple Music, YouTube & Amazon Music.`
+      : `Good news! "${release.releaseName}" has been approved and queued for DSP delivery on your target release date.`;
+
+  const isrcSummary =
+    release.tracks
+      .map((t, i) => `${i + 1}. ${t.trackName}: ${t.isrc || 'Pending'}`)
+      .join(' | ') || 'Pending';
+
+  const rows = [
+    { label: 'Release Title', value: release.releaseName },
+    { label: 'Main Artist', value: release.mainArtist },
+    { label: 'Status', value: newStatus },
+    { label: 'UPC', value: release.upc || 'Pending Admin Assignment' },
+    { label: 'Track ISRCs', value: isrcSummary },
+    { label: 'Release Date', value: release.releaseDate },
+    { label: 'Reference ID', value: release.id },
+  ];
+
+  const artistTask = sendResendEmail({
+    to: release.artistEmail,
+    subject: `${badge}: ${release.releaseName} (${BRAND_NAME})`,
+    html: buildEmailLayout({
+      badge,
+      badgeColor,
+      heading,
+      intro,
+      rows,
+      note: release.reviewerFeedback || undefined,
+    }),
+    text: `${heading}\n\n${intro}\nStatus: ${newStatus}\nUPC: ${release.upc || 'Pending'}\nISRCs: ${isrcSummary}\n${release.reviewerFeedback ? `Note: ${release.reviewerFeedback}\n` : ''}\nRef: ${release.id}`,
+  });
+
+  const adminTask =
+    adminEmail.toLowerCase() !== release.artistEmail.toLowerCase()
+      ? sendResendEmail({
+          to: adminEmail,
+          subject: `[Admin Log] ${newStatus}: ${release.releaseName} — ${release.mainArtist}`,
+          html: buildEmailLayout({
+            badge: `Status Updated · ${newStatus}`,
+            badgeColor,
+            heading: `${release.releaseName} marked as ${newStatus}`,
+            intro: `Artist (${release.artistEmail}) has been notified automatically.`,
+            rows,
+            note: release.reviewerFeedback || undefined,
+          }),
+          text: `Release "${release.releaseName}" (${release.id}) marked as ${newStatus}. Artist notified: ${release.artistEmail}.`,
+        })
+      : Promise.resolve(false);
+
+  await Promise.allSettled([artistTask, adminTask]);
+}

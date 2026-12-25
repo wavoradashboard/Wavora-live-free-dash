@@ -581,6 +581,15 @@ export default function App() {
                     onCreated={() => {
                       void refreshSnapshot();
                     }}
+                    onArtistAdded={(artist) => {
+                      setSnapshot((prev) => ({
+                        ...prev,
+                        artists: prev.artists.some((a) => a.id === artist.id)
+                          ? prev.artists
+                          : [artist, ...prev.artists],
+                      }));
+                      void refreshSnapshot();
+                    }}
                     onOpenPoster={(rel) => setPosterRelease(rel)}
                     onGoCatalogue={() => navigateTo('catalogue')}
                     onGoArtists={() => navigateTo('artists')}

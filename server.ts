@@ -27,6 +27,11 @@ import {
   pushDatabaseToSupabase,
   uploadBufferToR2,
 } from './server/cloud.ts';
+import {
+  isEmailConfigured,
+  notifyReleaseStatusChanged,
+  notifyReleaseSubmitted,
+} from './server/email.ts';
 import type {
   ArtistProfile,
   BroadcastMessage,
@@ -219,6 +224,7 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     supabaseConfigured: isSupabaseConfigured(),
     r2Configured: isR2Configured(),
+    emailConfigured: isEmailConfigured(),
   });
 });
 
@@ -582,7 +588,7 @@ const releaseSchema = z.object({
   tracks: z.array(trackSchema).min(1, 'Add at least one track.').max(30),
 });
 
-app.post('/api/releases', requireAuth, (req: AuthedRequest, res: Response) => {
+app.post('/api/releases', requireAuth, async (req: AuthedRequest, res: Response) => {
   const parsed = releaseSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check release details.' });
@@ -728,6 +734,7 @@ app.post('/api/releases', requireAuth, (req: AuthedRequest, res: Response) => {
   };
   db.releases.unshift(record);
   writeDb(db);
+  await notifyReleaseSubmitted(record, actor.stageName || actor.name);
   res.status(201).json({ release: record });
 });
 
@@ -1003,7 +1010,7 @@ const adminReleaseDecisionSchema = z.object({
   upc: z.string().max(40).optional(),
 });
 
-app.patch('/api/admin/releases/:id', requireAdmin, (req, res) => {
+app.patch('/api/admin/releases/:id', requireAdmin, async (req, res) => {
   const parsed = adminReleaseDecisionSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid release decision payload.' });
@@ -1016,6 +1023,7 @@ app.patch('/api/admin/releases/:id', requireAdmin, (req, res) => {
     return;
   }
   const target = db.releases[idx];
+  const previousStatus = target.status;
   if (parsed.data.status) target.status = parsed.data.status;
   if (parsed.data.reviewerFeedback !== undefined) {
     target.reviewerFeedback = parsed.data.reviewerFeedback;
@@ -1032,6 +1040,9 @@ app.patch('/api/admin/releases/:id', requireAdmin, (req, res) => {
   }
   target.updatedAt = new Date().toISOString();
   writeDb(db);
+  if (parsed.data.status && parsed.data.status !== previousStatus) {
+    await notifyReleaseStatusChanged(target, parsed.data.status);
+  }
   res.json({ release: target });
 });
 
