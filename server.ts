@@ -1210,7 +1210,7 @@ app.post('/api/releases', requireAuth, async (req: AuthedRequest, res: Response)
       mainArtist: trackMainArtist,
       featuredArtists: trackFeatured.value,
       id: makeId('trk'),
-      isrc: '',
+      isrc: t.isrc.trim().toUpperCase(),
     });
   }
 

@@ -1542,7 +1542,7 @@ export function NewReleaseWizard({
             <div>
               <h2 className="font-display text-2xl font-bold text-[#e4dfe9]">Tracklist & Audio Masters</h2>
               <p className="text-xs text-[#a198ac]">
-                ISRC codes are assigned by an administrator (before approval, after approval, or after going live).
+                Enter an existing ISRC if you have one, or leave it blank — an administrator can assign it anytime.
               </p>
             </div>
             {releaseType !== 'Single' && (
@@ -1804,13 +1804,17 @@ export function NewReleaseWizard({
                     ))}
                   </select>
                 </label>
-                <div className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">ISRC (Admin Assigned)</span>
-                  <div className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm flex items-center justify-between gap-2 text-[#a198ac] opacity-90 cursor-not-allowed">
-                    <span className="truncate">Assigned by Admin</span>
-                    <Lock className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" />
-                  </div>
-                </div>
+                <label className="block">
+                  <span className="text-xs font-medium text-[#a198ac]">ISRC (Optional)</span>
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={track.isrc}
+                    onChange={(e) => updateTrack(idx, { isrc: e.target.value.toUpperCase() })}
+                    placeholder="Leave blank to assign later"
+                    className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm font-mono uppercase"
+                  />
+                </label>
               </div>
 
               <div className="space-y-2">
@@ -2044,8 +2048,8 @@ export function NewReleaseWizard({
                   <span className="font-semibold text-[#e4dfe9]">{t.trackName}</span>
                   <span className="text-xs text-[#a198ac]">{t.audioFileName || (t.driveLink ? 'Drive link attached' : 'No file yet')}</span>
                 </div>
-                <span className="text-xs text-[#a198ac]">
-                  ISRC: Assigned by Admin
+                <span className="text-xs text-[#a198ac] font-tabular">
+                  {t.isrc.trim() ? `ISRC: ${t.isrc.trim().toUpperCase()}` : 'ISRC: Assigned by Admin'}
                 </span>
               </div>
             ))}
