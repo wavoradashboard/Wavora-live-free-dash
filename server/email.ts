@@ -248,28 +248,36 @@ export async function notifyReleaseStatusChanged(
 export async function notifyUserAccountStatusChanged(
   user: { id: string; name: string; stageName?: string; email: string },
   newStatus: 'approved' | 'rejected',
+  options?: { preApproved?: boolean },
 ): Promise<void> {
   if (!isEmailConfigured()) return;
   if (newStatus !== 'approved' && newStatus !== 'rejected') return;
 
   const { adminEmail } = getEmailConfig();
   const isApproved = newStatus === 'approved';
+  const isPreApproved = isApproved && Boolean(options?.preApproved);
   const displayName = (user.stageName || user.name || 'Artist').trim();
 
-  const badge = isApproved ? 'Account Approved' : 'Application Rejected';
+  const badge = isPreApproved
+    ? 'Account Pre-Approved'
+    : isApproved
+      ? 'Account Approved'
+      : 'Application Rejected';
   const badgeColor = isApproved ? '#c4d1ca' : '#dfb0b3';
   const heading = isApproved
     ? `Welcome to ${BRAND_NAME}, ${displayName}`
     : `Update on your ${BRAND_NAME} application`;
-  const intro = isApproved
-    ? `Great news! Your ${BRAND_NAME} account has been approved. You can now sign in and start releasing music to Spotify, Apple Music, YouTube & Amazon Music on our Free Plan (₹0 / Forever, 70% royalties to artist, 10-day release time).`
-    : `Hi ${displayName}, we could not approve your ${BRAND_NAME} account application at this time. If you believe this is a mistake or want to share more details, please reach out to our team at distribution@wavora.live.`;
+  const intro = isPreApproved
+    ? `Your ${BRAND_NAME} artist account has been created and pre-approved by our team. You can sign in using this email and the password shared by your admin, then start releasing music to Spotify, Apple Music, YouTube & Amazon Music on our Free Plan (₹0 / Forever, 70% royalties to artist, 10-day release time).`
+    : isApproved
+      ? `Great news! Your ${BRAND_NAME} account has been approved. You can now sign in and start releasing music to Spotify, Apple Music, YouTube & Amazon Music on our Free Plan (₹0 / Forever, 70% royalties to artist, 10-day release time).`
+      : `Hi ${displayName}, we could not approve your ${BRAND_NAME} account application at this time. If you believe this is a mistake or want to share more details, please reach out to our team at distribution@wavora.live.`;
 
   const rows = [
     { label: 'Account Name', value: user.name || displayName },
     ...(user.stageName ? [{ label: 'Stage Name', value: user.stageName }] : []),
     { label: 'Email', value: user.email },
-    { label: 'Account Status', value: isApproved ? 'Approved' : 'Rejected' },
+    { label: 'Account Status', value: isPreApproved ? 'Pre-Approved' : isApproved ? 'Approved' : 'Rejected' },
     { label: 'Plan', value: 'Free Plan (₹0 / Forever · 70% royalties)' },
     { label: 'Account ID', value: user.id },
   ];

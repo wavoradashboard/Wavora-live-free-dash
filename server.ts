@@ -1172,7 +1172,7 @@ const adminCreateUserSchema = z.object({
   status: z.enum(['pending', 'approved', 'rejected']).default('approved'),
 });
 
-app.post('/api/admin/users', requireAdmin, (req, res) => {
+app.post('/api/admin/users', requireAdmin, async (req, res) => {
   const parsed = adminCreateUserSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check account fields.' });
@@ -1209,6 +1209,20 @@ app.post('/api/admin/users', requireAdmin, (req, res) => {
   };
   db.users.unshift(newUser);
   writeDb(db);
+
+  if (newUser.status === 'approved' || newUser.status === 'rejected') {
+    await notifyUserAccountStatusChanged(
+      {
+        id: newUser.id,
+        name: newUser.name,
+        stageName: newUser.stageName,
+        email: newUser.email,
+      },
+      newUser.status,
+      { preApproved: newUser.status === 'approved' },
+    );
+  }
+
   res.status(201).json({ user: sanitizeUser(newUser) });
 });
 
