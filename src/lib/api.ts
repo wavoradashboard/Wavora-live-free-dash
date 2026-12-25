@@ -144,19 +144,30 @@ interface PresignResponse {
   id?: string;
   storageKey?: string;
   uploadUrl?: string;
+  uploadToken?: string;
   publicUrl?: string;
   downloadUrl?: string;
   contentType?: string;
+}
+
+const MULTIPART_CHUNK_BYTES = 5 * 1024 * 1024; // 5 MiB exact minimum required by Cloudflare R2 / S3 multipart spec (fits well under Cloud Run 32 MB limit)
+
+interface MultipartStartResponse {
+  id: string;
+  storageKey: string;
+  uploadId: string;
+  uploadToken: string;
+  contentType: string;
 }
 
 function uploadWithXhr(
   url: string,
   options: {
     method: 'POST' | 'PUT';
-    body: FormData | File;
+    body: FormData | File | Blob;
     headers?: Record<string, string>;
     withCredentials?: boolean;
-    onProgress?: (percent: number) => void;
+    onProgress?: (loadedBytes: number, totalBytes: number) => void;
   },
 ): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
@@ -173,8 +184,7 @@ function uploadWithXhr(
     if (options.onProgress) {
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable && ev.total > 0) {
-          const pct = Math.min(99, Math.max(0, Math.round((ev.loaded / ev.total) * 100)));
-          options.onProgress?.(pct);
+          options.onProgress?.(ev.loaded, ev.total);
         }
       };
     }
@@ -187,19 +197,141 @@ function uploadWithXhr(
     xhr.ontimeout = () => {
       reject(new Error('Upload timed out. Check your internet connection and retry.'));
     };
-    xhr.timeout = 10 * 60 * 1000; // 10 minutes for large WAV masters
+    xhr.timeout = 10 * 60 * 1000;
     xhr.send(options.body);
   });
 }
 
+async function uploadViaServerMultipart(
+  file: File,
+  artistName: string | undefined,
+  onProgress?: (percent: number) => void,
+): Promise<UploadedFileResponse> {
+  const start = await apiRequest<MultipartStartResponse>('/api/upload/multipart/start', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: file.name,
+      size: file.size,
+      mimeType: file.type || 'application/octet-stream',
+      artistName,
+    }),
+  });
+
+  const token = getStoredToken();
+  const parts: Array<{ partNumber: number; eTag: string }> = [];
+  const totalBytes = Math.max(1, file.size);
+  const totalParts = Math.ceil(file.size / MULTIPART_CHUNK_BYTES);
+
+  try {
+    for (let i = 0; i < totalParts; i++) {
+      const partNumber = i + 1;
+      const byteStart = i * MULTIPART_CHUNK_BYTES;
+      const byteEnd = Math.min(file.size, byteStart + MULTIPART_CHUNK_BYTES);
+      const chunk = file.slice(byteStart, byteEnd);
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/octet-stream',
+        'x-file-id': start.id,
+        'x-storage-key': start.storageKey,
+        'x-upload-id': start.uploadId,
+        'x-upload-token': start.uploadToken,
+        'x-file-mime': start.contentType,
+        'x-part-number': String(partNumber),
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      // Retry each chunk up to 2 times on transient glitches
+      let partRes: { status: number; text: string } | null = null;
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await uploadWithXhr('/api/upload/multipart/part', {
+            method: 'POST',
+            body: chunk,
+            headers,
+            withCredentials: true,
+            onProgress: (loaded) => {
+              const overall = Math.min(
+                99,
+                Math.max(0, Math.round(((byteStart + loaded) / totalBytes) * 100)),
+              );
+              onProgress?.(overall);
+            },
+          });
+          if (res.status >= 200 && res.status < 300) {
+            partRes = res;
+            break;
+          }
+          lastErr = new Error(`Chunk ${partNumber} failed (${res.status}).`);
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      if (!partRes) {
+        throw lastErr instanceof Error ? lastErr : new Error(`Chunk ${partNumber} upload failed.`);
+      }
+
+      const parsedPart = JSON.parse(partRes.text) as { partNumber: number; eTag: string };
+      parts.push({ partNumber: parsedPart.partNumber, eTag: parsedPart.eTag });
+      onProgress?.(Math.min(99, Math.round((byteEnd / totalBytes) * 100)));
+    }
+
+    const completed = await apiRequest<UploadedFileResponse>('/api/upload/multipart/complete', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: start.id,
+        storageKey: start.storageKey,
+        uploadId: start.uploadId,
+        uploadToken: start.uploadToken,
+        name: file.name,
+        size: file.size,
+        mimeType: start.contentType,
+        parts,
+      }),
+    });
+    onProgress?.(100);
+    return completed;
+  } catch (err) {
+    // Best-effort abort so no incomplete multipart fragments stay in R2
+    void apiRequest('/api/upload/multipart/abort', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: start.id,
+        storageKey: start.storageKey,
+        uploadId: start.uploadId,
+        uploadToken: start.uploadToken,
+        mimeType: start.contentType,
+      }),
+    }).catch(() => {});
+    throw err;
+  }
+}
+
 export async function uploadMediaFile(
   file: File,
-  options?: { onProgress?: (percent: number) => void },
+  options?: { onProgress?: (percent: number) => void; artistName?: string },
 ): Promise<UploadedFileResponse> {
   const onProgress = options?.onProgress;
+  const artistName = options?.artistName?.trim() || undefined;
   onProgress?.(0);
 
-  // 1) Try Direct-to-Cloudflare-R2 presigned PUT (bypasses 4.5 MB serverless limit for large WAVs)
+  // 1) For larger files (> 5 MiB, e.g. 42 MB WAV), use 5 MiB chunked multipart upload through our backend straight into R2.
+  //    This guarantees zero CORS issues and bypasses Cloud Run 32 MB request limits while matching R2's 5 MiB part rule.
+  let multipartErrorMessage = '';
+  if (file.size > MULTIPART_CHUNK_BYTES) {
+    try {
+      return await uploadViaServerMultipart(file, artistName, onProgress);
+    } catch (multipartErr) {
+      multipartErrorMessage =
+        multipartErr instanceof Error ? multipartErr.message : 'Chunked upload failed.';
+      console.warn('Server multipart upload unavailable, trying fallback:', multipartErrorMessage);
+    }
+  }
+
+  // 2) Try Direct-to-Cloudflare-R2 presigned PUT (fast single-shot when R2 CORS is configured)
   let directErrorMessage = '';
   try {
     const presign = await apiRequest<PresignResponse>('/api/upload/presign', {
@@ -208,12 +340,14 @@ export async function uploadMediaFile(
         name: file.name,
         size: file.size,
         mimeType: file.type || 'application/octet-stream',
+        artistName,
       }),
     });
 
     if (
       presign.useDirectUpload &&
       presign.uploadUrl &&
+      presign.uploadToken &&
       presign.id &&
       presign.storageKey &&
       presign.contentType
@@ -225,7 +359,9 @@ export async function uploadMediaFile(
           'Content-Type': presign.contentType,
         },
         withCredentials: false,
-        onProgress,
+        onProgress: (loaded, total) => {
+          onProgress?.(Math.min(99, Math.max(0, Math.round((loaded / total) * 100))));
+        },
       });
 
       if (putRes.status >= 200 && putRes.status < 300) {
@@ -234,6 +370,7 @@ export async function uploadMediaFile(
           body: JSON.stringify({
             id: presign.id,
             storageKey: presign.storageKey,
+            uploadToken: presign.uploadToken,
             name: file.name,
             size: file.size,
             mimeType: presign.contentType,
@@ -250,9 +387,12 @@ export async function uploadMediaFile(
     console.warn('Direct R2 upload unavailable, falling back to /api/upload:', directErrorMessage);
   }
 
-  // 2) Fallback: Multipart upload through /api/upload with live XHR progress
+  // 3) Fallback: Single multipart upload through /api/upload (works for small files & local dev)
   const form = new FormData();
   form.append('file', file);
+  if (artistName) {
+    form.append('artistName', artistName);
+  }
   const token = getStoredToken();
   const headers: Record<string, string> = {};
   if (token) {
@@ -264,7 +404,9 @@ export async function uploadMediaFile(
     body: form,
     headers,
     withCredentials: true,
-    onProgress,
+    onProgress: (loaded, total) => {
+      onProgress?.(Math.min(99, Math.max(0, Math.round((loaded / total) * 100))));
+    },
   });
 
   let parsed: unknown = null;
@@ -276,10 +418,11 @@ export async function uploadMediaFile(
 
   if (res.status < 200 || res.status >= 300) {
     if (res.status === 413) {
+      const detail = [multipartErrorMessage, directErrorMessage].filter(Boolean).join(' · ');
       throw new ApiError(
-        directErrorMessage
-          ? `Server upload limit hit (413) and direct R2 upload failed (${directErrorMessage}). Check Cloudflare R2 CORS policy or paste a Google Drive link.`
-          : 'File is too large for server upload. Enable CORS on your Cloudflare R2 bucket for direct WAV upload, or paste a Google Drive link.',
+        detail
+          ? `Upload hit server limit (413) (${detail}). Add R2 CORS for direct upload or paste a Google Drive link.`
+          : 'File is too large for single-request upload. Please try again or paste a Google Drive link.',
         413,
       );
     }

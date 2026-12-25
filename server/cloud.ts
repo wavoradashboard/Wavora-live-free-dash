@@ -1,4 +1,13 @@
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+  UploadPartCommand,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { DatabaseState, StoredFileMeta, StoredUser } from './store.ts';
@@ -566,6 +575,95 @@ export async function getR2SignedUploadUrl(
     ContentType: contentType,
   });
   return getSignedUrl(client, command, { expiresIn: 900 });
+}
+
+export async function createR2MultipartUpload(
+  key: string,
+  contentType: string,
+): Promise<string> {
+  const client = getR2Client();
+  const r2 = getR2Env();
+  if (!client) throw new Error('Cloudflare R2 is not configured.');
+  const res = await client.send(
+    new CreateMultipartUploadCommand({
+      Bucket: r2.bucket,
+      Key: key,
+      ContentType: contentType,
+    }),
+  );
+  if (!res.UploadId) {
+    throw new Error('Failed to start multipart upload on Cloudflare R2.');
+  }
+  return res.UploadId;
+}
+
+export async function uploadR2MultipartPart(
+  key: string,
+  uploadId: string,
+  partNumber: number,
+  body: Buffer,
+): Promise<string> {
+  const client = getR2Client();
+  const r2 = getR2Env();
+  if (!client) throw new Error('Cloudflare R2 is not configured.');
+  const res = await client.send(
+    new UploadPartCommand({
+      Bucket: r2.bucket,
+      Key: key,
+      UploadId: uploadId,
+      PartNumber: partNumber,
+      Body: body,
+    }),
+  );
+  if (!res.ETag) {
+    throw new Error(`Missing ETag for uploaded part ${partNumber}.`);
+  }
+  return res.ETag;
+}
+
+export async function completeR2MultipartUpload(
+  key: string,
+  uploadId: string,
+  parts: Array<{ partNumber: number; eTag: string }>,
+): Promise<string> {
+  const client = getR2Client();
+  const r2 = getR2Env();
+  if (!client) throw new Error('Cloudflare R2 is not configured.');
+  const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
+  await client.send(
+    new CompleteMultipartUploadCommand({
+      Bucket: r2.bucket,
+      Key: key,
+      UploadId: uploadId,
+      MultipartUpload: {
+        Parts: sorted.map((p) => ({
+          PartNumber: p.partNumber,
+          ETag: p.eTag,
+        })),
+      },
+    }),
+  );
+  return r2.publicUrl ? `${r2.publicUrl}/${key}` : '';
+}
+
+export async function abortR2MultipartUpload(
+  key: string,
+  uploadId: string,
+): Promise<void> {
+  const client = getR2Client();
+  const r2 = getR2Env();
+  if (!client) return;
+  try {
+    await client.send(
+      new AbortMultipartUploadCommand({
+        Bucket: r2.bucket,
+        Key: key,
+        UploadId: uploadId,
+      }),
+    );
+  } catch {
+    // Ignore abort cleanup failures
+  }
 }
 
 export function extractR2KeyFromUrl(url: string): string | null {

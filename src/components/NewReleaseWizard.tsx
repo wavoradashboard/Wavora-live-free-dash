@@ -682,6 +682,7 @@ export function NewReleaseWizard({
     try {
       const res = await uploadMediaFile(file, {
         onProgress: (pct) => setUploadCoverProgress(pct),
+        artistName: mainArtist || user.stageName || user.name,
       });
       setCoverArtUrl(res.url);
       onNotify('success', '3000 × 3000 JPG cover artwork uploaded.');
@@ -719,6 +720,7 @@ export function NewReleaseWizard({
     try {
       const res = await uploadMediaFile(file, {
         onProgress: (pct) => setUploadTrackProgress(pct),
+        artistName: tracks[index]?.mainArtist || mainArtist || user.stageName || user.name,
       });
       updateTrack(index, { audioUrl: res.url, audioFileName: res.name });
       onNotify('success', `Uploaded ${res.name} (100%)`);

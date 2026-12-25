@@ -19,6 +19,9 @@ import {
   type StoredUser,
 } from './server/store.ts';
 import {
+  abortR2MultipartUpload,
+  completeR2MultipartUpload,
+  createR2MultipartUpload,
   deleteObjectFromR2,
   deleteRowFromSupabase,
   deleteRowsByColumnFromSupabase,
@@ -31,6 +34,7 @@ import {
   loadDatabaseFromSupabase,
   pushDatabaseToSupabase,
   uploadBufferToR2,
+  uploadR2MultipartPart,
 } from './server/cloud.ts';
 import {
   isEmailConfigured,
@@ -239,6 +243,53 @@ function hasFullName(value: string): boolean {
   return parts.some((p) => p.replace(/[^a-zA-Z\u00C0-\u024F\u0900-\u0D7F]/g, '').length >= 2);
 }
 
+function slugifyFolderName(raw: string, fallback: string): string {
+  const slug = raw
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return slug || fallback;
+}
+
+function getArtistUploadFolder(
+  requestedArtistName: string | undefined,
+  user: StoredUser,
+): string {
+  const candidate = (requestedArtistName || '').trim() || user.stageName || user.name || '';
+  const fallback = slugifyFolderName(user.stageName || user.name || '', user.id);
+  return slugifyFolderName(candidate, fallback);
+}
+
+function signUploadProof(
+  id: string,
+  storageKey: string,
+  userId: string,
+  contentType: string,
+  uploadId = '',
+): string {
+  return crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`upload-v1|${id}|${storageKey}|${userId}|${contentType}|${uploadId}`)
+    .digest('base64url');
+}
+
+function verifyUploadProof(
+  proof: string,
+  id: string,
+  storageKey: string,
+  userId: string,
+  contentType: string,
+  uploadId = '',
+): boolean {
+  const expected = signUploadProof(id, storageKey, userId, contentType, uploadId);
+  const a = Buffer.from(proof);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 const upload = multer({
   storage,
   limits: { fileSize: MAX_UPLOAD_BYTES },
@@ -305,6 +356,7 @@ const presignSchema = z.object({
   name: z.string().trim().min(1).max(240),
   size: z.number().int().positive().max(MAX_UPLOAD_BYTES, 'File must be 120 MB or smaller.'),
   mimeType: z.string().trim().max(120).default('application/octet-stream'),
+  artistName: z.string().trim().max(160).optional(),
 });
 
 app.post('/api/upload/presign', requireAuth, async (req: AuthedRequest, res: Response) => {
@@ -326,14 +378,17 @@ app.post('/api/upload/presign', requireAuth, async (req: AuthedRequest, res: Res
     const id = makeId('file');
     const rawExt = path.extname(parsed.data.name || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase().slice(0, 10);
     const ext = rawExt || (normalizedMime === 'audio/wav' ? '.wav' : normalizedMime === 'audio/mpeg' ? '.mp3' : normalizedMime === 'audio/flac' ? '.flac' : '.jpg');
-    const storageKey = `uploads/${req.currentUser.id}/${id}${ext}`;
+    const artistFolder = getArtistUploadFolder(parsed.data.artistName, req.currentUser);
+    const storageKey = `uploads/${artistFolder}/${id}${ext}`;
     const uploadUrl = await getR2SignedUploadUrl(storageKey, normalizedMime);
     const directUrl = getR2PublicUrlForKey(storageKey);
+    const uploadToken = signUploadProof(id, storageKey, req.currentUser.id, normalizedMime);
     res.json({
       useDirectUpload: true,
       id,
       storageKey,
       uploadUrl,
+      uploadToken,
       publicUrl: directUrl || `/api/files/${id}`,
       downloadUrl: `/api/files/${id}?download=1`,
       contentType: normalizedMime,
@@ -348,6 +403,7 @@ app.post('/api/upload/presign', requireAuth, async (req: AuthedRequest, res: Res
 const completeUploadSchema = z.object({
   id: z.string().regex(/^file_[a-zA-Z0-9_-]+$/, 'Invalid file ID.'),
   storageKey: z.string().trim().min(1).max(300),
+  uploadToken: z.string().trim().min(10).max(200),
   name: z.string().trim().min(1).max(240),
   size: z.number().int().positive().max(MAX_UPLOAD_BYTES),
   mimeType: z.string().trim().max(120),
@@ -359,14 +415,23 @@ app.post('/api/upload/complete', requireAuth, (req: AuthedRequest, res: Response
     res.status(400).json({ error: parsed.error?.issues[0]?.message || 'Invalid upload completion payload.' });
     return;
   }
-  const expectedPrefix = `uploads/${req.currentUser.id}/`;
-  if (!parsed.data.storageKey.startsWith(expectedPrefix) || parsed.data.storageKey.includes('..')) {
-    res.status(403).json({ error: 'Invalid upload storage path.' });
-    return;
-  }
   const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
   if (!normalizedMime) {
     res.status(400).json({ error: 'Unsupported file type.' });
+    return;
+  }
+  if (
+    parsed.data.storageKey.includes('..') ||
+    !parsed.data.storageKey.startsWith('uploads/') ||
+    !verifyUploadProof(
+      parsed.data.uploadToken,
+      parsed.data.id,
+      parsed.data.storageKey,
+      req.currentUser.id,
+      normalizedMime,
+    )
+  ) {
+    res.status(403).json({ error: 'Invalid upload verification token.' });
     return;
   }
   const db = readDb();
@@ -400,6 +465,206 @@ app.post('/api/upload/complete', requireAuth, (req: AuthedRequest, res: Response
   });
 });
 
+// Chunked Multipart Upload via backend -> Cloudflare R2 (bypasses both 4.5MB Vercel limit AND R2 CORS!)
+app.post('/api/upload/multipart/start', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const parsed = presignSchema.safeParse(req.body);
+  if (!parsed.success || !req.currentUser) {
+    res.status(400).json({ error: parsed.error?.issues[0]?.message || 'Invalid file details.' });
+    return;
+  }
+  if (!isR2Configured()) {
+    res.status(503).json({ error: 'Cloudflare R2 is not configured for multipart upload.' });
+    return;
+  }
+  const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
+  if (!normalizedMime) {
+    res.status(400).json({ error: 'Unsupported file type. Upload JPG/PNG/WEBP artwork or WAV/MP3/FLAC audio.' });
+    return;
+  }
+  try {
+    const id = makeId('file');
+    const rawExt = path.extname(parsed.data.name || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase().slice(0, 10);
+    const ext = rawExt || (normalizedMime === 'audio/wav' ? '.wav' : normalizedMime === 'audio/mpeg' ? '.mp3' : normalizedMime === 'audio/flac' ? '.flac' : '.jpg');
+    const artistFolder = getArtistUploadFolder(parsed.data.artistName, req.currentUser);
+    const storageKey = `uploads/${artistFolder}/${id}${ext}`;
+    const uploadId = await createR2MultipartUpload(storageKey, normalizedMime);
+    const uploadToken = signUploadProof(id, storageKey, req.currentUser.id, normalizedMime, uploadId);
+    res.json({
+      id,
+      storageKey,
+      uploadId,
+      uploadToken,
+      contentType: normalizedMime,
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to start multipart upload.',
+    });
+  }
+});
+
+app.post(
+  '/api/upload/multipart/part',
+  requireAuth,
+  express.raw({ type: 'application/octet-stream', limit: '8mb' }),
+  async (req: AuthedRequest, res: Response) => {
+    if (!req.currentUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const id = String(req.headers['x-file-id'] || '').trim();
+    const storageKey = String(req.headers['x-storage-key'] || '').trim();
+    const uploadId = String(req.headers['x-upload-id'] || '').trim();
+    const uploadToken = String(req.headers['x-upload-token'] || '').trim();
+    const contentType = String(req.headers['x-file-mime'] || '').trim();
+    const partNumber = Number(req.headers['x-part-number'] || 0);
+
+    if (
+      !id ||
+      !storageKey ||
+      !uploadId ||
+      !uploadToken ||
+      !contentType ||
+      !Number.isInteger(partNumber) ||
+      partNumber < 1 ||
+      partNumber > 10000
+    ) {
+      res.status(400).json({ error: 'Invalid upload part metadata.' });
+      return;
+    }
+    if (
+      storageKey.includes('..') ||
+      !storageKey.startsWith('uploads/') ||
+      !verifyUploadProof(uploadToken, id, storageKey, req.currentUser.id, contentType, uploadId)
+    ) {
+      res.status(403).json({ error: 'Invalid upload verification token.' });
+      return;
+    }
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(400).json({ error: 'Empty upload chunk.' });
+      return;
+    }
+    try {
+      const eTag = await uploadR2MultipartPart(storageKey, uploadId, partNumber, req.body);
+      res.json({ partNumber, eTag });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : `Failed to upload chunk ${partNumber}.`,
+      });
+    }
+  },
+);
+
+const multipartCompleteSchema = z.object({
+  id: z.string().regex(/^file_[a-zA-Z0-9_-]+$/, 'Invalid file ID.'),
+  storageKey: z.string().trim().min(1).max(300),
+  uploadId: z.string().trim().min(1).max(300),
+  uploadToken: z.string().trim().min(10).max(200),
+  name: z.string().trim().min(1).max(240),
+  size: z.number().int().positive().max(MAX_UPLOAD_BYTES),
+  mimeType: z.string().trim().max(120),
+  parts: z
+    .array(
+      z.object({
+        partNumber: z.number().int().min(1).max(10000),
+        eTag: z.string().trim().min(1).max(200),
+      }),
+    )
+    .min(1)
+    .max(200),
+});
+
+app.post('/api/upload/multipart/complete', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const parsed = multipartCompleteSchema.safeParse(req.body);
+  if (!parsed.success || !req.currentUser) {
+    res.status(400).json({ error: parsed.error?.issues[0]?.message || 'Invalid multipart completion payload.' });
+    return;
+  }
+  const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
+  if (!normalizedMime) {
+    res.status(400).json({ error: 'Unsupported file type.' });
+    return;
+  }
+  if (
+    parsed.data.storageKey.includes('..') ||
+    !parsed.data.storageKey.startsWith('uploads/') ||
+    !verifyUploadProof(
+      parsed.data.uploadToken,
+      parsed.data.id,
+      parsed.data.storageKey,
+      req.currentUser.id,
+      normalizedMime,
+      parsed.data.uploadId,
+    )
+  ) {
+    res.status(403).json({ error: 'Invalid upload verification token.' });
+    return;
+  }
+  try {
+    const directUrl = await completeR2MultipartUpload(
+      parsed.data.storageKey,
+      parsed.data.uploadId,
+      parsed.data.parts,
+    );
+    const db = readDb();
+    if (!db.files.some((f) => f.id === parsed.data.id)) {
+      db.files.push({
+        id: parsed.data.id,
+        originalName: parsed.data.name,
+        mimeType: normalizedMime,
+        diskName: parsed.data.storageKey,
+        size: parsed.data.size,
+        uploadedBy: req.currentUser.id,
+        createdAt: new Date().toISOString(),
+        provider: 'r2',
+      });
+      writeDb(db);
+    }
+    res.json({
+      id: parsed.data.id,
+      url: directUrl || `/api/files/${parsed.data.id}`,
+      downloadUrl: `/api/files/${parsed.data.id}?download=1`,
+      name: parsed.data.name,
+      size: parsed.data.size,
+      mimeType: normalizedMime,
+      provider: 'r2',
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to finalize uploaded audio file.',
+    });
+  }
+});
+
+app.post('/api/upload/multipart/abort', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const parsed = z
+    .object({
+      id: z.string().min(1),
+      storageKey: z.string().min(1),
+      uploadId: z.string().min(1),
+      uploadToken: z.string().min(10),
+      mimeType: z.string().min(1),
+    })
+    .safeParse(req.body);
+  if (!parsed.success || !req.currentUser) {
+    res.json({ ok: false });
+    return;
+  }
+  if (
+    verifyUploadProof(
+      parsed.data.uploadToken,
+      parsed.data.id,
+      parsed.data.storageKey,
+      req.currentUser.id,
+      parsed.data.mimeType,
+      parsed.data.uploadId,
+    )
+  ) {
+    await abortR2MultipartUpload(parsed.data.storageKey, parsed.data.uploadId);
+  }
+  res.json({ ok: true });
+});
+
 // File upload endpoint (uses Cloudflare R2 when configured, local disk fallback otherwise)
 app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
   upload.single('file')(req, res, async (err: unknown) => {
@@ -427,7 +692,10 @@ app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
       try {
         const buffer = fs.readFileSync(localPath);
         const ext = path.extname(req.file.originalname || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase().slice(0, 10);
-        storageKey = `uploads/${req.currentUser.id}/${id}${ext}`;
+        const requestedArtist =
+          typeof req.body?.artistName === 'string' ? req.body.artistName : undefined;
+        const artistFolder = getArtistUploadFolder(requestedArtist, req.currentUser);
+        storageKey = `uploads/${artistFolder}/${id}${ext}`;
         const directUrl = await uploadBufferToR2(
           storageKey,
           buffer,
