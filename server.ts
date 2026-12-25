@@ -937,6 +937,40 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ user: sanitizeUser(user), token: refreshedToken });
 });
 
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Enter your current password.').max(128),
+  newPassword: z.string().min(6, 'New password must be at least 6 characters.').max(128),
+});
+
+app.post('/api/auth/change-password', requireAuth, (req: AuthedRequest, res: Response) => {
+  const parsed = changePasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check your password fields.' });
+    return;
+  }
+  const db = readDb();
+  const idx = db.users.findIndex((u) => u.id === req.currentUser!.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+  const user = db.users[idx];
+  if (!verifyPassword(parsed.data.currentPassword, user.passwordHash)) {
+    res.status(400).json({ error: 'Current password is incorrect.' });
+    return;
+  }
+  if (parsed.data.newPassword === parsed.data.currentPassword) {
+    res.status(400).json({ error: 'New password must be different from your current password.' });
+    return;
+  }
+  user.passwordHash = hashPassword(parsed.data.newPassword);
+  writeDb(db);
+
+  const refreshedToken = signToken(user.id);
+  setSessionCookie(req, res, refreshedToken);
+  res.json({ ok: true, token: refreshedToken });
+});
+
 // Scoped snapshot endpoint (respects RBAC and admin impersonation)
 app.get('/api/snapshot', requireAuth, (req: AuthedRequest, res: Response) => {
   const db = readDb();
