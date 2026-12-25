@@ -263,6 +263,66 @@ function getArtistUploadFolder(
   return slugifyFolderName(candidate, fallback);
 }
 
+const recentReservedKeys = new Map<string, number>();
+
+function buildR2StorageKey({
+  artistName,
+  songTitle,
+  originalName,
+  normalizedMime,
+  user,
+  existingKeys,
+}: {
+  artistName?: string;
+  songTitle?: string;
+  originalName: string;
+  normalizedMime: string;
+  user: StoredUser;
+  existingKeys: Set<string>;
+}): string {
+  const artistFolder = getArtistUploadFolder(artistName, user);
+  const rawExt = path
+    .extname(originalName || '')
+    .replace(/[^a-zA-Z0-9.]/g, '')
+    .toLowerCase()
+    .slice(0, 10);
+  const ext =
+    rawExt ||
+    (normalizedMime === 'audio/wav'
+      ? '.wav'
+      : normalizedMime === 'audio/mpeg'
+        ? '.mp3'
+        : normalizedMime === 'audio/flac'
+          ? '.flac'
+          : normalizedMime === 'image/png'
+            ? '.png'
+            : normalizedMime === 'image/webp'
+              ? '.webp'
+              : '.jpg');
+
+  const isImage = normalizedMime.startsWith('image/');
+  const originalBase = path.basename(originalName || '', path.extname(originalName || ''));
+  const rawTitle = (songTitle || '').trim() || originalBase;
+  let baseSlug = slugifyFolderName(rawTitle, isImage ? 'release-artwork' : 'audio-master');
+  if (isImage && !baseSlug.endsWith('-cover')) {
+    baseSlug = `${baseSlug.slice(0, 54)}-cover`;
+  }
+
+  const now = Date.now();
+  for (const [k, exp] of recentReservedKeys.entries()) {
+    if (exp <= now) recentReservedKeys.delete(k);
+  }
+
+  let candidate = `uploads/${artistFolder}/${baseSlug}${ext}`;
+  let counter = 2;
+  while (existingKeys.has(candidate) || recentReservedKeys.has(candidate)) {
+    candidate = `uploads/${artistFolder}/${baseSlug}-${counter}${ext}`;
+    counter += 1;
+  }
+  recentReservedKeys.set(candidate, now + 15 * 60 * 1000);
+  return candidate;
+}
+
 function signUploadProof(
   id: string,
   storageKey: string,
@@ -357,6 +417,7 @@ const presignSchema = z.object({
   size: z.number().int().positive().max(MAX_UPLOAD_BYTES, 'File must be 120 MB or smaller.'),
   mimeType: z.string().trim().max(120).default('application/octet-stream'),
   artistName: z.string().trim().max(160).optional(),
+  songTitle: z.string().trim().max(160).optional(),
 });
 
 app.post('/api/upload/presign', requireAuth, async (req: AuthedRequest, res: Response) => {
@@ -375,11 +436,16 @@ app.post('/api/upload/presign', requireAuth, async (req: AuthedRequest, res: Res
     return;
   }
   try {
+    const db = readDb();
     const id = makeId('file');
-    const rawExt = path.extname(parsed.data.name || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase().slice(0, 10);
-    const ext = rawExt || (normalizedMime === 'audio/wav' ? '.wav' : normalizedMime === 'audio/mpeg' ? '.mp3' : normalizedMime === 'audio/flac' ? '.flac' : '.jpg');
-    const artistFolder = getArtistUploadFolder(parsed.data.artistName, req.currentUser);
-    const storageKey = `uploads/${artistFolder}/${id}${ext}`;
+    const storageKey = buildR2StorageKey({
+      artistName: parsed.data.artistName,
+      songTitle: parsed.data.songTitle,
+      originalName: parsed.data.name,
+      normalizedMime,
+      user: req.currentUser,
+      existingKeys: new Set(db.files.map((f) => f.diskName)),
+    });
     const uploadUrl = await getR2SignedUploadUrl(storageKey, normalizedMime);
     const directUrl = getR2PublicUrlForKey(storageKey);
     const uploadToken = signUploadProof(id, storageKey, req.currentUser.id, normalizedMime);
@@ -482,11 +548,16 @@ app.post('/api/upload/multipart/start', requireAuth, async (req: AuthedRequest, 
     return;
   }
   try {
+    const db = readDb();
     const id = makeId('file');
-    const rawExt = path.extname(parsed.data.name || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase().slice(0, 10);
-    const ext = rawExt || (normalizedMime === 'audio/wav' ? '.wav' : normalizedMime === 'audio/mpeg' ? '.mp3' : normalizedMime === 'audio/flac' ? '.flac' : '.jpg');
-    const artistFolder = getArtistUploadFolder(parsed.data.artistName, req.currentUser);
-    const storageKey = `uploads/${artistFolder}/${id}${ext}`;
+    const storageKey = buildR2StorageKey({
+      artistName: parsed.data.artistName,
+      songTitle: parsed.data.songTitle,
+      originalName: parsed.data.name,
+      normalizedMime,
+      user: req.currentUser,
+      existingKeys: new Set(db.files.map((f) => f.diskName)),
+    });
     const uploadId = await createR2MultipartUpload(storageKey, normalizedMime);
     const uploadToken = signUploadProof(id, storageKey, req.currentUser.id, normalizedMime, uploadId);
     res.json({
@@ -691,11 +762,18 @@ app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
       const localPath = path.resolve(UPLOADS_DIR, path.basename(req.file.filename));
       try {
         const buffer = fs.readFileSync(localPath);
-        const ext = path.extname(req.file.originalname || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase().slice(0, 10);
         const requestedArtist =
           typeof req.body?.artistName === 'string' ? req.body.artistName : undefined;
-        const artistFolder = getArtistUploadFolder(requestedArtist, req.currentUser);
-        storageKey = `uploads/${artistFolder}/${id}${ext}`;
+        const requestedSongTitle =
+          typeof req.body?.songTitle === 'string' ? req.body.songTitle : undefined;
+        storageKey = buildR2StorageKey({
+          artistName: requestedArtist,
+          songTitle: requestedSongTitle,
+          originalName: req.file.originalname,
+          normalizedMime,
+          user: req.currentUser,
+          existingKeys: new Set(db.files.map((f) => f.diskName)),
+        });
         const directUrl = await uploadBufferToR2(
           storageKey,
           buffer,

@@ -205,6 +205,7 @@ function uploadWithXhr(
 async function uploadViaServerMultipart(
   file: File,
   artistName: string | undefined,
+  songTitle: string | undefined,
   onProgress?: (percent: number) => void,
 ): Promise<UploadedFileResponse> {
   const start = await apiRequest<MultipartStartResponse>('/api/upload/multipart/start', {
@@ -214,6 +215,7 @@ async function uploadViaServerMultipart(
       size: file.size,
       mimeType: file.type || 'application/octet-stream',
       artistName,
+      songTitle,
     }),
   });
 
@@ -312,26 +314,14 @@ async function uploadViaServerMultipart(
 
 export async function uploadMediaFile(
   file: File,
-  options?: { onProgress?: (percent: number) => void; artistName?: string },
+  options?: { onProgress?: (percent: number) => void; artistName?: string; songTitle?: string },
 ): Promise<UploadedFileResponse> {
   const onProgress = options?.onProgress;
   const artistName = options?.artistName?.trim() || undefined;
+  const songTitle = options?.songTitle?.trim() || undefined;
   onProgress?.(0);
 
-  // 1) For larger files (> 5 MiB, e.g. 42 MB WAV), use 5 MiB chunked multipart upload through our backend straight into R2.
-  //    This guarantees zero CORS issues and bypasses Cloud Run 32 MB request limits while matching R2's 5 MiB part rule.
-  let multipartErrorMessage = '';
-  if (file.size > MULTIPART_CHUNK_BYTES) {
-    try {
-      return await uploadViaServerMultipart(file, artistName, onProgress);
-    } catch (multipartErr) {
-      multipartErrorMessage =
-        multipartErr instanceof Error ? multipartErr.message : 'Chunked upload failed.';
-      console.warn('Server multipart upload unavailable, trying fallback:', multipartErrorMessage);
-    }
-  }
-
-  // 2) Try Direct-to-Cloudflare-R2 presigned PUT (fast single-shot when R2 CORS is configured)
+  // 1) Try Direct-to-Cloudflare-R2 presigned PUT first (fastest, bypasses server limits completely when R2 CORS is set)
   let directErrorMessage = '';
   try {
     const presign = await apiRequest<PresignResponse>('/api/upload/presign', {
@@ -341,6 +331,7 @@ export async function uploadMediaFile(
         size: file.size,
         mimeType: file.type || 'application/octet-stream',
         artistName,
+        songTitle,
       }),
     });
 
@@ -379,12 +370,24 @@ export async function uploadMediaFile(
         onProgress?.(100);
         return completed;
       }
-      directErrorMessage = `R2 rejected upload (HTTP ${putRes.status}).`;
+      directErrorMessage = `R2 rejected direct upload (HTTP ${putRes.status}).`;
       throw new Error(directErrorMessage);
     }
   } catch (directErr) {
     directErrorMessage = directErr instanceof Error ? directErr.message : 'Direct R2 upload failed.';
-    console.warn('Direct R2 upload unavailable, falling back to /api/upload:', directErrorMessage);
+    console.warn('Direct R2 upload unavailable, trying fallback:', directErrorMessage);
+  }
+
+  // 2) Fallback for larger files (> 5 MiB): 5 MiB chunked multipart upload through our backend straight into R2
+  let multipartErrorMessage = '';
+  if (file.size > MULTIPART_CHUNK_BYTES) {
+    try {
+      return await uploadViaServerMultipart(file, artistName, songTitle, onProgress);
+    } catch (multipartErr) {
+      multipartErrorMessage =
+        multipartErr instanceof Error ? multipartErr.message : 'Chunked upload failed.';
+      console.warn('Server multipart upload unavailable, trying /api/upload:', multipartErrorMessage);
+    }
   }
 
   // 3) Fallback: Single multipart upload through /api/upload (works for small files & local dev)
@@ -392,6 +395,9 @@ export async function uploadMediaFile(
   form.append('file', file);
   if (artistName) {
     form.append('artistName', artistName);
+  }
+  if (songTitle) {
+    form.append('songTitle', songTitle);
   }
   const token = getStoredToken();
   const headers: Record<string, string> = {};
@@ -418,7 +424,7 @@ export async function uploadMediaFile(
 
   if (res.status < 200 || res.status >= 300) {
     if (res.status === 413) {
-      const detail = [multipartErrorMessage, directErrorMessage].filter(Boolean).join(' · ');
+      const detail = [directErrorMessage, multipartErrorMessage].filter(Boolean).join(' · ');
       throw new ApiError(
         detail
           ? `Upload hit server limit (413) (${detail}). Add R2 CORS for direct upload or paste a Google Drive link.`
