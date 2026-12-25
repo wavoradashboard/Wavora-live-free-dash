@@ -8,6 +8,7 @@ import {
 } from 'react';
 import {
   Barcode,
+  Calendar,
   Check,
   CheckCircle2,
   ClipboardCopy,
@@ -29,16 +30,17 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { formatDate } from '../lib/format';
+import {
+  getDefaultPosterMode,
+  renderWavoraPoster,
+  type PosterThemeMode,
+} from '../lib/posterRenderer';
 import type { ReleaseRecord, TrackItem, UserProfile } from '../types';
 import { CoverArt, StatusBadge } from './ui';
 
 const BRAND_NAME = 'WAVORA LIVE';
-const DSP_LIST_TEXT = 'SPOTIFY • APPLE MUSIC • YOUTUBE MUSIC • AMAZON';
 const VISUALIZER_BAR_WEIGHTS = [
   0.38, 0.72, 0.54, 0.92, 0.66, 0.85, 0.44, 0.96, 0.62, 0.78, 0.48, 0.88, 0.56, 0.74, 0.42, 0.68,
-];
-const POSTER_EQ_WEIGHTS = [
-  0.35, 0.62, 0.88, 0.52, 0.95, 0.72, 0.45, 0.84, 0.64, 0.91, 0.5, 0.76, 0.42, 0.68, 0.36,
 ];
 
 function formatAudioTime(seconds: number): string {
@@ -59,89 +61,6 @@ function getReleaseCountdown(dateStr: string): string {
   if (diffDays > 0) return `In ${diffDays} day${diffDays === 1 ? '' : 's'}`;
   const ago = Math.abs(diffDays);
   return `${ago} day${ago === 1 ? '' : 's'} ago`;
-}
-
-function wrapLines(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-  maxLines: number,
-): string[] {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [''];
-  const lines: string[] = [];
-  let current = '';
-
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
-    const candidate = current ? `${current} ${word}` : word;
-    if (ctx.measureText(candidate).width <= maxWidth) {
-      current = candidate;
-    } else {
-      if (current) lines.push(current);
-      if (lines.length === maxLines - 1) {
-        let remaining = [word, ...words.slice(i + 1)].join(' ');
-        while (remaining.length > 1 && ctx.measureText(`${remaining}…`).width > maxWidth) {
-          remaining = remaining.slice(0, -1).trimEnd();
-        }
-        if (ctx.measureText(remaining).width > maxWidth) {
-          remaining = `${remaining.slice(0, Math.max(1, remaining.length - 1))}…`;
-        } else if (i < words.length - 1 || ctx.measureText(word).width > maxWidth) {
-          remaining = `${remaining}…`;
-        }
-        lines.push(remaining);
-        return lines;
-      }
-      current = word;
-    }
-  }
-  if (current) lines.push(current);
-  return lines.slice(0, maxLines);
-}
-
-function fitTextTwoLines(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-  maxFontSize: number,
-  minFontSize: number,
-  fontFamily: string,
-  weight: string,
-): { fontSize: number; lines: string[] } {
-  const clean = text.trim() || 'Untitled';
-  let fontSize = maxFontSize;
-  while (fontSize >= minFontSize) {
-    ctx.font = `${weight} ${fontSize}px ${fontFamily}`;
-    const lines = wrapLines(ctx, clean, maxWidth, 2);
-    const fits = lines.every((l) => ctx.measureText(l).width <= maxWidth + 2);
-    if (fits && !lines.some((l) => l.endsWith('…'))) {
-      return { fontSize, lines };
-    }
-    fontSize -= 2;
-  }
-  ctx.font = `${weight} ${minFontSize}px ${fontFamily}`;
-  return { fontSize: minFontSize, lines: wrapLines(ctx, clean, maxWidth, 2) };
-}
-
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
 }
 
 function formatTrackArtists(track: TrackItem | undefined, release: ReleaseRecord): string {
@@ -251,10 +170,19 @@ export function ReleaseSuccessView({
   const [copiedManifest, setCopiedManifest] = useState(false);
 
   // Poster Studio state
+  const [posterMode, setPosterMode] = useState<PosterThemeMode>(() =>
+    getDefaultPosterMode(release),
+  );
+  const [posterBadgeInput, setPosterBadgeInput] = useState(
+    release.status === 'Live' ? 'OUT NOW' : 'NEW RELEASE',
+  );
+  const [posterBadgeCustomized, setPosterBadgeCustomized] = useState(false);
+  const [showPosterDate, setShowPosterDate] = useState(false);
   const [posterTrackIdx, setPosterTrackIdx] = useState(0);
   const [customPosterArt, setCustomPosterArt] = useState<string | null>(null);
   const [downloadingPoster, setDownloadingPoster] = useState(false);
   const posterInputRef = useRef<HTMLInputElement | null>(null);
+  const posterCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const activeTrack = tracks[activeTrackIdx] ?? tracks[0];
   const posterTrack = tracks[posterTrackIdx] ?? tracks[0];
@@ -263,17 +191,24 @@ export function ReleaseSuccessView({
   const posterTitleText =
     tracks.length > 1 ? posterTrack.trackName || release.releaseName : release.releaseName;
   const posterArtistText = formatTrackArtists(posterTrack, release);
-  const posterBadgeText = release.status === 'Live' ? '🔥 OUT NOW' : '⚡ RELEASING SOON';
+  const posterBadgeText =
+    posterBadgeInput.trim().toUpperCase() ||
+    (posterMode === 'coming-soon' ? 'NEW RELEASE' : 'OUT NOW');
 
   // Reset player & poster when release changes
   useEffect(() => {
+    const nextMode = getDefaultPosterMode(release);
     setActiveTrackIdx(0);
     setPosterTrackIdx(0);
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
     setCustomPosterArt(null);
-  }, [release.id]);
+    setPosterMode(nextMode);
+    setPosterBadgeInput(nextMode === 'coming-soon' ? 'NEW RELEASE' : 'OUT NOW');
+    setPosterBadgeCustomized(false);
+    setShowPosterDate(false);
+  }, [release.id, release]);
 
   // Sync audio element source & playback
   useEffect(() => {
@@ -319,52 +254,34 @@ export function ReleaseSuccessView({
     setCurrentTime(nextTime);
   }
 
-  // Shared Canvas text measurement for live preview + 1080x1080 PNG export
-  const posterTypography = useMemo(() => {
-    if (typeof document === 'undefined') {
-      return {
-        titleFontSize: 64,
-        titleLines: [posterTitleText],
-        artistFontSize: 34,
-        artistLines: [posterArtistText],
-      };
+  useEffect(() => {
+    if (!posterCanvasRef.current) return;
+    void renderWavoraPoster(posterCanvasRef.current, {
+      mode: posterMode,
+      trackName: posterTitleText,
+      artistName: posterArtistText,
+      releaseDate: release.releaseDate,
+      badgeText: posterBadgeInput,
+      coverArtUrl: posterArtSource,
+      showReleaseDate: showPosterDate,
+      siteUrlText: 'wavora.live',
+    });
+  }, [
+    posterMode,
+    posterTitleText,
+    posterArtistText,
+    release.releaseDate,
+    posterBadgeInput,
+    posterArtSource,
+    showPosterDate,
+  ]);
+
+  const handlePosterModeSwitch = (nextMode: PosterThemeMode) => {
+    setPosterMode(nextMode);
+    if (!posterBadgeCustomized) {
+      setPosterBadgeInput(nextMode === 'coming-soon' ? 'NEW RELEASE' : 'OUT NOW');
     }
-    const measureCanvas = document.createElement('canvas');
-    const ctx = measureCanvas.getContext('2d');
-    if (!ctx) {
-      return {
-        titleFontSize: 64,
-        titleLines: [posterTitleText],
-        artistFontSize: 34,
-        artistLines: [posterArtistText],
-      };
-    }
-    const maxTextWidth = 910;
-    const titleFit = fitTextTwoLines(
-      ctx,
-      posterTitleText,
-      maxTextWidth,
-      62,
-      30,
-      '"Bricolage Grotesque", system-ui, sans-serif',
-      '800',
-    );
-    const artistFit = fitTextTwoLines(
-      ctx,
-      posterArtistText,
-      maxTextWidth,
-      32,
-      20,
-      '"Plus Jakarta Sans", system-ui, sans-serif',
-      '600',
-    );
-    return {
-      titleFontSize: titleFit.fontSize,
-      titleLines: titleFit.lines,
-      artistFontSize: artistFit.fontSize,
-      artistLines: artistFit.lines,
-    };
-  }, [posterTitleText, posterArtistText]);
+  };
 
   const handleCustomPosterUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -381,228 +298,44 @@ export function ReleaseSuccessView({
   };
 
   const handleDownloadPosterPng = useCallback(async () => {
+    if (!posterCanvasRef.current) return;
     setDownloadingPoster(true);
     try {
-      const canvas = document.createElement('canvas');
-      const W = 1080;
-      const H = 1080;
-      canvas.width = W;
-      canvas.height = H;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      // Backdrop matching existing WAVORA LIVE dusk-plum palette
-      const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-      bgGrad.addColorStop(0, '#16141d');
-      bgGrad.addColorStop(0.55, '#261f35');
-      bgGrad.addColorStop(1, '#121018');
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, W, H);
-
-      const orbTop = ctx.createRadialGradient(840, 180, 30, 840, 180, 440);
-      orbTop.addColorStop(0, 'rgba(207, 167, 184, 0.28)');
-      orbTop.addColorStop(1, 'rgba(22, 20, 29, 0)');
-      ctx.fillStyle = orbTop;
-      ctx.fillRect(0, 0, W, H);
-
-      const orbBottom = ctx.createRadialGradient(220, 890, 30, 220, 890, 420);
-      orbBottom.addColorStop(0, 'rgba(196, 209, 202, 0.20)');
-      orbBottom.addColorStop(1, 'rgba(22, 20, 29, 0)');
-      ctx.fillStyle = orbBottom;
-      ctx.fillRect(0, 0, W, H);
-
-      // Subtle rounded frame
-      ctx.save();
-      drawRoundedRect(ctx, 36, 36, W - 72, H - 72, 38);
-      ctx.strokeStyle = 'rgba(228, 223, 233, 0.14)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.restore();
-
-      // Top-left brand
-      ctx.save();
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.font = '800 30px "Bricolage Grotesque", system-ui, sans-serif';
-      ctx.fillStyle = '#e4dfe9';
-      ctx.fillText(BRAND_NAME, 78, 96);
-      ctx.restore();
-
-      // Top-right status pill
-      ctx.save();
-      ctx.font = '700 20px "Plus Jakarta Sans", system-ui, sans-serif';
-      const pillW = Math.min(340, Math.max(210, ctx.measureText(posterBadgeText).width + 52));
-      const pillX = W - 78 - pillW;
-      const pillY = 72;
-      drawRoundedRect(ctx, pillX, pillY, pillW, 48, 24);
-      ctx.fillStyle = release.status === 'Live' ? '#c4d1ca' : '#cfa7b8';
-      ctx.fill();
-      ctx.fillStyle = '#16141d';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(posterBadgeText, pillX + pillW / 2, pillY + 25);
-      ctx.restore();
-
-      // Center artwork + peeking vinyl record
-      const artSize = 440;
-      const artX = (W - artSize) / 2 - 42;
-      const artY = 162;
-
-      // Peeking vinyl behind right edge of cover
-      const vinylCx = artX + artSize - 10;
-      const vinylCy = artY + artSize / 2;
-      const vinylR = artSize * 0.45;
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(vinylCx, vinylCy, vinylR, 0, Math.PI * 2);
-      ctx.fillStyle = '#100e16';
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = 'rgba(228, 223, 233, 0.18)';
-      ctx.stroke();
-
-      [0.84, 0.7, 0.56].forEach((ratio) => {
-        ctx.beginPath();
-        ctx.arc(vinylCx, vinylCy, vinylR * ratio, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(228, 223, 233, 0.08)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
+      await renderWavoraPoster(posterCanvasRef.current, {
+        mode: posterMode,
+        trackName: posterTitleText,
+        artistName: posterArtistText,
+        releaseDate: release.releaseDate,
+        badgeText: posterBadgeInput,
+        coverArtUrl: posterArtSource,
+        showReleaseDate: showPosterDate,
+        siteUrlText: 'wavora.live',
       });
-
-      ctx.beginPath();
-      ctx.arc(vinylCx, vinylCy, vinylR * 0.28, 0, Math.PI * 2);
-      ctx.fillStyle = '#cfa7b8';
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(vinylCx, vinylCy, 10, 0, Math.PI * 2);
-      ctx.fillStyle = '#16141d';
-      ctx.fill();
-      ctx.restore();
-
-      // Cover shadow + card
-      ctx.save();
-      ctx.shadowColor = 'rgba(8, 6, 14, 0.75)';
-      ctx.shadowBlur = 46;
-      drawRoundedRect(ctx, artX, artY, artSize, artSize, 28);
-      ctx.fillStyle = '#201c2a';
-      ctx.fill();
-      ctx.restore();
-
-      if (posterArtSource) {
-        await new Promise<void>((resolve) => {
-          const img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.onload = () => {
-            ctx.save();
-            drawRoundedRect(ctx, artX, artY, artSize, artSize, 28);
-            ctx.clip();
-            const ratio = img.width / img.height;
-            let dw = artSize;
-            let dh = artSize;
-            let ox = artX;
-            let oy = artY;
-            if (ratio > 1) {
-              dw = artSize * ratio;
-              ox = artX - (dw - artSize) / 2;
-            } else {
-              dh = artSize / ratio;
-              oy = artY - (dh - artSize) / 2;
-            }
-            ctx.drawImage(img, ox, oy, dw, dh);
-            ctx.restore();
-            resolve();
-          };
-          img.onerror = () => resolve();
-          img.src = posterArtSource;
-        });
-      } else {
-        ctx.save();
-        ctx.fillStyle = '#a198ac';
-        ctx.font = '700 24px "Plus Jakarta Sans", system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(BRAND_NAME, artX + artSize / 2, artY + artSize / 2);
-        ctx.restore();
-      }
-
-      ctx.save();
-      drawRoundedRect(ctx, artX, artY, artSize, artSize, 28);
-      ctx.strokeStyle = 'rgba(228, 223, 233, 0.22)';
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-      ctx.restore();
-
-      // Equalizer bars underneath cover
-      const eqCount = POSTER_EQ_WEIGHTS.length;
-      const eqGap = 10;
-      const eqBarW = 10;
-      const eqTotalW = eqCount * eqBarW + (eqCount - 1) * eqGap;
-      const eqStartX = (W - eqTotalW) / 2;
-      const eqBaseY = artY + artSize + 56;
-      POSTER_EQ_WEIGHTS.forEach((weight, idx) => {
-        const barH = Math.round(weight * 34);
-        drawRoundedRect(ctx, eqStartX + idx * (eqBarW + eqGap), eqBaseY - barH, eqBarW, barH, 5);
-        ctx.fillStyle = idx % 2 === 0 ? '#cfa7b8' : '#c4d1ca';
-        ctx.fill();
-      });
-
-      // Dynamic auto-scaled 2-line wrapped title & artist
-      const maxTextWidth = W - 170;
-      let cursorY = eqBaseY + 32;
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.fillStyle = '#e4dfe9';
-      ctx.font = `800 ${posterTypography.titleFontSize}px "Bricolage Grotesque", system-ui, sans-serif`;
-      const titleLH = posterTypography.titleFontSize * 1.1;
-      for (const line of posterTypography.titleLines) {
-        ctx.fillText(line, W / 2, cursorY, maxTextWidth);
-        cursorY += titleLH;
-      }
-
-      cursorY += 12;
-      ctx.fillStyle = '#cfa7b8';
-      ctx.font = `600 ${posterTypography.artistFontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-      const artistLH = posterTypography.artistFontSize * 1.2;
-      for (const line of posterTypography.artistLines) {
-        ctx.fillText(line, W / 2, cursorY, maxTextWidth);
-        cursorY += artistLH;
-      }
-      ctx.restore();
-
-      // Footer DSP bar & Distributed By label (strictly NO release date, NO 100% royalties, NO 150+ DSPs)
-      ctx.save();
-      const footerTop = H - 126;
-      ctx.strokeStyle = 'rgba(228, 223, 233, 0.14)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(78, footerTop);
-      ctx.lineTo(W - 78, footerTop);
-      ctx.stroke();
-
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#c4d1ca';
-      ctx.font = '700 18px "JetBrains Mono", ui-monospace, monospace';
-      ctx.fillText(DSP_LIST_TEXT, W / 2, footerTop + 34);
-
-      ctx.fillStyle = '#a198ac';
-      ctx.font = '700 16px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillText(`DISTRIBUTED BY ${BRAND_NAME}`, W / 2, footerTop + 68);
-      ctx.restore();
-
       const link = document.createElement('a');
       const slug = posterTitleText.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 42);
-      link.download = `${slug || 'release'}-poster-1080x1080.png`;
-      link.href = canvas.toDataURL('image/png');
+      const suffix = posterMode === 'coming-soon' ? 'coming-soon' : 'released-now';
+      link.download = `${slug || 'release'}-${suffix}-1080x1350.png`;
+      link.href = posterCanvasRef.current.toDataURL('image/png');
       link.click();
-      onNotify('success', 'Downloaded 1080×1080 HD poster PNG.');
+      onNotify('success', 'Downloaded 1080×1350 HD poster PNG.');
     } catch {
-      onNotify('error', 'Unable to export poster PNG.');
+      onNotify(
+        'error',
+        'Remote artwork blocked PNG export. Upload custom cover art to download.',
+      );
     } finally {
       setDownloadingPoster(false);
     }
-  }, [posterArtSource, posterBadgeText, posterTitleText, posterTypography, release.status, onNotify]);
+  }, [
+    posterMode,
+    posterTitleText,
+    posterArtistText,
+    release.releaseDate,
+    posterBadgeInput,
+    posterArtSource,
+    showPosterDate,
+    onNotify,
+  ]);
 
   async function handleCopyManifest() {
     const manifest = buildTextManifest(release, user);
@@ -1005,25 +738,53 @@ export function ReleaseSuccessView({
         ))}
       </section>
 
-      {/* 5. Custom "Releasing Soon" / "OUT NOW" HD Poster Studio (1080x1080 PNG) */}
+      {/* 5. Custom "Coming Soon" / "Released Now" HD Poster Studio (1080x1350 PNG) */}
       <section className="yume-panel rounded-[30px] p-6 sm:p-8 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-xl sm:text-2xl font-bold text-[#e4dfe9]">
-              HD Poster Studio (1080 × 1080 PNG)
+              HD Poster Studio (1080 × 1350 PNG)
             </h2>
             <p className="text-xs text-[#a198ac] mt-1">
-              Customize square announcement artwork and export your crisp social poster.
+              Switch between Coming Soon and Released Now posters in the Wavora wave theme.
             </p>
           </div>
-          <span className="rounded-full bg-[#cfa7b8]/16 border border-[#cfa7b8]/30 px-3 py-1 text-[11px] font-bold text-[#cfa7b8]">
-            {posterBadgeText}
+          <span className="text-xs font-semibold text-[#cfa7b8]">
+            {posterMode === 'coming-soon' ? 'Coming Soon Theme' : 'Released Now Theme'} · {posterBadgeText}
           </span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           {/* Left Controls */}
           <div className="lg:col-span-5 space-y-5">
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-[#a198ac]">Poster Theme</span>
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#14121b]/80 border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => handlePosterModeSwitch('coming-soon')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    posterMode === 'coming-soon'
+                      ? 'bg-[#cfa7b8] text-[#16141d]'
+                      : 'text-[#a198ac] hover:text-[#e4dfe9]'
+                  }`}
+                >
+                  Coming Soon
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePosterModeSwitch('released-now')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    posterMode === 'released-now'
+                      ? 'bg-[#cfa7b8] text-[#16141d]'
+                      : 'text-[#a198ac] hover:text-[#e4dfe9]'
+                  }`}
+                >
+                  Released Now
+                </button>
+              </div>
+            </div>
+
             {tracks.length > 1 && (
               <label className="block">
                 <span className="text-xs font-medium text-[#a198ac]">Track Featured on Poster</span>
@@ -1040,6 +801,48 @@ export function ReleaseSuccessView({
                 </select>
               </label>
             )}
+
+            <label className="block">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#a198ac]">Top Corner Pill Text</span>
+                {posterBadgeCustomized && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPosterBadgeCustomized(false);
+                      setPosterBadgeInput(posterMode === 'coming-soon' ? 'NEW RELEASE' : 'OUT NOW');
+                    }}
+                    className="text-[11px] font-semibold text-[#cfa7b8] hover:underline cursor-pointer"
+                  >
+                    Reset default
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                maxLength={22}
+                value={posterBadgeInput}
+                onChange={(e) => {
+                  setPosterBadgeCustomized(true);
+                  setPosterBadgeInput(e.target.value);
+                }}
+                placeholder={posterMode === 'coming-soon' ? 'NEW RELEASE' : 'OUT NOW'}
+                className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm uppercase"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5 cursor-pointer">
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#e4dfe9]">
+                <Calendar className="w-3.5 h-3.5 text-[#cfa7b8]" />
+                <span>Show release date on poster</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={showPosterDate}
+                onChange={(e) => setShowPosterDate(e.target.checked)}
+                className="accent-[#cfa7b8] w-4 h-4 cursor-pointer"
+              />
+            </label>
 
             <div className="space-y-2.5">
               <p className="text-xs font-medium text-[#a198ac]">Custom Cover Art Upload</p>
@@ -1071,10 +874,6 @@ export function ReleaseSuccessView({
               )}
             </div>
 
-            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-4 text-xs text-[#a198ac] leading-relaxed">
-              Click the square cover inside the live preview or use the upload button above. Long titles and artist credits auto-scale across up to 2 lines cleanly in both preview and PNG export.
-            </div>
-
             <button
               type="button"
               onClick={() => void handleDownloadPosterPng()}
@@ -1082,118 +881,30 @@ export function ReleaseSuccessView({
               className="w-full yume-cta rounded-full py-3.5 px-6 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
             >
               <Download className="w-4 h-4" />
-              <span>{downloadingPoster ? 'Rendering 1080×1080 PNG...' : 'Download HD Poster (PNG)'}</span>
+              <span>
+                {downloadingPoster
+                  ? 'Rendering 1080×1350 PNG...'
+                  : `Download ${posterMode === 'coming-soon' ? 'Coming Soon' : 'Released Now'} PNG`}
+              </span>
             </button>
           </div>
 
-          {/* Right Live Square Poster Preview (matching Canvas export) */}
-          <div className="lg:col-span-7 flex justify-center">
-            <div
-              className="relative w-full max-w-[440px] aspect-square rounded-[26px] border border-white/15 shadow-2xl overflow-hidden p-5 sm:p-6 flex flex-col justify-between select-none"
-              style={{
-                background: 'linear-gradient(135deg, #16141d 0%, #261f35 55%, #121018 100%)',
-              }}
+          {/* Right Live 4:5 Poster Preview (pixel-identical to PNG export) */}
+          <div className="lg:col-span-7 flex flex-col items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => posterInputRef.current?.click()}
+              title="Click to customize poster artwork"
+              className="w-full max-w-[390px] rounded-[24px] overflow-hidden border border-white/15 shadow-2xl bg-[#131118] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#cfa7b8]"
             >
-              {/* Top Row: Brand Left + Status Pill Right */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-display font-extrabold text-xs sm:text-sm tracking-tight text-[#e4dfe9]">
-                  {BRAND_NAME}
-                </span>
-                <span
-                  className={`rounded-full px-3 py-1 text-[10px] font-extrabold tracking-wide text-[#16141d] ${
-                    release.status === 'Live' ? 'bg-[#c4d1ca]' : 'bg-[#cfa7b8]'
-                  }`}
-                >
-                  {posterBadgeText}
-                </span>
-              </div>
-
-              {/* Center Clickable Artwork + Peeking Vinyl + Equalizer */}
-              <div className="flex flex-col items-center justify-center my-auto gap-3">
-                <button
-                  type="button"
-                  onClick={() => posterInputRef.current?.click()}
-                  title="Click to customize poster artwork"
-                  className="relative flex items-center justify-center pr-8 sm:pr-10 group cursor-pointer focus:outline-none"
-                >
-                  <div
-                    className={`absolute right-0 w-32 h-32 sm:w-40 sm:h-40 rounded-full bg-[#100e16] border border-white/18 flex items-center justify-center ${
-                      isPlaying ? 'animate-[spin_6s_linear_infinite]' : ''
-                    }`}
-                    aria-hidden="true"
-                  >
-                    <div className="w-[74%] h-[74%] rounded-full border border-white/10 flex items-center justify-center">
-                      <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-[#cfa7b8] flex items-center justify-center">
-                        <div className="w-2.5 h-2.5 rounded-full bg-[#16141d]" />
-                      </div>
-                    </div>
-                  </div>
-                  <div className="relative z-10 w-36 h-36 sm:w-44 sm:h-44 rounded-2xl overflow-hidden border border-white/25 bg-[#201c2a] shadow-2xl">
-                    {posterArtSource ? (
-                      <img
-                        src={posterArtSource}
-                        alt={posterTitleText}
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-[#a198ac]">
-                        <Disc3 className="w-7 h-7 text-[#cfa7b8]" />
-                        <span className="text-[10px] font-semibold">Click to add art</span>
-                      </div>
-                    )}
-                  </div>
-                </button>
-
-                {/* Stylized Equalizer Bars */}
-                <div className="flex items-end justify-center gap-1 h-4" aria-hidden="true">
-                  {POSTER_EQ_WEIGHTS.map((w, idx) => (
-                    <span
-                      key={idx}
-                      className={`w-1 rounded-full ${idx % 2 === 0 ? 'bg-[#cfa7b8]' : 'bg-[#c4d1ca]'}`}
-                      style={{ height: `${Math.round(w * 15)}px` }}
-                    />
-                  ))}
-                </div>
-
-                {/* Scaled & 2-Line Wrapped Title + Artist */}
-                <div className="w-full text-center px-2 space-y-1">
-                  <div
-                    className="font-display font-extrabold text-[#e4dfe9] leading-[1.1]"
-                    style={{
-                      fontSize: `${Math.max(14, Math.round(posterTypography.titleFontSize * 0.39))}px`,
-                    }}
-                  >
-                    {posterTypography.titleLines.map((line, i) => (
-                      <div key={i} className="truncate">
-                        {line}
-                      </div>
-                    ))}
-                  </div>
-                  <div
-                    className="font-semibold text-[#cfa7b8] leading-[1.2]"
-                    style={{
-                      fontSize: `${Math.max(11, Math.round(posterTypography.artistFontSize * 0.42))}px`,
-                    }}
-                  >
-                    {posterTypography.artistLines.map((line, i) => (
-                      <div key={i} className="truncate">
-                        {line}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Footer DSP Bar */}
-              <div className="pt-2.5 border-t border-white/15 text-center space-y-1">
-                <p className="font-mono text-[8.5px] sm:text-[9.5px] font-bold tracking-wider text-[#c4d1ca]">
-                  {DSP_LIST_TEXT}
-                </p>
-                <p className="text-[8.5px] sm:text-[9px] font-bold tracking-[0.14em] text-[#a198ac]">
-                  DISTRIBUTED BY {BRAND_NAME}
-                </p>
-              </div>
-            </div>
+              <canvas
+                ref={posterCanvasRef}
+                className="w-full aspect-[4/5] block"
+              />
+            </button>
+            <p className="text-[11px] text-[#a198ac]">
+              Click poster preview to swap artwork · Live 1080 × 1350 export
+            </p>
           </div>
         </div>
       </section>
