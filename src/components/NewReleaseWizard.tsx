@@ -35,6 +35,15 @@ type AddArtistTarget =
   | { scope: 'track-featured'; trackIdx: number };
 
 const CUSTOM_SUB_GENRE = '__custom__';
+const MAX_AUDIO_BYTES = 120 * 1024 * 1024;
+
+function hasFullName(value: string): boolean {
+  const clean = value.trim().replace(/\s+/g, ' ');
+  if (clean.length < 5) return false;
+  const parts = clean.split(' ').filter(Boolean);
+  if (parts.length < 2) return false;
+  return parts.some((p) => p.replace(/[^a-zA-Z\u00C0-\u024F\u0900-\u0D7F]/g, '').length >= 2);
+}
 
 interface ReleaseDraft {
   id: string;
@@ -159,7 +168,9 @@ export function NewReleaseWizard({
   const [submittedRelease, setSubmittedRelease] = useState<ReleaseRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [uploadCoverProgress, setUploadCoverProgress] = useState(0);
   const [uploadingTrackIdx, setUploadingTrackIdx] = useState<number | null>(null);
+  const [uploadTrackProgress, setUploadTrackProgress] = useState(0);
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
   const [restoredFromDraft, setRestoredFromDraft] = useState(false);
   const [savedDrafts, setSavedDrafts] = useState<ReleaseDraft[]>([]);
@@ -667,29 +678,56 @@ export function NewReleaseWizard({
     }
 
     setUploadingCover(true);
+    setUploadCoverProgress(0);
     try {
-      const res = await uploadMediaFile(file);
+      const res = await uploadMediaFile(file, {
+        onProgress: (pct) => setUploadCoverProgress(pct),
+      });
       setCoverArtUrl(res.url);
       onNotify('success', '3000 × 3000 JPG cover artwork uploaded.');
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Cover upload failed.');
     } finally {
       setUploadingCover(false);
+      setUploadCoverProgress(0);
     }
   }
 
   async function handleAudioUpload(index: number, e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
+
+    const lower = file.name.toLowerCase();
+    const isAllowedExt = /\.(wav|wave|mp3|flac)$/i.test(lower);
+    const isAllowedMime = /audio\/(wav|x-wav|wave|vnd\.wave|x-pn-wav|l16|mpeg|mp3|flac|x-flac)/i.test(
+      file.type || '',
+    );
+    if (!isAllowedExt && !isAllowedMime) {
+      input.value = '';
+      onNotify('error', 'Upload a valid WAV, FLAC, or MP3 audio file.');
+      return;
+    }
+    if (file.size > MAX_AUDIO_BYTES) {
+      input.value = '';
+      onNotify('error', 'Audio file exceeds 120 MB limit. Upload a smaller file or use a Google Drive link.');
+      return;
+    }
+
     setUploadingTrackIdx(index);
+    setUploadTrackProgress(0);
     try {
-      const res = await uploadMediaFile(file);
+      const res = await uploadMediaFile(file, {
+        onProgress: (pct) => setUploadTrackProgress(pct),
+      });
       updateTrack(index, { audioUrl: res.url, audioFileName: res.name });
-      onNotify('success', `Uploaded ${res.name}`);
+      onNotify('success', `Uploaded ${res.name} (100%)`);
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Audio upload failed.');
     } finally {
+      input.value = '';
       setUploadingTrackIdx(null);
+      setUploadTrackProgress(0);
     }
   }
 
@@ -728,8 +766,14 @@ export function NewReleaseWizard({
       if (!t.trackName.trim()) return `${label}: Track name is required.`;
       if (!t.mainArtist.trim()) return `${label}: Select a main artist.`;
       if (!t.producer.trim()) return `${label}: Producer name is required.`;
-      if (!t.lyricist.trim()) return `${label}: Lyricist name is required.`;
-      if (!t.composer.trim()) return `${label}: Composer name is required.`;
+      if (!t.lyricist.trim()) return `${label}: Lyricist full name is required.`;
+      if (!hasFullName(t.lyricist)) {
+        return `${label}: Enter Lyricist full name (first and last name, e.g., Amitabh Bhattacharya).`;
+      }
+      if (!t.composer.trim()) return `${label}: Composer full name is required.`;
+      if (!hasFullName(t.composer)) {
+        return `${label}: Enter Composer full name (first and last name, e.g., Pritam Chakraborty).`;
+      }
       if (!t.genre.trim() || !t.subGenre.trim()) {
         return `${label}: Select both Genre and Sub-Genre.`;
       }
@@ -1099,7 +1143,7 @@ export function NewReleaseWizard({
                   <Upload className="w-4 h-4 text-[#cfa7b8]" />
                   <span>
                     {uploadingCover
-                      ? 'Uploading...'
+                      ? `Uploading ${uploadCoverProgress}%`
                       : coverArtUrl
                         ? 'Replace 3000×3000 JPG'
                         : 'Upload 3000×3000 JPG'}
@@ -1107,10 +1151,24 @@ export function NewReleaseWizard({
                   <input
                     type="file"
                     accept="image/jpeg,.jpg,.jpeg"
+                    disabled={uploadingCover}
                     onChange={handleCoverUpload}
                     className="sr-only"
                   />
                 </label>
+                {uploadingCover && (
+                  <div className="space-y-1">
+                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-[#cfa7b8] transition-all duration-150"
+                        style={{ width: `${uploadCoverProgress}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] text-center text-[#c4d1ca] font-tabular">
+                      Uploading cover art… {uploadCoverProgress}%
+                    </p>
+                  </div>
+                )}
                 {coverArtUrl ? (
                   <button
                     type="button"
@@ -1629,24 +1687,36 @@ export function NewReleaseWizard({
                   />
                 </label>
                 <label className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">Lyricist *</span>
+                  <span className="text-xs font-medium text-[#a198ac]">Lyricist (Full Name) *</span>
                   <input
                     type="text"
                     required
                     value={track.lyricist}
                     onChange={(e) => updateTrack(idx, { lyricist: e.target.value })}
+                    placeholder="First Last"
                     className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
                   />
+                  {track.lyricist.trim().length > 0 && !hasFullName(track.lyricist) && (
+                    <span className="mt-1 block text-[11px] text-[#dfb0b3]">
+                      Enter full legal name (first and last name).
+                    </span>
+                  )}
                 </label>
                 <label className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">Composer *</span>
+                  <span className="text-xs font-medium text-[#a198ac]">Composer (Full Name) *</span>
                   <input
                     type="text"
                     required
                     value={track.composer}
                     onChange={(e) => updateTrack(idx, { composer: e.target.value })}
+                    placeholder="First Last"
                     className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
                   />
+                  {track.composer.trim().length > 0 && !hasFullName(track.composer) && (
+                    <span className="mt-1 block text-[11px] text-[#dfb0b3]">
+                      Enter full legal name (first and last name).
+                    </span>
+                  )}
                 </label>
                 <label className="block">
                   <span className="text-xs font-medium text-[#a198ac]">Genre *</span>
@@ -1742,26 +1812,48 @@ export function NewReleaseWizard({
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <label
-                    className={`flex items-center justify-between gap-3 rounded-2xl border border-dashed px-4 py-3.5 cursor-pointer transition-colors ${
-                      track.audioUrl
-                        ? 'border-[#c4d1ca]/45 bg-[#c4d1ca]/10'
-                        : 'border-[#cfa7b8]/35 bg-[#cfa7b8]/8 hover:bg-[#cfa7b8]/12'
+                    className={`flex flex-col gap-2.5 rounded-2xl border border-dashed px-4 py-3.5 transition-colors ${
+                      uploadingTrackIdx === idx
+                        ? 'border-[#cfa7b8]/60 bg-[#cfa7b8]/12 cursor-wait'
+                        : track.audioUrl
+                          ? 'border-[#c4d1ca]/45 bg-[#c4d1ca]/10 cursor-pointer'
+                          : 'border-[#cfa7b8]/35 bg-[#cfa7b8]/8 hover:bg-[#cfa7b8]/12 cursor-pointer'
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Music2 className="w-5 h-5 text-[#cfa7b8] shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#e4dfe9] truncate">
-                          {uploadingTrackIdx === idx
-                            ? 'Uploading audio master...'
-                            : track.audioFileName || 'Upload Audio Master (WAV / FLAC / MP3)'}
-                        </p>
-                        <p className="text-[11px] text-[#a198ac]">Recommended: 16-bit or 24-bit WAV</p>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Music2 className="w-5 h-5 text-[#cfa7b8] shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#e4dfe9] truncate">
+                            {uploadingTrackIdx === idx
+                              ? `Uploading audio master… ${uploadTrackProgress}%`
+                              : track.audioFileName || 'Upload Audio Master (WAV / FLAC / MP3)'}
+                          </p>
+                          <p className="text-[11px] text-[#a198ac]">
+                            {uploadingTrackIdx === idx
+                              ? 'Please keep this tab open until upload reaches 100%.'
+                              : 'Recommended: 16-bit or 24-bit WAV (up to 120 MB)'}
+                          </p>
+                        </div>
                       </div>
+                      {uploadingTrackIdx === idx && (
+                        <span className="text-xs font-bold font-tabular text-[#c4d1ca] shrink-0">
+                          {uploadTrackProgress}%
+                        </span>
+                      )}
                     </div>
+                    {uploadingTrackIdx === idx && (
+                      <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-[#c4d1ca] transition-all duration-150"
+                          style={{ width: `${uploadTrackProgress}%` }}
+                        />
+                      </div>
+                    )}
                     <input
                       type="file"
-                      accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,.wav,.mp3,.flac"
+                      disabled={uploadingTrackIdx !== null}
+                      accept=".wav,.wave,.mp3,.flac,audio/wav,audio/x-wav,audio/wave,audio/vnd.wave,audio/x-pn-wav,audio/mpeg,audio/mp3,audio/flac,audio/x-flac"
                       onChange={(e) => handleAudioUpload(idx, e)}
                       className="sr-only"
                     />

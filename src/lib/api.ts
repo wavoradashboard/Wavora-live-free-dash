@@ -136,13 +136,161 @@ export interface UploadedFileResponse {
   name: string;
   size: number;
   mimeType: string;
+  provider?: 'r2' | 'local';
 }
 
-export async function uploadMediaFile(file: File): Promise<UploadedFileResponse> {
-  const form = new FormData();
-  form.append('file', file);
-  return apiRequest<UploadedFileResponse>('/api/upload', {
-    method: 'POST',
-    body: form,
+interface PresignResponse {
+  useDirectUpload: boolean;
+  id?: string;
+  storageKey?: string;
+  uploadUrl?: string;
+  publicUrl?: string;
+  downloadUrl?: string;
+  contentType?: string;
+}
+
+function uploadWithXhr(
+  url: string,
+  options: {
+    method: 'POST' | 'PUT';
+    body: FormData | File;
+    headers?: Record<string, string>;
+    withCredentials?: boolean;
+    onProgress?: (percent: number) => void;
+  },
+): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(options.method, url, true);
+    if (options.withCredentials) {
+      xhr.withCredentials = true;
+    }
+    if (options.headers) {
+      for (const [k, v] of Object.entries(options.headers)) {
+        xhr.setRequestHeader(k, v);
+      }
+    }
+    if (options.onProgress) {
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          const pct = Math.min(99, Math.max(0, Math.round((ev.loaded / ev.total) * 100)));
+          options.onProgress?.(pct);
+        }
+      };
+    }
+    xhr.onload = () => {
+      resolve({ status: xhr.status, text: xhr.responseText || '' });
+    };
+    xhr.onerror = () => {
+      reject(new Error('Network or CORS error while uploading file.'));
+    };
+    xhr.ontimeout = () => {
+      reject(new Error('Upload timed out. Check your internet connection and retry.'));
+    };
+    xhr.timeout = 10 * 60 * 1000; // 10 minutes for large WAV masters
+    xhr.send(options.body);
   });
 }
+
+export async function uploadMediaFile(
+  file: File,
+  options?: { onProgress?: (percent: number) => void },
+): Promise<UploadedFileResponse> {
+  const onProgress = options?.onProgress;
+  onProgress?.(0);
+
+  // 1) Try Direct-to-Cloudflare-R2 presigned PUT (bypasses 4.5 MB serverless limit for large WAVs)
+  let directErrorMessage = '';
+  try {
+    const presign = await apiRequest<PresignResponse>('/api/upload/presign', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: file.name,
+        size: file.size,
+        mimeType: file.type || 'application/octet-stream',
+      }),
+    });
+
+    if (
+      presign.useDirectUpload &&
+      presign.uploadUrl &&
+      presign.id &&
+      presign.storageKey &&
+      presign.contentType
+    ) {
+      const putRes = await uploadWithXhr(presign.uploadUrl, {
+        method: 'PUT',
+        body: file,
+        headers: {
+          'Content-Type': presign.contentType,
+        },
+        withCredentials: false,
+        onProgress,
+      });
+
+      if (putRes.status >= 200 && putRes.status < 300) {
+        const completed = await apiRequest<UploadedFileResponse>('/api/upload/complete', {
+          method: 'POST',
+          body: JSON.stringify({
+            id: presign.id,
+            storageKey: presign.storageKey,
+            name: file.name,
+            size: file.size,
+            mimeType: presign.contentType,
+          }),
+        });
+        onProgress?.(100);
+        return completed;
+      }
+      directErrorMessage = `R2 rejected upload (HTTP ${putRes.status}).`;
+      throw new Error(directErrorMessage);
+    }
+  } catch (directErr) {
+    directErrorMessage = directErr instanceof Error ? directErr.message : 'Direct R2 upload failed.';
+    console.warn('Direct R2 upload unavailable, falling back to /api/upload:', directErrorMessage);
+  }
+
+  // 2) Fallback: Multipart upload through /api/upload with live XHR progress
+  const form = new FormData();
+  form.append('file', file);
+  const token = getStoredToken();
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await uploadWithXhr('/api/upload', {
+    method: 'POST',
+    body: form,
+    headers,
+    withCredentials: true,
+    onProgress,
+  });
+
+  let parsed: unknown = null;
+  try {
+    parsed = res.text ? JSON.parse(res.text) : null;
+  } catch {
+    parsed = null;
+  }
+
+  if (res.status < 200 || res.status >= 300) {
+    if (res.status === 413) {
+      throw new ApiError(
+        directErrorMessage
+          ? `Server upload limit hit (413) and direct R2 upload failed (${directErrorMessage}). Check Cloudflare R2 CORS policy or paste a Google Drive link.`
+          : 'File is too large for server upload. Enable CORS on your Cloudflare R2 bucket for direct WAV upload, or paste a Google Drive link.',
+        413,
+      );
+    }
+    const msg =
+      parsed && typeof parsed === 'object' && 'error' in parsed && typeof (parsed as { error: unknown }).error === 'string'
+        ? (parsed as { error: string }).error
+        : `Upload failed (${res.status}).`;
+    throw new ApiError(msg, res.status);
+  }
+
+  onProgress?.(100);
+  return parsed as UploadedFileResponse;
+}
+

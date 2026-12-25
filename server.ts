@@ -23,7 +23,9 @@ import {
   deleteRowFromSupabase,
   deleteRowsByColumnFromSupabase,
   extractR2KeyFromUrl,
+  getR2PublicUrlForKey,
   getR2SignedDownloadUrl,
+  getR2SignedUploadUrl,
   isR2Configured,
   isSupabaseConfigured,
   loadDatabaseFromSupabase,
@@ -197,22 +199,51 @@ const storage = multer.diskStorage({
   },
 });
 
+const MAX_UPLOAD_BYTES = 120 * 1024 * 1024; // 120 MB for uncompressed 24-bit WAV masters
+
+function normalizeUploadMime(originalName: string, mimeType: string): string | null {
+  const lowerName = (originalName || '').toLowerCase();
+  const ext = path.extname(lowerName);
+  const mime = (mimeType || '').toLowerCase().trim();
+
+  if (ext === '.wav' || ext === '.wave') return 'audio/wav';
+  if (ext === '.mp3') return 'audio/mpeg';
+  if (ext === '.flac') return 'audio/flac';
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.png') return 'image/png';
+  if (ext === '.webp') return 'image/webp';
+
+  if (
+    mime === 'audio/wav' ||
+    mime === 'audio/x-wav' ||
+    mime === 'audio/wave' ||
+    mime === 'audio/vnd.wave' ||
+    mime === 'audio/x-pn-wav' ||
+    mime === 'audio/l16'
+  ) {
+    return 'audio/wav';
+  }
+  if (mime === 'audio/mpeg' || mime === 'audio/mp3') return 'audio/mpeg';
+  if (mime === 'audio/flac' || mime === 'audio/x-flac') return 'audio/flac';
+  if (mime === 'image/jpeg') return 'image/jpeg';
+  if (mime === 'image/png') return 'image/png';
+  if (mime === 'image/webp') return 'image/webp';
+  return null;
+}
+
+function hasFullName(value: string): boolean {
+  const clean = value.trim().replace(/\s+/g, ' ');
+  if (clean.length < 5) return false;
+  const parts = clean.split(' ').filter(Boolean);
+  if (parts.length < 2) return false;
+  return parts.some((p) => p.replace(/[^a-zA-Z\u00C0-\u024F\u0900-\u0D7F]/g, '').length >= 2);
+}
+
 const upload = multer({
   storage,
-  limits: { fileSize: 80 * 1024 * 1024 },
+  limits: { fileSize: MAX_UPLOAD_BYTES },
   fileFilter: (_req, file, cb) => {
-    const allowed = [
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-      'audio/wav',
-      'audio/x-wav',
-      'audio/wave',
-      'audio/mpeg',
-      'audio/mp3',
-      'audio/flac',
-    ];
-    if (allowed.includes(file.mimetype) || /\.(png|jpe?g|webp|wav|mp3|flac)$/i.test(file.originalname)) {
+    if (normalizeUploadMime(file.originalname || '', file.mimetype || '')) {
       cb(null, true);
       return;
     }
@@ -269,6 +300,106 @@ app.get('/api/files/:fileId', async (req, res) => {
   res.sendFile(safePath);
 });
 
+// Direct-to-Cloudflare-R2 presigned upload (bypasses 4.5 MB serverless body limit for large WAVs)
+const presignSchema = z.object({
+  name: z.string().trim().min(1).max(240),
+  size: z.number().int().positive().max(MAX_UPLOAD_BYTES, 'File must be 120 MB or smaller.'),
+  mimeType: z.string().trim().max(120).default('application/octet-stream'),
+});
+
+app.post('/api/upload/presign', requireAuth, async (req: AuthedRequest, res: Response) => {
+  const parsed = presignSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid file details.' });
+    return;
+  }
+  const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
+  if (!normalizedMime) {
+    res.status(400).json({ error: 'Unsupported file type. Upload JPG/PNG/WEBP artwork or WAV/MP3/FLAC audio.' });
+    return;
+  }
+  if (!isR2Configured() || !req.currentUser) {
+    res.json({ useDirectUpload: false });
+    return;
+  }
+  try {
+    const id = makeId('file');
+    const rawExt = path.extname(parsed.data.name || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase().slice(0, 10);
+    const ext = rawExt || (normalizedMime === 'audio/wav' ? '.wav' : normalizedMime === 'audio/mpeg' ? '.mp3' : normalizedMime === 'audio/flac' ? '.flac' : '.jpg');
+    const storageKey = `uploads/${req.currentUser.id}/${id}${ext}`;
+    const uploadUrl = await getR2SignedUploadUrl(storageKey, normalizedMime);
+    const directUrl = getR2PublicUrlForKey(storageKey);
+    res.json({
+      useDirectUpload: true,
+      id,
+      storageKey,
+      uploadUrl,
+      publicUrl: directUrl || `/api/files/${id}`,
+      downloadUrl: `/api/files/${id}?download=1`,
+      contentType: normalizedMime,
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to prepare direct R2 upload.',
+    });
+  }
+});
+
+const completeUploadSchema = z.object({
+  id: z.string().regex(/^file_[a-zA-Z0-9_-]+$/, 'Invalid file ID.'),
+  storageKey: z.string().trim().min(1).max(300),
+  name: z.string().trim().min(1).max(240),
+  size: z.number().int().positive().max(MAX_UPLOAD_BYTES),
+  mimeType: z.string().trim().max(120),
+});
+
+app.post('/api/upload/complete', requireAuth, (req: AuthedRequest, res: Response) => {
+  const parsed = completeUploadSchema.safeParse(req.body);
+  if (!parsed.success || !req.currentUser) {
+    res.status(400).json({ error: parsed.error?.issues[0]?.message || 'Invalid upload completion payload.' });
+    return;
+  }
+  const expectedPrefix = `uploads/${req.currentUser.id}/`;
+  if (!parsed.data.storageKey.startsWith(expectedPrefix) || parsed.data.storageKey.includes('..')) {
+    res.status(403).json({ error: 'Invalid upload storage path.' });
+    return;
+  }
+  const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
+  if (!normalizedMime) {
+    res.status(400).json({ error: 'Unsupported file type.' });
+    return;
+  }
+  const db = readDb();
+  const existing = db.files.find((f) => f.id === parsed.data.id);
+  if (existing && existing.uploadedBy !== req.currentUser.id) {
+    res.status(403).json({ error: 'File ownership mismatch.' });
+    return;
+  }
+  if (!existing) {
+    db.files.push({
+      id: parsed.data.id,
+      originalName: parsed.data.name,
+      mimeType: normalizedMime,
+      diskName: parsed.data.storageKey,
+      size: parsed.data.size,
+      uploadedBy: req.currentUser.id,
+      createdAt: new Date().toISOString(),
+      provider: 'r2',
+    });
+    writeDb(db);
+  }
+  const directUrl = getR2PublicUrlForKey(parsed.data.storageKey);
+  res.json({
+    id: parsed.data.id,
+    url: directUrl || `/api/files/${parsed.data.id}`,
+    downloadUrl: `/api/files/${parsed.data.id}?download=1`,
+    name: parsed.data.name,
+    size: parsed.data.size,
+    mimeType: normalizedMime,
+    provider: 'r2',
+  });
+});
+
 // File upload endpoint (uses Cloudflare R2 when configured, local disk fallback otherwise)
 app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
   upload.single('file')(req, res, async (err: unknown) => {
@@ -281,6 +412,10 @@ app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
       res.status(400).json({ error: 'No file received.' });
       return;
     }
+    const normalizedMime =
+      normalizeUploadMime(req.file.originalname, req.file.mimetype) ||
+      req.file.mimetype ||
+      'application/octet-stream';
     const db = readDb();
     const id = makeId('file');
     let provider: 'local' | 'r2' = 'local';
@@ -291,12 +426,12 @@ app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
       const localPath = path.resolve(UPLOADS_DIR, path.basename(req.file.filename));
       try {
         const buffer = fs.readFileSync(localPath);
-        const ext = path.extname(req.file.originalname || '').replace(/[^a-zA-Z0-9.]/g, '').slice(0, 10);
+        const ext = path.extname(req.file.originalname || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase().slice(0, 10);
         storageKey = `uploads/${req.currentUser.id}/${id}${ext}`;
         const directUrl = await uploadBufferToR2(
           storageKey,
           buffer,
-          req.file.mimetype || 'application/octet-stream',
+          normalizedMime,
         );
         provider = 'r2';
         if (directUrl) publicUrl = directUrl;
@@ -315,7 +450,7 @@ app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
     db.files.push({
       id,
       originalName: req.file.originalname,
-      mimeType: req.file.mimetype,
+      mimeType: normalizedMime,
       diskName: storageKey,
       size: req.file.size,
       uploadedBy: req.currentUser.id,
@@ -329,7 +464,7 @@ app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
       downloadUrl: `/api/files/${id}?download=1`,
       name: req.file.originalname,
       size: req.file.size,
-      mimeType: req.file.mimetype,
+      mimeType: normalizedMime,
       provider,
     });
   });
@@ -570,8 +705,18 @@ const trackSchema = z
     subGenre: z.string().trim().min(1, 'Track sub-genre is required.').max(80),
     language: z.string().trim().min(1, 'Track language is required.').max(60),
     producer: z.string().trim().min(1, 'Producer name is required.').max(160),
-    lyricist: z.string().trim().min(1, 'Lyricist name is required.').max(160),
-    composer: z.string().trim().min(1, 'Composer name is required.').max(160),
+    lyricist: z
+      .string()
+      .trim()
+      .min(1, 'Lyricist full name is required.')
+      .max(160)
+      .refine(hasFullName, 'Lyricist full name (first and last name) is required.'),
+    composer: z
+      .string()
+      .trim()
+      .min(1, 'Composer full name is required.')
+      .max(160)
+      .refine(hasFullName, 'Composer full name (first and last name) is required.'),
     isrc: z.string().trim().max(32).default(''),
     explicit: z.boolean().default(false),
     contentId: z.boolean().default(false),

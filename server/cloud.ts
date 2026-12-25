@@ -499,6 +499,8 @@ function getR2Client(): S3Client | null {
         accessKeyId: r2.accessKeyId,
         secretAccessKey: r2.secretAccessKey,
       },
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
     });
   }
   return s3Client;
@@ -542,6 +544,28 @@ export async function getR2SignedDownloadUrl(
       : {}),
   });
   return getSignedUrl(client, command, { expiresIn: 3600 });
+}
+
+export function getR2PublicUrlForKey(key: string): string {
+  const { publicUrl } = getR2Env();
+  return publicUrl && key ? `${publicUrl}/${key}` : '';
+}
+
+export async function getR2SignedUploadUrl(
+  key: string,
+  contentType: string,
+): Promise<string> {
+  const client = getR2Client();
+  const r2 = getR2Env();
+  if (!client) {
+    throw new Error('Cloudflare R2 is not configured.');
+  }
+  const command = new PutObjectCommand({
+    Bucket: r2.bucket,
+    Key: key,
+    ContentType: contentType,
+  });
+  return getSignedUrl(client, command, { expiresIn: 900 });
 }
 
 export function extractR2KeyFromUrl(url: string): string | null {
