@@ -19,7 +19,9 @@ import {
   type StoredUser,
 } from './server/store.ts';
 import {
+  deleteObjectFromR2,
   deleteRowFromSupabase,
+  extractR2KeyFromUrl,
   getR2SignedDownloadUrl,
   isR2Configured,
   isSupabaseConfigured,
@@ -1062,6 +1064,100 @@ app.patch('/api/admin/releases/:id', requireAdmin, async (req, res) => {
     await notifyReleaseStatusChanged(target, parsed.data.status);
   }
   res.json({ release: target });
+});
+
+// Admin: Permanently delete a REJECTED release (also purges cover art & audio from Cloudflare R2 and Supabase)
+app.delete('/api/admin/releases/:id', requireAdmin, async (req, res) => {
+  const db = readDb();
+  const idx = db.releases.findIndex((r) => r.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Release not found.' });
+    return;
+  }
+  const target = db.releases[idx];
+  if (target.status !== 'Rejected') {
+    res.status(400).json({ error: 'Only rejected releases can be deleted.' });
+    return;
+  }
+
+  const otherReleases = db.releases.filter((r) => r.id !== target.id);
+  const sharedUrls = new Set<string>();
+  for (const rel of otherReleases) {
+    if (rel.coverArtUrl) sharedUrls.add(rel.coverArtUrl.trim());
+    for (const tr of rel.tracks) {
+      if (tr.audioUrl) sharedUrls.add(tr.audioUrl.trim());
+    }
+  }
+
+  const candidateUrls = new Set<string>();
+  if (target.coverArtUrl) candidateUrls.add(target.coverArtUrl.trim());
+  for (const tr of target.tracks) {
+    if (tr.audioUrl) candidateUrls.add(tr.audioUrl.trim());
+  }
+
+  const fileIdsToRemove = new Set<string>();
+  const r2KeysToDelete = new Set<string>();
+  const localFilesToDelete = new Set<string>();
+
+  for (const rawUrl of candidateUrls) {
+    if (!rawUrl || sharedUrls.has(rawUrl)) continue;
+    const apiMatch = rawUrl.match(/\/api\/files\/([^/?#]+)/);
+    if (apiMatch && apiMatch[1]) {
+      const fileId = apiMatch[1];
+      const meta = db.files.find((f) => f.id === fileId);
+      if (meta) {
+        fileIdsToRemove.add(meta.id);
+        if (meta.provider === 'r2') {
+          r2KeysToDelete.add(meta.diskName);
+        } else {
+          localFilesToDelete.add(meta.diskName);
+        }
+      }
+      continue;
+    }
+    const r2Key = extractR2KeyFromUrl(rawUrl);
+    if (r2Key) {
+      r2KeysToDelete.add(r2Key);
+      const matchingMeta = db.files.find((f) => f.diskName === r2Key);
+      if (matchingMeta) {
+        fileIdsToRemove.add(matchingMeta.id);
+      }
+    }
+  }
+
+  let deletedFilesCount = 0;
+  for (const key of r2KeysToDelete) {
+    const removed = await deleteObjectFromR2(key);
+    if (removed) deletedFilesCount += 1;
+  }
+
+  for (const diskName of localFilesToDelete) {
+    try {
+      const baseDir = path.resolve(UPLOADS_DIR);
+      const safePath = path.resolve(baseDir, path.basename(diskName));
+      if (safePath.startsWith(baseDir + path.sep) && fs.existsSync(safePath)) {
+        fs.unlinkSync(safePath);
+        deletedFilesCount += 1;
+      }
+    } catch (err) {
+      console.error('Local file delete error:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  db.files = db.files.filter((f) => !fileIdsToRemove.has(f.id));
+  db.releases = otherReleases;
+  writeDb(db);
+
+  await Promise.allSettled([
+    deleteRowFromSupabase('wavora_releases', target.id),
+    ...Array.from(fileIdsToRemove).map((fid) => deleteRowFromSupabase('wavora_files', fid)),
+  ]);
+
+  res.json({
+    ok: true,
+    deletedId: target.id,
+    deletedFilesCount,
+  });
 });
 
 // Admin: Create pre-approved Free-tier account

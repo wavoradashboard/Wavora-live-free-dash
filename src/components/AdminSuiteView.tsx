@@ -100,6 +100,8 @@ export function AdminSuiteView({
   const [brdSeverity, setBrdSeverity] = useState<BroadcastSeverity>('Info');
   const [brdTarget, setBrdTarget] = useState<string>('ALL');
   const [confirmDeleteBrd, setConfirmDeleteBrd] = useState<string | null>(null);
+  const [confirmDeleteRelId, setConfirmDeleteRelId] = useState<string | null>(null);
+  const [deletingRelId, setDeletingRelId] = useState<string | null>(null);
 
   // C & P Lines
   const [cpSearch, setCpSearch] = useState('');
@@ -178,6 +180,23 @@ export function AdminSuiteView({
       await onRefresh();
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Failed to save specs.');
+    }
+  }
+
+  async function deleteRejectedRelease(rel: ReleaseRecord) {
+    setDeletingRelId(rel.id);
+    try {
+      await apiRequest(`/api/admin/releases/${rel.id}`, {
+        method: 'DELETE',
+      });
+      setConfirmDeleteRelId(null);
+      if (specsRelease?.id === rel.id) setSpecsRelease(null);
+      onNotify('success', `Deleted "${rel.releaseName}" from Supabase & Cloudflare R2.`);
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Failed to delete release.');
+    } finally {
+      setDeletingRelId(null);
     }
   }
 
@@ -698,6 +717,46 @@ export function AdminSuiteView({
                           Reject
                         </button>
                       </div>
+
+                      {rel.status === 'Rejected' && (
+                        <div className="pt-1 border-t border-white/8">
+                          {confirmDeleteRelId === rel.id ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-[#dfb0b3] font-medium">
+                                Delete permanently (R2 + DB)?
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={deletingRelId === rel.id}
+                                  onClick={() => setConfirmDeleteRelId(null)}
+                                  className="rounded-full px-3 py-1 text-[11px] font-semibold bg-white/8 text-[#a198ac] hover:text-[#e4dfe9] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingRelId === rel.id}
+                                  onClick={() => void deleteRejectedRelease(rel)}
+                                  className="rounded-full px-3 py-1 text-[11px] font-bold bg-[#d49a9e] text-[#16141d] hover:brightness-105 cursor-pointer disabled:opacity-60 inline-flex items-center gap-1"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>{deletingRelId === rel.id ? 'Deleting...' : 'Confirm'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteRelId(rel.id)}
+                              className="w-full rounded-full py-2 text-[11px] font-semibold bg-[#d49a9e]/12 hover:bg-[#d49a9e]/22 border border-[#d49a9e]/35 text-[#dfb0b3] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete Rejected Release (Cloud + DB)</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))

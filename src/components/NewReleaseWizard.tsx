@@ -37,6 +37,7 @@ type AddArtistTarget =
 const CUSTOM_SUB_GENRE = '__custom__';
 
 interface ReleaseDraft {
+  id: string;
   step: 1 | 2 | 3;
   releaseType: ReleaseType;
   releaseName: string;
@@ -127,8 +128,11 @@ export function NewReleaseWizard({
   onGoArtists: () => void;
   onNotify: (type: 'success' | 'error', message: string) => void;
 }) {
-  const draftKey = `wavora_release_draft_${user.id}`;
+  const draftsKey = `wavora_release_drafts_${user.id}`;
+  const legacyDraftKey = `wavora_release_draft_${user.id}`;
   const hydratedDraftKeyRef = useRef<string | null>(null);
+  const activeDraftIdRef = useRef<string | null>(null);
+  const savedDraftsRef = useRef<ReleaseDraft[]>([]);
 
   const uniqueArtistNames = useMemo(() => {
     const seen = new Set<string>();
@@ -158,6 +162,8 @@ export function NewReleaseWizard({
   const [uploadingTrackIdx, setUploadingTrackIdx] = useState<number | null>(null);
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
   const [restoredFromDraft, setRestoredFromDraft] = useState(false);
+  const [savedDrafts, setSavedDrafts] = useState<ReleaseDraft[]>([]);
+  const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
 
   const [releaseType, setReleaseType] = useState<ReleaseType>('Single');
   const [releaseName, setReleaseName] = useState('');
@@ -283,46 +289,109 @@ export function NewReleaseWizard({
       .join(', ');
   }
 
-  // Restore saved draft once per user key on mount/user switch
+  function updateSavedDrafts(next: ReleaseDraft[]) {
+    savedDraftsRef.current = next;
+    setSavedDrafts(next);
+    try {
+      localStorage.setItem(draftsKey, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function setCurrentDraftId(id: string | null) {
+    activeDraftIdRef.current = id;
+    setActiveDraftId(id);
+  }
+
+  function normalizeDraftObject(raw: Partial<ReleaseDraft>, fallbackId: string): ReleaseDraft | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const validType: ReleaseType =
+      raw.releaseType === 'Single' || raw.releaseType === 'EP' || raw.releaseType === 'Album'
+        ? raw.releaseType
+        : 'Single';
+    const validStep: 1 | 2 | 3 = raw.step === 1 || raw.step === 2 || raw.step === 3 ? raw.step : 1;
+    const cover =
+      typeof raw.coverArtUrl === 'string' && !raw.coverArtUrl.startsWith('/api/art/')
+        ? raw.coverArtUrl
+        : '';
+    const rawTracks =
+      Array.isArray(raw.tracks) && raw.tracks.length > 0
+        ? raw.tracks
+        : [createBlankTrack(uniqueArtistNames[0] || '', 'Pop', 'English')];
+    return {
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id : fallbackId,
+      step: validStep,
+      releaseType: validType,
+      releaseName: typeof raw.releaseName === 'string' ? raw.releaseName : '',
+      mainArtist: typeof raw.mainArtist === 'string' ? raw.mainArtist : uniqueArtistNames[0] || '',
+      featuredArtists: typeof raw.featuredArtists === 'string' ? raw.featuredArtists : '',
+      otherArtists: typeof raw.otherArtists === 'string' ? raw.otherArtists : '',
+      language: typeof raw.language === 'string' ? raw.language : 'English',
+      contentType: raw.contentType || 'Original',
+      primaryGenre: typeof raw.primaryGenre === 'string' ? raw.primaryGenre : 'Pop',
+      subGenre: typeof raw.subGenre === 'string' ? raw.subGenre : '',
+      labelName: typeof raw.labelName === 'string' ? raw.labelName : defaultLabel,
+      upc: typeof raw.upc === 'string' ? raw.upc : '',
+      contentId: typeof raw.contentId === 'boolean' ? raw.contentId : true,
+      cLine: typeof raw.cLine === 'string' ? raw.cLine : `© ${currentYear} ${defaultLabel}`,
+      pLine: typeof raw.pLine === 'string' ? raw.pLine : `℗ ${currentYear} ${defaultLabel}`,
+      releaseDate: typeof raw.releaseDate === 'string' ? raw.releaseDate : createDefaultReleaseDate(),
+      coverArtUrl: cover,
+      pitchingNote: typeof raw.pitchingNote === 'string' ? raw.pitchingNote : '',
+      tracks: rawTracks,
+      savedAt: typeof raw.savedAt === 'string' ? raw.savedAt : new Date().toISOString(),
+    };
+  }
+
+  // Load saved drafts list (with one-time migration from legacy single-draft key)
+  // Always start on a clean blank form so artists can immediately release another track.
   useEffect(() => {
     hydratedDraftKeyRef.current = null;
+    setCurrentDraftId(null);
     setRestoredFromDraft(false);
     setDraftSavedAt(null);
+
+    const loaded: ReleaseDraft[] = [];
+    let migrated = false;
     try {
-      const raw = localStorage.getItem(draftKey);
-      if (raw) {
-        const draft = JSON.parse(raw) as Partial<ReleaseDraft>;
-        if (draft && typeof draft === 'object') {
-          if (draft.step === 1 || draft.step === 2 || draft.step === 3) setStep(draft.step);
-          if (draft.releaseType === 'Single' || draft.releaseType === 'EP' || draft.releaseType === 'Album') {
-            setReleaseType(draft.releaseType);
-          }
-          if (typeof draft.releaseName === 'string') setReleaseName(draft.releaseName);
-          if (typeof draft.mainArtist === 'string') setMainArtist(draft.mainArtist);
-          if (typeof draft.featuredArtists === 'string') setFeaturedArtists(draft.featuredArtists);
-          if (typeof draft.otherArtists === 'string') setOtherArtists(draft.otherArtists);
-          if (typeof draft.language === 'string') setLanguage(draft.language);
-          if (draft.contentType) setContentType(draft.contentType);
-          if (typeof draft.primaryGenre === 'string') setPrimaryGenre(draft.primaryGenre);
-          if (typeof draft.subGenre === 'string') setSubGenre(draft.subGenre);
-          if (typeof draft.labelName === 'string') setLabelName(draft.labelName);
-          if (typeof draft.upc === 'string') setUpc(draft.upc);
-          if (typeof draft.contentId === 'boolean') setContentId(draft.contentId);
-          if (typeof draft.releaseDate === 'string') setReleaseDate(draft.releaseDate);
-          if (typeof draft.coverArtUrl === 'string' && !draft.coverArtUrl.startsWith('/api/art/')) {
-            setCoverArtUrl(draft.coverArtUrl);
-          }
-          if (typeof draft.pitchingNote === 'string') setPitchingNote(draft.pitchingNote);
-          if (Array.isArray(draft.tracks) && draft.tracks.length > 0) setTracks(draft.tracks);
-          if (typeof draft.savedAt === 'string') setDraftSavedAt(draft.savedAt);
-          setRestoredFromDraft(true);
+      const rawList = localStorage.getItem(draftsKey);
+      if (rawList) {
+        const parsed = JSON.parse(rawList);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item, idx) => {
+            const norm = normalizeDraftObject(item, `draft_loaded_${idx}_${Date.now()}`);
+            if (norm) loaded.push(norm);
+          });
         }
+      }
+      const legacyRaw = localStorage.getItem(legacyDraftKey);
+      if (legacyRaw) {
+        const parsedLegacy = JSON.parse(legacyRaw) as Partial<ReleaseDraft>;
+        const migratedDraft = normalizeDraftObject(parsedLegacy, `draft_legacy_${Date.now()}`);
+        if (migratedDraft && !loaded.some((d) => d.id === migratedDraft.id)) {
+          loaded.unshift(migratedDraft);
+        }
+        localStorage.removeItem(legacyDraftKey);
+        migrated = true;
       }
     } catch {
       // Ignore corrupt draft JSON
     }
-    hydratedDraftKeyRef.current = draftKey;
-  }, [draftKey]);
+
+    loaded.sort((a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt));
+    savedDraftsRef.current = loaded;
+    setSavedDrafts(loaded);
+    if (migrated) {
+      try {
+        localStorage.setItem(draftsKey, JSON.stringify(loaded));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    hydratedDraftKeyRef.current = draftsKey;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftsKey]);
 
   // Keep selected artists strictly synced to Manage Artists roster
   useEffect(() => {
@@ -376,7 +445,13 @@ export function NewReleaseWizard({
 
   function persistDraftNow(showToast = false) {
     const savedAt = new Date().toISOString();
+    const id =
+      activeDraftIdRef.current || `draft_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    if (!activeDraftIdRef.current) {
+      setCurrentDraftId(id);
+    }
     const payload: ReleaseDraft = {
+      id,
       step,
       releaseType,
       releaseName,
@@ -399,10 +474,13 @@ export function NewReleaseWizard({
       savedAt,
     };
     try {
-      localStorage.setItem(draftKey, JSON.stringify(payload));
+      const nextDrafts = [payload, ...savedDraftsRef.current.filter((d) => d.id !== id)];
+      savedDraftsRef.current = nextDrafts;
+      localStorage.setItem(draftsKey, JSON.stringify(nextDrafts));
+      setSavedDrafts(nextDrafts);
       setDraftSavedAt(savedAt);
       if (showToast) {
-        onNotify('success', 'Draft saved. You can leave safely and resume anytime.');
+        onNotify('success', 'Draft saved. You can start another release or resume this draft anytime.');
       }
     } catch {
       if (showToast) {
@@ -411,9 +489,70 @@ export function NewReleaseWizard({
     }
   }
 
+  function loadDraftIntoForm(draft: ReleaseDraft) {
+    // Save current edits first so switching drafts never loses work
+    if (hasDraftContent && activeDraftIdRef.current !== draft.id) {
+      persistDraftNow(false);
+    }
+    const presets = SUB_GENRES_BY_GENRE[draft.primaryGenre] || [];
+    const customRelSub = Boolean(draft.subGenre && !presets.includes(draft.subGenre));
+    const nextTrackCustom: Record<string, boolean> = {};
+    for (const t of draft.tracks) {
+      const tPresets = SUB_GENRES_BY_GENRE[t.genre] || [];
+      if (t.subGenre && !tPresets.includes(t.subGenre)) {
+        nextTrackCustom[t.id] = true;
+      }
+    }
+
+    setStep(draft.step);
+    setReleaseType(draft.releaseType);
+    setReleaseName(draft.releaseName);
+    setMainArtist(draft.mainArtist);
+    setFeaturedArtists(draft.featuredArtists);
+    setOtherArtists(draft.otherArtists);
+    setLanguage(draft.language);
+    setContentType(draft.contentType);
+    setPrimaryGenre(draft.primaryGenre);
+    setSubGenre(draft.subGenre);
+    setReleaseCustomSubGenre(customRelSub);
+    setTrackCustomSubGenres(nextTrackCustom);
+    setLabelName(draft.labelName || defaultLabel);
+    setUpc(draft.upc);
+    setContentId(draft.contentId);
+    setReleaseDate(draft.releaseDate || createDefaultReleaseDate());
+    setCoverArtUrl(draft.coverArtUrl);
+    setPitchingNote(draft.pitchingNote);
+    setTracks(draft.tracks);
+    setCurrentDraftId(draft.id);
+    setDraftSavedAt(draft.savedAt || null);
+    setRestoredFromDraft(true);
+  }
+
+  function deleteDraftById(id: string, showToast = true) {
+    const nextDrafts = savedDraftsRef.current.filter((d) => d.id !== id);
+    updateSavedDrafts(nextDrafts);
+    if (activeDraftIdRef.current === id) {
+      resetWizard(false);
+    }
+    if (showToast) {
+      onNotify('success', 'Draft deleted.');
+    }
+  }
+
+  function startNewRelease() {
+    const hadContent = hasDraftContent;
+    if (hadContent) {
+      persistDraftNow(false);
+    }
+    resetWizard(false);
+    if (hadContent) {
+      onNotify('success', 'Draft saved. You can now release a new track.');
+    }
+  }
+
   // Auto-save whenever user edits any field mid-distribution
   useEffect(() => {
-    if (hydratedDraftKeyRef.current !== draftKey || submittedRelease) return;
+    if (hydratedDraftKeyRef.current !== draftsKey || submittedRelease) return;
     if (!hasDraftContent) return;
     const timer = window.setTimeout(() => {
       persistDraftNow(false);
@@ -421,7 +560,7 @@ export function NewReleaseWizard({
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    draftKey,
+    draftsKey,
     submittedRelease,
     hasDraftContent,
     step,
@@ -445,14 +584,12 @@ export function NewReleaseWizard({
     tracks,
   ]);
 
-  function resetWizard(clearStorage: boolean) {
-    if (clearStorage) {
-      try {
-        localStorage.removeItem(draftKey);
-      } catch {
-        // Ignore storage errors
-      }
+  function resetWizard(clearActiveDraftFromStorage: boolean) {
+    if (clearActiveDraftFromStorage && activeDraftIdRef.current) {
+      const nextDrafts = savedDraftsRef.current.filter((d) => d.id !== activeDraftIdRef.current);
+      updateSavedDrafts(nextDrafts);
     }
+    setCurrentDraftId(null);
     setStep(1);
     setReleaseType('Single');
     setReleaseName('');
@@ -677,11 +814,11 @@ export function NewReleaseWizard({
           tracks,
         }),
       });
-      try {
-        localStorage.removeItem(draftKey);
-      } catch {
-        // Ignore storage errors
+      if (activeDraftIdRef.current) {
+        const nextDrafts = savedDraftsRef.current.filter((d) => d.id !== activeDraftIdRef.current);
+        updateSavedDrafts(nextDrafts);
       }
+      setCurrentDraftId(null);
       setDraftSavedAt(null);
       setRestoredFromDraft(false);
       setSubmittedRelease(res.release);
@@ -701,7 +838,7 @@ export function NewReleaseWizard({
         user={user}
         onSubmitAnother={() => {
           setSubmittedRelease(null);
-          resetWizard(true);
+          resetWizard(false);
         }}
         onViewCatalogue={onGoCatalogue}
         onNotify={onNotify}
@@ -748,16 +885,27 @@ export function NewReleaseWizard({
           {!draftSavedAt && (
             <span>Free Plan · ₹0 / Forever · 10-day release time · 70% royalties</span>
           )}
+          {(hasDraftContent || activeDraftId !== null) && (
+            <button
+              type="button"
+              onClick={startNewRelease}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-[#cfa7b8]/15 hover:bg-[#cfa7b8]/25 border border-[#cfa7b8]/30 text-[#e4dfe9] cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Start New Release</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Restored Draft Banner */}
-      {restoredFromDraft && (
+      {/* Active Draft Editing Banner */}
+      {restoredFromDraft && activeDraftId && (
         <div className="rounded-2xl bg-[#c4d1ca]/10 border border-[#c4d1ca]/25 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs text-[#e4dfe9]">
             <Save className="w-4 h-4 text-[#c4d1ca] shrink-0" />
             <span>
-              Unfinished draft restored
+              Editing saved draft:{' '}
+              <strong>{releaseName.trim() || 'Untitled Draft'}</strong>
               {draftSavedAt
                 ? ` (${new Date(draftSavedAt).toLocaleString([], {
                     day: '2-digit',
@@ -766,20 +914,117 @@ export function NewReleaseWizard({
                     minute: '2-digit',
                   })})`
                 : ''}
-              . Continue right where you left off.
+              . Other drafts remain safe.
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              resetWizard(true);
-              onNotify('success', 'Draft discarded.');
-            }}
-            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-[#dfb0b3] bg-[#d49a9e]/12 hover:bg-[#d49a9e]/22 border border-[#d49a9e]/25 cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Discard Draft</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={startNewRelease}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-[#16141d] bg-[#c4d1ca] hover:opacity-90 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+              <span>New Release</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => deleteDraftById(activeDraftId, true)}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-[#dfb0b3] bg-[#d49a9e]/12 hover:bg-[#d49a9e]/22 border border-[#d49a9e]/25 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Delete This Draft</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Saved Drafts List — allows releasing more tracks while drafts stay saved */}
+      {savedDrafts.length > 0 && (
+        <div className="yume-card rounded-[24px] p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Save className="w-4 h-4 text-[#cfa7b8]" />
+              <h3 className="text-sm font-semibold text-[#e4dfe9]">
+                Saved Drafts ({savedDrafts.length})
+              </h3>
+            </div>
+            <span className="text-[11px] text-[#a198ac]">
+              Start and submit another release anytime without losing your saved drafts.
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {savedDrafts.map((d) => {
+              const isEditing = d.id === activeDraftId;
+              return (
+                <div
+                  key={d.id}
+                  className={`rounded-2xl p-3 flex items-center justify-between gap-3 border transition-colors ${
+                    isEditing
+                      ? 'bg-[#c4d1ca]/10 border-[#c4d1ca]/35'
+                      : 'bg-white/[0.03] border-white/10 hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {d.coverArtUrl ? (
+                      <CoverArt
+                        src={d.coverArtUrl}
+                        alt={d.releaseName || 'Draft cover'}
+                        className="w-11 h-11 rounded-xl shrink-0"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-xl bg-white/6 border border-white/10 flex items-center justify-center shrink-0">
+                        <Music2 className="w-4 h-4 text-[#a198ac]" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-semibold text-[#e4dfe9] truncate">
+                          {d.releaseName.trim() || 'Untitled Draft'}
+                        </p>
+                        {isEditing && (
+                          <span className="text-[10px] font-semibold text-[#c4d1ca] shrink-0">
+                            Editing
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#a198ac] truncate">
+                        {d.releaseType} · {d.mainArtist || 'No artist'} · {d.tracks.length}{' '}
+                        {d.tracks.length === 1 ? 'track' : 'tracks'}
+                        {d.savedAt
+                          ? ` · ${new Date(d.savedAt).toLocaleString([], {
+                              day: '2-digit',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isEditing && (
+                      <button
+                        type="button"
+                        onClick={() => loadDraftIntoForm(d)}
+                        className="rounded-full px-3 py-1.5 text-[11px] font-semibold bg-[#cfa7b8]/18 hover:bg-[#cfa7b8]/30 text-[#e4dfe9] cursor-pointer"
+                      >
+                        Resume
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => deleteDraftById(d.id, true)}
+                      title="Delete draft"
+                      aria-label={`Delete draft ${d.releaseName.trim() || 'Untitled Draft'}`}
+                      className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#dfb0b3] bg-[#d49a9e]/10 hover:bg-[#d49a9e]/22 border border-[#d49a9e]/20 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

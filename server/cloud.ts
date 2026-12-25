@@ -1,4 +1,4 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { DatabaseState, StoredFileMeta, StoredUser } from './store.ts';
@@ -520,4 +520,32 @@ export async function getR2SignedDownloadUrl(
       : {}),
   });
   return getSignedUrl(client, command, { expiresIn: 3600 });
+}
+
+export function extractR2KeyFromUrl(url: string): string | null {
+  const clean = url.trim();
+  if (!clean) return null;
+  const { publicUrl } = getR2Env();
+  if (publicUrl && clean.startsWith(`${publicUrl}/`)) {
+    return decodeURIComponent(clean.slice(publicUrl.length + 1).split('?')[0]);
+  }
+  return null;
+}
+
+export async function deleteObjectFromR2(key: string): Promise<boolean> {
+  const client = getR2Client();
+  const r2 = getR2Env();
+  if (!client || !key) return false;
+  try {
+    await client.send(
+      new DeleteObjectCommand({
+        Bucket: r2.bucket,
+        Key: key,
+      }),
+    );
+    return true;
+  } catch (err) {
+    console.error(`R2 delete error for key ${key}:`, err instanceof Error ? err.message : err);
+    return false;
+  }
 }
