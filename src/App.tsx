@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -14,6 +14,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
   Shield,
   UploadCloud,
   UserCircle2,
@@ -176,44 +177,79 @@ export default function App() {
     };
   }, []);
 
-  const refreshSnapshot = useCallback(async () => {
-    if (!currentUser) return;
-    setLoadingSnapshot(true);
-    try {
-      const query = impersonatedUser
-        ? `?asUserId=${encodeURIComponent(impersonatedUser.id)}`
-        : '';
-      const data = await apiRequest<DashboardSnapshot>(`/api/snapshot${query}`);
-      setSnapshot(data);
-      // Keep active profile in sync
-      if (impersonatedUser) {
-        const refreshedTarget = data.users.find((u) => u.id === impersonatedUser.id);
-        if (refreshedTarget) setImpersonatedUser(refreshedTarget);
-      } else {
-        const refreshedMe = data.users.find((u) => u.id === currentUser.id);
-        if (refreshedMe) {
-          setCurrentUser(refreshedMe);
-          setCachedUser(refreshedMe);
+  const snapshotReqIdRef = useRef(0);
+  const lastSyncAtRef = useRef(0);
+
+  const refreshSnapshot = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!currentUser) return;
+      const reqId = ++snapshotReqIdRef.current;
+      const silent = Boolean(opts?.silent);
+      if (!silent) {
+        setLoadingSnapshot(true);
+      }
+      try {
+        const query = impersonatedUser
+          ? `?asUserId=${encodeURIComponent(impersonatedUser.id)}`
+          : '';
+        const data = await apiRequest<DashboardSnapshot>(`/api/snapshot${query}`);
+        if (reqId !== snapshotReqIdRef.current) return;
+        lastSyncAtRef.current = Date.now();
+        setSnapshot(data);
+        // Keep active profile in sync
+        if (impersonatedUser) {
+          const refreshedTarget = data.users.find((u) => u.id === impersonatedUser.id);
+          if (refreshedTarget) setImpersonatedUser(refreshedTarget);
+        } else {
+          const refreshedMe = data.users.find((u) => u.id === currentUser.id);
+          if (refreshedMe) {
+            setCurrentUser(refreshedMe);
+            setCachedUser(refreshedMe);
+          }
+        }
+      } catch (err) {
+        if (reqId !== snapshotReqIdRef.current) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          setStoredToken(null);
+          setCurrentUser(null);
+          setImpersonatedUser(null);
+          return;
+        }
+        if (!silent) {
+          showNotice('error', err instanceof Error ? err.message : 'Unable to sync studio data.');
+        }
+      } finally {
+        if (!silent && reqId === snapshotReqIdRef.current) {
+          setLoadingSnapshot(false);
         }
       }
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        setStoredToken(null);
-        setCurrentUser(null);
-        setImpersonatedUser(null);
-        return;
-      }
-      showNotice('error', err instanceof Error ? err.message : 'Unable to sync studio data.');
-    } finally {
-      setLoadingSnapshot(false);
-    }
-  }, [currentUser?.id, impersonatedUser?.id, showNotice]);
+    },
+    [currentUser?.id, impersonatedUser?.id, showNotice],
+  );
 
   useEffect(() => {
     if (currentUser) {
       void refreshSnapshot();
     }
   }, [currentUser?.id, impersonatedUser?.id, refreshSnapshot]);
+
+  // Keep user & admin data automatically synced when returning to tab or reconnecting online
+  useEffect(() => {
+    if (!currentUser) return;
+    const syncIfStale = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastSyncAtRef.current < 8000) return;
+      void refreshSnapshot({ silent: true });
+    };
+    window.addEventListener('focus', syncIfStale);
+    window.addEventListener('online', syncIfStale);
+    document.addEventListener('visibilitychange', syncIfStale);
+    return () => {
+      window.removeEventListener('focus', syncIfStale);
+      window.removeEventListener('online', syncIfStale);
+      document.removeEventListener('visibilitychange', syncIfStale);
+    };
+  }, [currentUser?.id, refreshSnapshot]);
 
   const effectiveUser = impersonatedUser || currentUser;
 
@@ -252,6 +288,9 @@ export default function App() {
       sessionStorage.setItem('wavora_active_view', view);
     } catch {
       // ignore
+    }
+    if (view !== 'new-release' && currentUser && Date.now() - lastSyncAtRef.current >= 4000) {
+      void refreshSnapshot({ silent: true });
     }
   }
 
@@ -504,6 +543,17 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              disabled={loadingSnapshot}
+              onClick={() => void refreshSnapshot()}
+              title="Sync Database"
+              aria-label="Sync Database"
+              className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 flex items-center justify-center text-[#c4d1ca] transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-4 h-4 ${loadingSnapshot ? 'animate-spin' : ''}`} />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setFactOpen(true)}
               title="Daily Music Fact"
               aria-label="Daily Music Fact"
@@ -578,8 +628,14 @@ export default function App() {
                     labels={snapshot.labels}
                     artists={snapshot.artists}
                     impersonatingUserId={impersonatedUser?.id || null}
-                    onCreated={() => {
-                      void refreshSnapshot();
+                    onCreated={(created) => {
+                      setSnapshot((prev) => ({
+                        ...prev,
+                        releases: prev.releases.some((r) => r.id === created.id)
+                          ? prev.releases
+                          : [created, ...prev.releases],
+                      }));
+                      void refreshSnapshot({ silent: true });
                     }}
                     onArtistAdded={(artist) => {
                       setSnapshot((prev) => ({

@@ -2076,11 +2076,15 @@ export function NewReleaseWizard({
             </div>
             <button
               type="button"
-              disabled={submitting}
+              disabled={submitting || uploadingCover || uploadingTrackIdx !== null}
               onClick={handleSubmit}
               className="yume-cta rounded-full px-8 py-3 text-sm font-bold disabled:opacity-65 cursor-pointer"
             >
-              {submitting ? 'Submitting Release...' : 'Submit for Review'}
+              {submitting
+                ? 'Submitting Release...'
+                : uploadingCover || uploadingTrackIdx !== null
+                  ? 'Finishing Upload...'
+                  : 'Submit for Review'}
             </button>
           </div>
         </div>

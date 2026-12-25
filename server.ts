@@ -6,16 +6,18 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import multer from 'multer';
 import { z } from 'zod';
 import {
-  ADMIN_EMAILS,
+  commitDb,
   getSessionSecret,
   hashPassword,
   makeId,
   readDb,
+  readFreshDb,
   sanitizeUser,
+  saveLocalSnapshot,
   setCachedDb,
   UPLOADS_DIR,
   verifyPassword,
-  writeDb,
+  type DatabaseState,
   type StoredUser,
 } from './server/store.ts';
 import {
@@ -32,6 +34,7 @@ import {
   isR2Configured,
   isSupabaseConfigured,
   loadDatabaseFromSupabase,
+  pingSupabase,
   pushDatabaseToSupabase,
   uploadBufferToR2,
   uploadR2MultipartPart,
@@ -143,9 +146,24 @@ function clearSessionCookie(req: Request, res: Response): void {
 
 interface AuthedRequest extends Request {
   currentUser?: StoredUser;
+  freshDb?: DatabaseState;
 }
 
-function getBearerUser(req: Request): StoredUser | null {
+type AsyncRouteHandler = (
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction,
+) => Promise<void> | void;
+
+function asyncRoute(fn: AsyncRouteHandler) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req as AuthedRequest, res, next)).catch(next);
+  };
+}
+
+async function getBearerUser(
+  req: Request,
+): Promise<{ user: StoredUser; db: DatabaseState } | null> {
   const authHeader = req.headers.authorization;
   let token =
     authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -155,16 +173,19 @@ function getBearerUser(req: Request): StoredUser | null {
   if (!token) return null;
   const uid = verifyToken(token);
   if (!uid) return null;
-  const db = readDb();
-  return db.users.find((u) => u.id === uid) ?? null;
+  const db = await readFreshDb();
+  const user = db.users.find((u) => u.id === uid) ?? null;
+  if (!user) return null;
+  return { user, db };
 }
 
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
-  const user = getBearerUser(req);
-  if (!user) {
+const requireAuth = asyncRoute(async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  const resolved = await getBearerUser(req);
+  if (!resolved) {
     res.status(401).json({ error: 'Please sign in to access your dashboard.' });
     return;
   }
+  const { user, db } = resolved;
   if (user.role !== 'admin' && user.status !== 'approved') {
     res.status(403).json({
       error:
@@ -175,22 +196,25 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
     return;
   }
   req.currentUser = user;
+  req.freshDb = db;
   next();
-}
+});
 
-function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
-  const user = getBearerUser(req);
-  if (!user) {
+const requireAdmin = asyncRoute(async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  const resolved = await getBearerUser(req);
+  if (!resolved) {
     res.status(401).json({ error: 'Please sign in to access this workspace.' });
     return;
   }
+  const { user, db } = resolved;
   if (user.role !== 'admin') {
     res.status(403).json({ error: 'Administrator access required.' });
     return;
   }
   req.currentUser = user;
+  req.freshDb = db;
   next();
-}
+});
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => {
@@ -366,23 +390,43 @@ const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '5mb' }));
 
-app.get('/api/health', (_req, res) => {
-  res.json({
-    ok: true,
-    supabaseConfigured: isSupabaseConfigured(),
-    r2Configured: isR2Configured(),
-    emailConfigured: isEmailConfigured(),
-  });
-});
+app.use(
+  '/api',
+  asyncRoute(async (_req, res, next) => {
+    await ensureServerReady();
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+  }),
+);
+
+app.get(
+  '/api/health',
+  asyncRoute(async (_req, res) => {
+    const sb = await pingSupabase();
+    res.json({
+      ok: !sb.configured || sb.connected,
+      supabaseConfigured: sb.configured,
+      supabaseConnected: sb.connected,
+      supabaseLatencyMs: sb.latencyMs ?? null,
+      ...(sb.error ? { supabaseError: sb.error } : {}),
+      r2Configured: isR2Configured(),
+      emailConfigured: isEmailConfigured(),
+    });
+  }),
+);
 
 // Serve uploaded cover art & audio masters safely (Cloudflare R2 or confined local disk)
-app.get('/api/files/:fileId', async (req, res) => {
-  const db = readDb();
-  const meta = db.files.find((f) => f.id === req.params.fileId);
-  if (!meta) {
-    res.status(404).json({ error: 'File not found.' });
-    return;
-  }
+app.get(
+  '/api/files/:fileId',
+  asyncRoute(async (req, res) => {
+    const db = await readFreshDb();
+    const meta = db.files.find((f) => f.id === req.params.fileId);
+    if (!meta) {
+      res.status(404).json({ error: 'File not found.' });
+      return;
+    }
   const cleanName = meta.originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
   if (meta.provider === 'r2' && isR2Configured()) {
     try {
@@ -409,7 +453,8 @@ app.get('/api/files/:fileId', async (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename="${cleanName}"`);
   }
   res.sendFile(safePath);
-});
+  }),
+);
 
 // Direct-to-Cloudflare-R2 presigned upload (bypasses 4.5 MB serverless body limit for large WAVs)
 const presignSchema = z.object({
@@ -420,51 +465,55 @@ const presignSchema = z.object({
   songTitle: z.string().trim().max(160).optional(),
 });
 
-app.post('/api/upload/presign', requireAuth, async (req: AuthedRequest, res: Response) => {
-  const parsed = presignSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid file details.' });
-    return;
-  }
-  const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
-  if (!normalizedMime) {
-    res.status(400).json({ error: 'Unsupported file type. Upload JPG/PNG/WEBP artwork or WAV/MP3/FLAC audio.' });
-    return;
-  }
-  if (!isR2Configured() || !req.currentUser) {
-    res.json({ useDirectUpload: false });
-    return;
-  }
-  try {
-    const db = readDb();
-    const id = makeId('file');
-    const storageKey = buildR2StorageKey({
-      artistName: parsed.data.artistName,
-      songTitle: parsed.data.songTitle,
-      originalName: parsed.data.name,
-      normalizedMime,
-      user: req.currentUser,
-      existingKeys: new Set(db.files.map((f) => f.diskName)),
-    });
-    const uploadUrl = await getR2SignedUploadUrl(storageKey, normalizedMime);
-    const directUrl = getR2PublicUrlForKey(storageKey);
-    const uploadToken = signUploadProof(id, storageKey, req.currentUser.id, normalizedMime);
-    res.json({
-      useDirectUpload: true,
-      id,
-      storageKey,
-      uploadUrl,
-      uploadToken,
-      publicUrl: directUrl || `/api/files/${id}`,
-      downloadUrl: `/api/files/${id}?download=1`,
-      contentType: normalizedMime,
-    });
-  } catch (err) {
-    res.status(502).json({
-      error: err instanceof Error ? err.message : 'Unable to prepare direct R2 upload.',
-    });
-  }
-});
+app.post(
+  '/api/upload/presign',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = presignSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid file details.' });
+      return;
+    }
+    const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
+    if (!normalizedMime) {
+      res.status(400).json({ error: 'Unsupported file type. Upload JPG/PNG/WEBP artwork or WAV/MP3/FLAC audio.' });
+      return;
+    }
+    if (!isR2Configured() || !req.currentUser) {
+      res.json({ useDirectUpload: false });
+      return;
+    }
+    try {
+      const db = req.freshDb ?? (await readFreshDb());
+      const id = makeId('file');
+      const storageKey = buildR2StorageKey({
+        artistName: parsed.data.artistName,
+        songTitle: parsed.data.songTitle,
+        originalName: parsed.data.name,
+        normalizedMime,
+        user: req.currentUser,
+        existingKeys: new Set(db.files.map((f) => f.diskName)),
+      });
+      const uploadUrl = await getR2SignedUploadUrl(storageKey, normalizedMime);
+      const directUrl = getR2PublicUrlForKey(storageKey);
+      const uploadToken = signUploadProof(id, storageKey, req.currentUser.id, normalizedMime);
+      res.json({
+        useDirectUpload: true,
+        id,
+        storageKey,
+        uploadUrl,
+        uploadToken,
+        publicUrl: directUrl || `/api/files/${id}`,
+        downloadUrl: `/api/files/${id}?download=1`,
+        contentType: normalizedMime,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to prepare direct R2 upload.',
+      });
+    }
+  }),
+);
 
 const completeUploadSchema = z.object({
   id: z.string().regex(/^file_[a-zA-Z0-9_-]+$/, 'Invalid file ID.'),
@@ -475,104 +524,112 @@ const completeUploadSchema = z.object({
   mimeType: z.string().trim().max(120),
 });
 
-app.post('/api/upload/complete', requireAuth, (req: AuthedRequest, res: Response) => {
-  const parsed = completeUploadSchema.safeParse(req.body);
-  if (!parsed.success || !req.currentUser) {
-    res.status(400).json({ error: parsed.error?.issues[0]?.message || 'Invalid upload completion payload.' });
-    return;
-  }
-  const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
-  if (!normalizedMime) {
-    res.status(400).json({ error: 'Unsupported file type.' });
-    return;
-  }
-  if (
-    parsed.data.storageKey.includes('..') ||
-    !parsed.data.storageKey.startsWith('uploads/') ||
-    !verifyUploadProof(
-      parsed.data.uploadToken,
-      parsed.data.id,
-      parsed.data.storageKey,
-      req.currentUser.id,
-      normalizedMime,
-    )
-  ) {
-    res.status(403).json({ error: 'Invalid upload verification token.' });
-    return;
-  }
-  const db = readDb();
-  const existing = db.files.find((f) => f.id === parsed.data.id);
-  if (existing && existing.uploadedBy !== req.currentUser.id) {
-    res.status(403).json({ error: 'File ownership mismatch.' });
-    return;
-  }
-  if (!existing) {
-    db.files.push({
+app.post(
+  '/api/upload/complete',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = completeUploadSchema.safeParse(req.body);
+    if (!parsed.success || !req.currentUser) {
+      res.status(400).json({ error: parsed.error?.issues[0]?.message || 'Invalid upload completion payload.' });
+      return;
+    }
+    const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
+    if (!normalizedMime) {
+      res.status(400).json({ error: 'Unsupported file type.' });
+      return;
+    }
+    if (
+      parsed.data.storageKey.includes('..') ||
+      !parsed.data.storageKey.startsWith('uploads/') ||
+      !verifyUploadProof(
+        parsed.data.uploadToken,
+        parsed.data.id,
+        parsed.data.storageKey,
+        req.currentUser.id,
+        normalizedMime,
+      )
+    ) {
+      res.status(403).json({ error: 'Invalid upload verification token.' });
+      return;
+    }
+    const db = await readFreshDb();
+    const existing = db.files.find((f) => f.id === parsed.data.id);
+    if (existing && existing.uploadedBy !== req.currentUser.id) {
+      res.status(403).json({ error: 'File ownership mismatch.' });
+      return;
+    }
+    if (!existing) {
+      db.files.push({
+        id: parsed.data.id,
+        originalName: parsed.data.name,
+        mimeType: normalizedMime,
+        diskName: parsed.data.storageKey,
+        size: parsed.data.size,
+        uploadedBy: req.currentUser.id,
+        createdAt: new Date().toISOString(),
+        provider: 'r2',
+      });
+      await commitDb(db, ['files']);
+    }
+    const directUrl = getR2PublicUrlForKey(parsed.data.storageKey);
+    res.json({
       id: parsed.data.id,
-      originalName: parsed.data.name,
-      mimeType: normalizedMime,
-      diskName: parsed.data.storageKey,
+      url: directUrl || `/api/files/${parsed.data.id}`,
+      downloadUrl: `/api/files/${parsed.data.id}?download=1`,
+      name: parsed.data.name,
       size: parsed.data.size,
-      uploadedBy: req.currentUser.id,
-      createdAt: new Date().toISOString(),
+      mimeType: normalizedMime,
       provider: 'r2',
     });
-    writeDb(db);
-  }
-  const directUrl = getR2PublicUrlForKey(parsed.data.storageKey);
-  res.json({
-    id: parsed.data.id,
-    url: directUrl || `/api/files/${parsed.data.id}`,
-    downloadUrl: `/api/files/${parsed.data.id}?download=1`,
-    name: parsed.data.name,
-    size: parsed.data.size,
-    mimeType: normalizedMime,
-    provider: 'r2',
-  });
-});
+  }),
+);
 
 // Chunked Multipart Upload via backend -> Cloudflare R2 (bypasses both 4.5MB Vercel limit AND R2 CORS!)
-app.post('/api/upload/multipart/start', requireAuth, async (req: AuthedRequest, res: Response) => {
-  const parsed = presignSchema.safeParse(req.body);
-  if (!parsed.success || !req.currentUser) {
-    res.status(400).json({ error: parsed.error?.issues[0]?.message || 'Invalid file details.' });
-    return;
-  }
-  if (!isR2Configured()) {
-    res.status(503).json({ error: 'Cloudflare R2 is not configured for multipart upload.' });
-    return;
-  }
-  const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
-  if (!normalizedMime) {
-    res.status(400).json({ error: 'Unsupported file type. Upload JPG/PNG/WEBP artwork or WAV/MP3/FLAC audio.' });
-    return;
-  }
-  try {
-    const db = readDb();
-    const id = makeId('file');
-    const storageKey = buildR2StorageKey({
-      artistName: parsed.data.artistName,
-      songTitle: parsed.data.songTitle,
-      originalName: parsed.data.name,
-      normalizedMime,
-      user: req.currentUser,
-      existingKeys: new Set(db.files.map((f) => f.diskName)),
-    });
-    const uploadId = await createR2MultipartUpload(storageKey, normalizedMime);
-    const uploadToken = signUploadProof(id, storageKey, req.currentUser.id, normalizedMime, uploadId);
-    res.json({
-      id,
-      storageKey,
-      uploadId,
-      uploadToken,
-      contentType: normalizedMime,
-    });
-  } catch (err) {
-    res.status(502).json({
-      error: err instanceof Error ? err.message : 'Unable to start multipart upload.',
-    });
-  }
-});
+app.post(
+  '/api/upload/multipart/start',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = presignSchema.safeParse(req.body);
+    if (!parsed.success || !req.currentUser) {
+      res.status(400).json({ error: parsed.error?.issues[0]?.message || 'Invalid file details.' });
+      return;
+    }
+    if (!isR2Configured()) {
+      res.status(503).json({ error: 'Cloudflare R2 is not configured for multipart upload.' });
+      return;
+    }
+    const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
+    if (!normalizedMime) {
+      res.status(400).json({ error: 'Unsupported file type. Upload JPG/PNG/WEBP artwork or WAV/MP3/FLAC audio.' });
+      return;
+    }
+    try {
+      const db = req.freshDb ?? (await readFreshDb());
+      const id = makeId('file');
+      const storageKey = buildR2StorageKey({
+        artistName: parsed.data.artistName,
+        songTitle: parsed.data.songTitle,
+        originalName: parsed.data.name,
+        normalizedMime,
+        user: req.currentUser,
+        existingKeys: new Set(db.files.map((f) => f.diskName)),
+      });
+      const uploadId = await createR2MultipartUpload(storageKey, normalizedMime);
+      const uploadToken = signUploadProof(id, storageKey, req.currentUser.id, normalizedMime, uploadId);
+      res.json({
+        id,
+        storageKey,
+        uploadId,
+        uploadToken,
+        contentType: normalizedMime,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to start multipart upload.',
+      });
+    }
+  }),
+);
 
 app.post(
   '/api/upload/multipart/part',
@@ -645,96 +702,104 @@ const multipartCompleteSchema = z.object({
     .max(200),
 });
 
-app.post('/api/upload/multipart/complete', requireAuth, async (req: AuthedRequest, res: Response) => {
-  const parsed = multipartCompleteSchema.safeParse(req.body);
-  if (!parsed.success || !req.currentUser) {
-    res.status(400).json({ error: parsed.error?.issues[0]?.message || 'Invalid multipart completion payload.' });
-    return;
-  }
-  const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
-  if (!normalizedMime) {
-    res.status(400).json({ error: 'Unsupported file type.' });
-    return;
-  }
-  if (
-    parsed.data.storageKey.includes('..') ||
-    !parsed.data.storageKey.startsWith('uploads/') ||
-    !verifyUploadProof(
-      parsed.data.uploadToken,
-      parsed.data.id,
-      parsed.data.storageKey,
-      req.currentUser.id,
-      normalizedMime,
-      parsed.data.uploadId,
-    )
-  ) {
-    res.status(403).json({ error: 'Invalid upload verification token.' });
-    return;
-  }
-  try {
-    const directUrl = await completeR2MultipartUpload(
-      parsed.data.storageKey,
-      parsed.data.uploadId,
-      parsed.data.parts,
-    );
-    const db = readDb();
-    if (!db.files.some((f) => f.id === parsed.data.id)) {
-      db.files.push({
+app.post(
+  '/api/upload/multipart/complete',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = multipartCompleteSchema.safeParse(req.body);
+    if (!parsed.success || !req.currentUser) {
+      res.status(400).json({ error: parsed.error?.issues[0]?.message || 'Invalid multipart completion payload.' });
+      return;
+    }
+    const normalizedMime = normalizeUploadMime(parsed.data.name, parsed.data.mimeType);
+    if (!normalizedMime) {
+      res.status(400).json({ error: 'Unsupported file type.' });
+      return;
+    }
+    if (
+      parsed.data.storageKey.includes('..') ||
+      !parsed.data.storageKey.startsWith('uploads/') ||
+      !verifyUploadProof(
+        parsed.data.uploadToken,
+        parsed.data.id,
+        parsed.data.storageKey,
+        req.currentUser.id,
+        normalizedMime,
+        parsed.data.uploadId,
+      )
+    ) {
+      res.status(403).json({ error: 'Invalid upload verification token.' });
+      return;
+    }
+    try {
+      const directUrl = await completeR2MultipartUpload(
+        parsed.data.storageKey,
+        parsed.data.uploadId,
+        parsed.data.parts,
+      );
+      const db = await readFreshDb();
+      if (!db.files.some((f) => f.id === parsed.data.id)) {
+        db.files.push({
+          id: parsed.data.id,
+          originalName: parsed.data.name,
+          mimeType: normalizedMime,
+          diskName: parsed.data.storageKey,
+          size: parsed.data.size,
+          uploadedBy: req.currentUser.id,
+          createdAt: new Date().toISOString(),
+          provider: 'r2',
+        });
+        await commitDb(db, ['files']);
+      }
+      res.json({
         id: parsed.data.id,
-        originalName: parsed.data.name,
-        mimeType: normalizedMime,
-        diskName: parsed.data.storageKey,
+        url: directUrl || `/api/files/${parsed.data.id}`,
+        downloadUrl: `/api/files/${parsed.data.id}?download=1`,
+        name: parsed.data.name,
         size: parsed.data.size,
-        uploadedBy: req.currentUser.id,
-        createdAt: new Date().toISOString(),
+        mimeType: normalizedMime,
         provider: 'r2',
       });
-      writeDb(db);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to finalize uploaded audio file.',
+      });
     }
-    res.json({
-      id: parsed.data.id,
-      url: directUrl || `/api/files/${parsed.data.id}`,
-      downloadUrl: `/api/files/${parsed.data.id}?download=1`,
-      name: parsed.data.name,
-      size: parsed.data.size,
-      mimeType: normalizedMime,
-      provider: 'r2',
-    });
-  } catch (err) {
-    res.status(502).json({
-      error: err instanceof Error ? err.message : 'Unable to finalize uploaded audio file.',
-    });
-  }
-});
+  }),
+);
 
-app.post('/api/upload/multipart/abort', requireAuth, async (req: AuthedRequest, res: Response) => {
-  const parsed = z
-    .object({
-      id: z.string().min(1),
-      storageKey: z.string().min(1),
-      uploadId: z.string().min(1),
-      uploadToken: z.string().min(10),
-      mimeType: z.string().min(1),
-    })
-    .safeParse(req.body);
-  if (!parsed.success || !req.currentUser) {
-    res.json({ ok: false });
-    return;
-  }
-  if (
-    verifyUploadProof(
-      parsed.data.uploadToken,
-      parsed.data.id,
-      parsed.data.storageKey,
-      req.currentUser.id,
-      parsed.data.mimeType,
-      parsed.data.uploadId,
-    )
-  ) {
-    await abortR2MultipartUpload(parsed.data.storageKey, parsed.data.uploadId);
-  }
-  res.json({ ok: true });
-});
+app.post(
+  '/api/upload/multipart/abort',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = z
+      .object({
+        id: z.string().min(1),
+        storageKey: z.string().min(1),
+        uploadId: z.string().min(1),
+        uploadToken: z.string().min(10),
+        mimeType: z.string().min(1),
+      })
+      .safeParse(req.body);
+    if (!parsed.success || !req.currentUser) {
+      res.json({ ok: false });
+      return;
+    }
+    if (
+      verifyUploadProof(
+        parsed.data.uploadToken,
+        parsed.data.id,
+        parsed.data.storageKey,
+        req.currentUser.id,
+        parsed.data.mimeType,
+        parsed.data.uploadId,
+      )
+    ) {
+      await abortR2MultipartUpload(parsed.data.storageKey, parsed.data.uploadId);
+    }
+    res.json({ ok: true });
+  }),
+);
 
 // File upload endpoint (uses Cloudflare R2 when configured, local disk fallback otherwise)
 app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -748,71 +813,72 @@ app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
       res.status(400).json({ error: 'No file received.' });
       return;
     }
-    const normalizedMime =
-      normalizeUploadMime(req.file.originalname, req.file.mimetype) ||
-      req.file.mimetype ||
-      'application/octet-stream';
-    const db = readDb();
-    const id = makeId('file');
-    let provider: 'local' | 'r2' = 'local';
-    let storageKey = req.file.filename;
-    let publicUrl = `/api/files/${id}`;
+    try {
+      const normalizedMime =
+        normalizeUploadMime(req.file.originalname, req.file.mimetype) ||
+        req.file.mimetype ||
+        'application/octet-stream';
+      const db = await readFreshDb();
+      const id = makeId('file');
+      let provider: 'local' | 'r2' = 'local';
+      let storageKey = req.file.filename;
+      let publicUrl = `/api/files/${id}`;
 
-    if (isR2Configured()) {
-      const localPath = path.resolve(UPLOADS_DIR, path.basename(req.file.filename));
-      try {
-        const buffer = fs.readFileSync(localPath);
-        const requestedArtist =
-          typeof req.body?.artistName === 'string' ? req.body.artistName : undefined;
-        const requestedSongTitle =
-          typeof req.body?.songTitle === 'string' ? req.body.songTitle : undefined;
-        storageKey = buildR2StorageKey({
-          artistName: requestedArtist,
-          songTitle: requestedSongTitle,
-          originalName: req.file.originalname,
-          normalizedMime,
-          user: req.currentUser,
-          existingKeys: new Set(db.files.map((f) => f.diskName)),
-        });
-        const directUrl = await uploadBufferToR2(
-          storageKey,
-          buffer,
-          normalizedMime,
-        );
-        provider = 'r2';
-        if (directUrl) publicUrl = directUrl;
-      } catch (r2Err) {
-        res.status(502).json({
-          error: r2Err instanceof Error ? r2Err.message : 'Cloudflare R2 upload failed.',
-        });
-        return;
-      } finally {
-        if (fs.existsSync(localPath)) {
-          fs.unlinkSync(localPath);
+      if (isR2Configured()) {
+        const localPath = path.resolve(UPLOADS_DIR, path.basename(req.file.filename));
+        try {
+          const buffer = fs.readFileSync(localPath);
+          const requestedArtist =
+            typeof req.body?.artistName === 'string' ? req.body.artistName : undefined;
+          const requestedSongTitle =
+            typeof req.body?.songTitle === 'string' ? req.body.songTitle : undefined;
+          storageKey = buildR2StorageKey({
+            artistName: requestedArtist,
+            songTitle: requestedSongTitle,
+            originalName: req.file.originalname,
+            normalizedMime,
+            user: req.currentUser,
+            existingKeys: new Set(db.files.map((f) => f.diskName)),
+          });
+          const directUrl = await uploadBufferToR2(
+            storageKey,
+            buffer,
+            normalizedMime,
+          );
+          provider = 'r2';
+          if (directUrl) publicUrl = directUrl;
+        } finally {
+          if (fs.existsSync(localPath)) {
+            fs.unlinkSync(localPath);
+          }
         }
       }
-    }
 
-    db.files.push({
-      id,
-      originalName: req.file.originalname,
-      mimeType: normalizedMime,
-      diskName: storageKey,
-      size: req.file.size,
-      uploadedBy: req.currentUser.id,
-      createdAt: new Date().toISOString(),
-      provider,
-    });
-    writeDb(db);
-    res.json({
-      id,
-      url: publicUrl,
-      downloadUrl: `/api/files/${id}?download=1`,
-      name: req.file.originalname,
-      size: req.file.size,
-      mimeType: normalizedMime,
-      provider,
-    });
+      db.files.push({
+        id,
+        originalName: req.file.originalname,
+        mimeType: normalizedMime,
+        diskName: storageKey,
+        size: req.file.size,
+        uploadedBy: req.currentUser.id,
+        createdAt: new Date().toISOString(),
+        provider,
+      });
+      await commitDb(db, ['files']);
+      res.json({
+        id,
+        url: publicUrl,
+        downloadUrl: `/api/files/${id}?download=1`,
+        name: req.file.originalname,
+        size: req.file.size,
+        mimeType: normalizedMime,
+        provider,
+      });
+    } catch (uploadErr) {
+      res.status(502).json({
+        error: uploadErr instanceof Error ? uploadErr.message : 'File upload failed.',
+      });
+    }
   });
 });
 
@@ -827,35 +893,38 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Enter your password.'),
 });
 
-app.post('/api/auth/login', (req, res) => {
-  const parsed = loginSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid credentials.' });
-    return;
-  }
-  const email = parsed.data.email.trim().toLowerCase();
-  const db = readDb();
-  const user = db.users.find((u) => u.email.toLowerCase() === email);
-  if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
-    res.status(401).json({ error: 'Email or password does not match our records.' });
-    return;
-  }
-  if (user.role !== 'admin' && user.status === 'pending') {
-    res.status(403).json({
-      error: 'Your application is still pending admin approval. You can sign in once approved.',
-    });
-    return;
-  }
-  if (user.role !== 'admin' && user.status === 'rejected') {
-    res.status(403).json({
-      error: 'Your application was rejected. Contact support if you believe this is a mistake.',
-    });
-    return;
-  }
-  const token = signToken(user.id);
-  setSessionCookie(req, res, token);
-  res.json({ token, user: sanitizeUser(user) });
-});
+app.post(
+  '/api/auth/login',
+  asyncRoute(async (req, res) => {
+    const parsed = loginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid credentials.' });
+      return;
+    }
+    const email = parsed.data.email.trim().toLowerCase();
+    const db = await readFreshDb();
+    const user = db.users.find((u) => u.email.toLowerCase() === email);
+    if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
+      res.status(401).json({ error: 'Email or password does not match our records.' });
+      return;
+    }
+    if (user.role !== 'admin' && user.status === 'pending') {
+      res.status(403).json({
+        error: 'Your application is still pending admin approval. You can sign in once approved.',
+      });
+      return;
+    }
+    if (user.role !== 'admin' && user.status === 'rejected') {
+      res.status(403).json({
+        error: 'Your application was rejected. Contact support if you believe this is a mistake.',
+      });
+      return;
+    }
+    const token = signToken(user.id);
+    setSessionCookie(req, res, token);
+    res.json({ token, user: sanitizeUser(user) });
+  }),
+);
 
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Enter your full name.').max(120),
@@ -864,169 +933,187 @@ const registerSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters.').max(128),
 });
 
-app.post('/api/auth/register', async (req, res) => {
-  const parsed = registerSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Please check your details.' });
-    return;
-  }
-  const email = parsed.data.email.trim().toLowerCase();
-  const db = readDb();
-  if (db.users.some((u) => u.email.toLowerCase() === email)) {
-    res.status(409).json({ error: 'An account with that email already exists.' });
-    return;
-  }
-  const today = new Date();
-  const nextYear = new Date(today);
-  nextYear.setFullYear(today.getFullYear() + 1);
-  const newUser: StoredUser = {
-    id: makeId('usr'),
-    email,
-    name: parsed.data.name,
-    stageName: parsed.data.stageName,
-    role: 'artist',
-    plan: 'Free',
-    status: 'pending',
-    planStartDate: today.toISOString().slice(0, 10),
-    planEndDate: nextYear.toISOString().slice(0, 10),
-    authorizedCLines: [],
-    authorizedPLines: [],
-    payoutDetails: {
-      preferredMethod: 'UPI',
-      upiId: '',
-      bankName: '',
-      accountNumber: '',
-      ifscCode: '',
-      accountHolderName: parsed.data.name,
-    },
-    createdAt: today.toISOString(),
-    passwordHash: hashPassword(parsed.data.password),
-  };
-  db.users.push(newUser);
-  writeDb(db);
+app.post(
+  '/api/auth/register',
+  asyncRoute(async (req, res) => {
+    const parsed = registerSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Please check your details.' });
+      return;
+    }
+    const email = parsed.data.email.trim().toLowerCase();
+    const db = await readFreshDb();
+    if (db.users.some((u) => u.email.toLowerCase() === email)) {
+      res.status(409).json({ error: 'An account with that email already exists.' });
+      return;
+    }
+    const today = new Date();
+    const nextYear = new Date(today);
+    nextYear.setFullYear(today.getFullYear() + 1);
+    const newUser: StoredUser = {
+      id: makeId('usr'),
+      email,
+      name: parsed.data.name,
+      stageName: parsed.data.stageName,
+      role: 'artist',
+      plan: 'Free',
+      status: 'pending',
+      planStartDate: today.toISOString().slice(0, 10),
+      planEndDate: nextYear.toISOString().slice(0, 10),
+      authorizedCLines: [],
+      authorizedPLines: [],
+      payoutDetails: {
+        preferredMethod: 'UPI',
+        upiId: '',
+        bankName: '',
+        accountNumber: '',
+        ifscCode: '',
+        accountHolderName: parsed.data.name,
+      },
+      createdAt: today.toISOString(),
+      passwordHash: hashPassword(parsed.data.password),
+    };
+    db.users.push(newUser);
+    await commitDb(db, ['users']);
 
-  await notifyNewArtistApplication({
-    id: newUser.id,
-    name: newUser.name,
-    stageName: newUser.stageName,
-    email: newUser.email,
-    createdAt: newUser.createdAt,
-  });
+    await notifyNewArtistApplication({
+      id: newUser.id,
+      name: newUser.name,
+      stageName: newUser.stageName,
+      email: newUser.email,
+      createdAt: newUser.createdAt,
+    });
 
-  res.status(201).json({
-    pendingApproval: true,
-    message:
-      'Application submitted! Your account is pending admin approval. You will be able to sign in once approved.',
-  });
-});
+    res.status(201).json({
+      pendingApproval: true,
+      message:
+        'Application submitted! Your account is pending admin approval. You will be able to sign in once approved.',
+    });
+  }),
+);
 
 app.post('/api/auth/logout', (req, res) => {
   clearSessionCookie(req, res);
   res.json({ ok: true });
 });
 
-app.get('/api/auth/me', (req, res) => {
-  const user = getBearerUser(req);
-  if (!user || (user.role !== 'admin' && user.status !== 'approved')) {
-    clearSessionCookie(req, res);
-    res.status(200).json({ user: null });
-    return;
-  }
-  const refreshedToken = signToken(user.id);
-  setSessionCookie(req, res, refreshedToken);
-  res.json({ user: sanitizeUser(user), token: refreshedToken });
-});
+app.get(
+  '/api/auth/me',
+  asyncRoute(async (req, res) => {
+    const resolved = await getBearerUser(req);
+    const user = resolved?.user ?? null;
+    if (!user || (user.role !== 'admin' && user.status !== 'approved')) {
+      clearSessionCookie(req, res);
+      res.status(200).json({ user: null });
+      return;
+    }
+    const refreshedToken = signToken(user.id);
+    setSessionCookie(req, res, refreshedToken);
+    res.json({ user: sanitizeUser(user), token: refreshedToken });
+  }),
+);
 
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Enter your current password.').max(128),
   newPassword: z.string().min(6, 'New password must be at least 6 characters.').max(128),
 });
 
-app.post('/api/auth/change-password', requireAuth, (req: AuthedRequest, res: Response) => {
-  const parsed = changePasswordSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check your password fields.' });
-    return;
-  }
-  const db = readDb();
-  const idx = db.users.findIndex((u) => u.id === req.currentUser!.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Account not found.' });
-    return;
-  }
-  const user = db.users[idx];
-  if (!verifyPassword(parsed.data.currentPassword, user.passwordHash)) {
-    res.status(400).json({ error: 'Current password is incorrect.' });
-    return;
-  }
-  if (parsed.data.newPassword === parsed.data.currentPassword) {
-    res.status(400).json({ error: 'New password must be different from your current password.' });
-    return;
-  }
-  user.passwordHash = hashPassword(parsed.data.newPassword);
-  writeDb(db);
+app.post(
+  '/api/auth/change-password',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = changePasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check your password fields.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const idx = db.users.findIndex((u) => u.id === req.currentUser!.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    const user = db.users[idx];
+    if (!verifyPassword(parsed.data.currentPassword, user.passwordHash)) {
+      res.status(400).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+    if (parsed.data.newPassword === parsed.data.currentPassword) {
+      res.status(400).json({ error: 'New password must be different from your current password.' });
+      return;
+    }
+    user.passwordHash = hashPassword(parsed.data.newPassword);
+    await commitDb(db, ['users']);
 
-  const refreshedToken = signToken(user.id);
-  setSessionCookie(req, res, refreshedToken);
-  res.json({ ok: true, token: refreshedToken });
-});
+    const refreshedToken = signToken(user.id);
+    setSessionCookie(req, res, refreshedToken);
+    res.json({ ok: true, token: refreshedToken });
+  }),
+);
 
 // Scoped snapshot endpoint (respects RBAC and admin impersonation)
-app.get('/api/snapshot', requireAuth, (req: AuthedRequest, res: Response) => {
-  const db = readDb();
-  const me = req.currentUser!;
-  const asUserId = typeof req.query.asUserId === 'string' ? req.query.asUserId : '';
-  const isImpersonating = me.role === 'admin' && asUserId && asUserId !== me.id;
-  const targetUser = isImpersonating
-    ? db.users.find((u) => u.id === asUserId) ?? me
-    : me;
+app.get(
+  '/api/snapshot',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const db = req.freshDb ?? (await readFreshDb());
+    const me = req.currentUser!;
+    const asUserId = typeof req.query.asUserId === 'string' ? req.query.asUserId : '';
+    const isImpersonating = me.role === 'admin' && asUserId && asUserId !== me.id;
+    const targetUser = isImpersonating
+      ? db.users.find((u) => u.id === asUserId) ?? me
+      : me;
 
-  if (me.role === 'admin' && !isImpersonating) {
+    if (me.role === 'admin' && !isImpersonating) {
+      res.json({
+        users: db.users.map(sanitizeUser),
+        releases: [...db.releases].sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
+        artists: db.artists,
+        labels: db.labels,
+        statements: [...db.statements].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        payouts: [...db.payouts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        tickets: [...db.tickets].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        oacRequests: [...db.oacRequests].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        broadcasts: [...db.broadcasts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      });
+      return;
+    }
+
+    // Scoped strictly to targetUser
     res.json({
-      users: db.users.map(sanitizeUser),
-      releases: [...db.releases].sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
-      artists: db.artists,
-      labels: db.labels,
-      statements: [...db.statements].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-      payouts: [...db.payouts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-      tickets: [...db.tickets].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-      oacRequests: [...db.oacRequests].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-      broadcasts: [...db.broadcasts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      users: [sanitizeUser(targetUser)],
+      releases: db.releases
+        .filter((r) => r.userId === targetUser.id)
+        .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
+      artists: db.artists.filter((a) => a.userId === targetUser.id),
+      labels: db.labels.filter((l) => l.isGlobal || l.userId === targetUser.id),
+      statements: db.statements
+        .filter((s) => s.userId === targetUser.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      payouts: db.payouts
+        .filter((p) => p.userId === targetUser.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      tickets: db.tickets
+        .filter((t) => t.userId === targetUser.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      oacRequests: db.oacRequests
+        .filter((o) => o.userId === targetUser.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      broadcasts: db.broadcasts
+        .filter((b) => b.targetUserId === null || b.targetUserId === targetUser.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     });
-    return;
-  }
-
-  // Scoped strictly to targetUser
-  res.json({
-    users: [sanitizeUser(targetUser)],
-    releases: db.releases
-      .filter((r) => r.userId === targetUser.id)
-      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
-    artists: db.artists.filter((a) => a.userId === targetUser.id),
-    labels: db.labels.filter((l) => l.isGlobal || l.userId === targetUser.id),
-    statements: db.statements
-      .filter((s) => s.userId === targetUser.id)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    payouts: db.payouts
-      .filter((p) => p.userId === targetUser.id)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    tickets: db.tickets
-      .filter((t) => t.userId === targetUser.id)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    oacRequests: db.oacRequests
-      .filter((o) => o.userId === targetUser.id)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    broadcasts: db.broadcasts
-      .filter((b) => b.targetUserId === null || b.targetUserId === targetUser.id)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-  });
-});
+  }),
+);
 
 // Helper to resolve acting user for artist endpoints (supports admin impersonation)
-function resolveEffectiveUser(req: AuthedRequest, requestedUserId?: string): StoredUser {
+function resolveEffectiveUser(
+  req: AuthedRequest,
+  db: DatabaseState,
+  requestedUserId?: string,
+): StoredUser {
   const me = req.currentUser!;
   if (me.role === 'admin' && requestedUserId) {
-    const db = readDb();
     const found = db.users.find((u) => u.id === requestedUserId);
     if (found) return found;
   }
@@ -1050,28 +1137,32 @@ const profileUpdateSchema = z.object({
     .optional(),
 });
 
-app.patch('/api/profile', requireAuth, (req: AuthedRequest, res: Response) => {
-  const parsed = profileUpdateSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid profile data.' });
-    return;
-  }
-  const db = readDb();
-  const effective = resolveEffectiveUser(req, parsed.data.asUserId);
-  const idx = db.users.findIndex((u) => u.id === effective.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Account not found.' });
-    return;
-  }
-  if (parsed.data.name) db.users[idx].name = parsed.data.name;
-  if (parsed.data.stageName) db.users[idx].stageName = parsed.data.stageName;
-  if (parsed.data.payoutDetails) {
-    db.users[idx].payoutDetails = parsed.data.payoutDetails;
-  }
-  db.users[idx].plan = 'Free';
-  writeDb(db);
-  res.json({ user: sanitizeUser(db.users[idx]) });
-});
+app.patch(
+  '/api/profile',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = profileUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid profile data.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const effective = resolveEffectiveUser(req, db, parsed.data.asUserId);
+    const idx = db.users.findIndex((u) => u.id === effective.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    if (parsed.data.name) db.users[idx].name = parsed.data.name;
+    if (parsed.data.stageName) db.users[idx].stageName = parsed.data.stageName;
+    if (parsed.data.payoutDetails) {
+      db.users[idx].payoutDetails = parsed.data.payoutDetails;
+    }
+    db.users[idx].plan = 'Free';
+    await commitDb(db, ['users']);
+    res.json({ user: sanitizeUser(db.users[idx]) });
+  }),
+);
 
 // Releases
 const trackSchema = z
@@ -1145,18 +1236,21 @@ const releaseSchema = z.object({
   tracks: z.array(trackSchema).min(1, 'Add at least one track.').max(30),
 });
 
-app.post('/api/releases', requireAuth, async (req: AuthedRequest, res: Response) => {
-  const parsed = releaseSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check release details.' });
-    return;
-  }
-  const db = readDb();
-  const actor = resolveEffectiveUser(req, parsed.data.asUserId);
-  if (actor.status !== 'approved' && req.currentUser!.role !== 'admin') {
-    res.status(403).json({ error: 'Your account must be approved before submitting releases.' });
-    return;
-  }
+app.post(
+  '/api/releases',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = releaseSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check release details.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const actor = resolveEffectiveUser(req, db, parsed.data.asUserId);
+    if (actor.status !== 'approved' && req.currentUser!.role !== 'admin') {
+      res.status(403).json({ error: 'Your account must be approved before submitting releases.' });
+      return;
+    }
 
 
   // Enforce Manage Artists roster for main artist & featured artists
@@ -1290,10 +1384,11 @@ app.post('/api/releases', requireAuth, async (req: AuthedRequest, res: Response)
     updatedAt: now,
   };
   db.releases.unshift(record);
-  writeDb(db);
-  await notifyReleaseSubmitted(record, actor.stageName || actor.name);
-  res.status(201).json({ release: record });
-});
+    await commitDb(db, ['releases']);
+    await notifyReleaseSubmitted(record, actor.stageName || actor.name);
+    res.status(201).json({ release: record });
+  }),
+);
 
 // Artists
 const artistSchema = z.object({
@@ -1306,79 +1401,91 @@ const artistSchema = z.object({
   defaultPLine: z.string().trim().max(200).default(''),
 });
 
-app.post('/api/artists', requireAuth, (req: AuthedRequest, res: Response) => {
-  const parsed = artistSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid artist details.' });
-    return;
-  }
-  const db = readDb();
-  const actor = resolveEffectiveUser(req, parsed.data.asUserId);
-  const record: ArtistProfile = {
-    id: makeId('art'),
-    userId: actor.id,
-    name: parsed.data.name,
-    spotifyUrl: parsed.data.spotifyUrl,
-    appleMusicUrl: parsed.data.appleMusicUrl,
-    instagramUrl: parsed.data.instagramUrl,
-    defaultCLine: parsed.data.defaultCLine,
-    defaultPLine: parsed.data.defaultPLine,
-    createdAt: new Date().toISOString(),
-  };
-  db.artists.unshift(record);
-  writeDb(db);
-  res.status(201).json({ artist: record });
-});
+app.post(
+  '/api/artists',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = artistSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid artist details.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const actor = resolveEffectiveUser(req, db, parsed.data.asUserId);
+    const record: ArtistProfile = {
+      id: makeId('art'),
+      userId: actor.id,
+      name: parsed.data.name,
+      spotifyUrl: parsed.data.spotifyUrl,
+      appleMusicUrl: parsed.data.appleMusicUrl,
+      instagramUrl: parsed.data.instagramUrl,
+      defaultCLine: parsed.data.defaultCLine,
+      defaultPLine: parsed.data.defaultPLine,
+      createdAt: new Date().toISOString(),
+    };
+    db.artists.unshift(record);
+    await commitDb(db, ['artists']);
+    res.status(201).json({ artist: record });
+  }),
+);
 
-app.patch('/api/artists/:id', requireAuth, (req: AuthedRequest, res: Response) => {
-  const parsed = artistSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid artist details.' });
-    return;
-  }
-  const db = readDb();
-  const idx = db.artists.findIndex((a) => a.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Artist profile not found.' });
-    return;
-  }
-  const me = req.currentUser!;
-  if (db.artists[idx].userId !== me.id && me.role !== 'admin') {
-    res.status(403).json({ error: 'You cannot edit this artist profile.' });
-    return;
-  }
-  db.artists[idx] = {
-    ...db.artists[idx],
-    name: parsed.data.name,
-    spotifyUrl: parsed.data.spotifyUrl,
-    appleMusicUrl: parsed.data.appleMusicUrl,
-    instagramUrl: parsed.data.instagramUrl,
-    defaultCLine: parsed.data.defaultCLine,
-    defaultPLine: parsed.data.defaultPLine,
-  };
-  writeDb(db);
-  res.json({ artist: db.artists[idx] });
-});
+app.patch(
+  '/api/artists/:id',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = artistSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid artist details.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const idx = db.artists.findIndex((a) => a.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Artist profile not found.' });
+      return;
+    }
+    const me = req.currentUser!;
+    if (db.artists[idx].userId !== me.id && me.role !== 'admin') {
+      res.status(403).json({ error: 'You cannot edit this artist profile.' });
+      return;
+    }
+    db.artists[idx] = {
+      ...db.artists[idx],
+      name: parsed.data.name,
+      spotifyUrl: parsed.data.spotifyUrl,
+      appleMusicUrl: parsed.data.appleMusicUrl,
+      instagramUrl: parsed.data.instagramUrl,
+      defaultCLine: parsed.data.defaultCLine,
+      defaultPLine: parsed.data.defaultPLine,
+    };
+    await commitDb(db, ['artists']);
+    res.json({ artist: db.artists[idx] });
+  }),
+);
 
-app.delete('/api/artists/:id', requireAuth, (req: AuthedRequest, res: Response) => {
-  const db = readDb();
-  const found = db.artists.find((a) => a.id === req.params.id);
-  if (!found) {
-    res.status(404).json({ error: 'Artist profile not found.' });
-    return;
-  }
-  const me = req.currentUser!;
-  if (found.userId !== me.id && me.role !== 'admin') {
-    res.status(403).json({ error: 'Permission denied.' });
-    return;
-  }
-  db.artists = db.artists.filter((a) => a.id !== req.params.id);
-  writeDb(db);
-  if (isSupabaseConfigured()) {
-    void deleteRowFromSupabase('wavora_artists', req.params.id);
-  }
-  res.json({ ok: true });
-});
+app.delete(
+  '/api/artists/:id',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const db = req.freshDb ?? (await readFreshDb());
+    const found = db.artists.find((a) => a.id === req.params.id);
+    if (!found) {
+      res.status(404).json({ error: 'Artist profile not found.' });
+      return;
+    }
+    const me = req.currentUser!;
+    if (found.userId !== me.id && me.role !== 'admin') {
+      res.status(403).json({ error: 'Permission denied.' });
+      return;
+    }
+    if (isSupabaseConfigured()) {
+      await deleteRowFromSupabase('wavora_artists', req.params.id);
+    }
+    db.artists = db.artists.filter((a) => a.id !== req.params.id);
+    saveLocalSnapshot(db);
+    res.json({ ok: true });
+  }),
+);
 
 // Labels (Admin-managed only; artists cannot add or delete labels)
 const labelSchema = z.object({
@@ -1388,48 +1495,56 @@ const labelSchema = z.object({
   isGlobal: z.boolean().optional(),
 });
 
-app.post('/api/labels', requireAdmin, (req: AuthedRequest, res: Response) => {
-  const parsed = labelSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid label name.' });
-    return;
-  }
-  const db = readDb();
-  const isGlobal = parsed.data.isGlobal !== false;
-  const targetUser = !isGlobal && parsed.data.userId
-    ? db.users.find((u) => u.id === parsed.data.userId)
-    : undefined;
-  const record: LabelRecord = {
-    id: makeId('lbl'),
-    userId: isGlobal ? null : (targetUser?.id || null),
-    name: parsed.data.name,
-    ownerName: parsed.data.ownerName || (isGlobal ? 'Damn Studios' : (targetUser?.stageName || 'Admin Assigned')),
-    isGlobal,
-    createdAt: new Date().toISOString(),
-  };
-  db.labels.unshift(record);
-  writeDb(db);
-  res.status(201).json({ label: record });
-});
+app.post(
+  '/api/labels',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = labelSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid label name.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const isGlobal = parsed.data.isGlobal !== false;
+    const targetUser = !isGlobal && parsed.data.userId
+      ? db.users.find((u) => u.id === parsed.data.userId)
+      : undefined;
+    const record: LabelRecord = {
+      id: makeId('lbl'),
+      userId: isGlobal ? null : (targetUser?.id || null),
+      name: parsed.data.name,
+      ownerName: parsed.data.ownerName || (isGlobal ? 'Damn Studios' : (targetUser?.stageName || 'Admin Assigned')),
+      isGlobal,
+      createdAt: new Date().toISOString(),
+    };
+    db.labels.unshift(record);
+    await commitDb(db, ['labels']);
+    res.status(201).json({ label: record });
+  }),
+);
 
-app.delete('/api/labels/:id', requireAdmin, (req: AuthedRequest, res: Response) => {
-  const db = readDb();
-  const found = db.labels.find((l) => l.id === req.params.id);
-  if (!found) {
-    res.status(404).json({ error: 'Label not found.' });
-    return;
-  }
-  if (found.name.toLowerCase() === 'damn studios') {
-    res.status(400).json({ error: 'Damn Studios is the locked default label and cannot be removed.' });
-    return;
-  }
-  db.labels = db.labels.filter((l) => l.id !== req.params.id);
-  writeDb(db);
-  if (isSupabaseConfigured()) {
-    void deleteRowFromSupabase('wavora_labels', req.params.id);
-  }
-  res.json({ ok: true });
-});
+app.delete(
+  '/api/labels/:id',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const db = req.freshDb ?? (await readFreshDb());
+    const found = db.labels.find((l) => l.id === req.params.id);
+    if (!found) {
+      res.status(404).json({ error: 'Label not found.' });
+      return;
+    }
+    if (found.name.toLowerCase() === 'damn studios') {
+      res.status(400).json({ error: 'Damn Studios is the locked default label and cannot be removed.' });
+      return;
+    }
+    if (isSupabaseConfigured()) {
+      await deleteRowFromSupabase('wavora_labels', req.params.id);
+    }
+    db.labels = db.labels.filter((l) => l.id !== req.params.id);
+    saveLocalSnapshot(db);
+    res.json({ ok: true });
+  }),
+);
 
 // Payout Requests
 const payoutSchema = z.object({
@@ -1447,45 +1562,49 @@ const payoutSchema = z.object({
   }),
 });
 
-app.post('/api/payouts', requireAuth, (req: AuthedRequest, res: Response) => {
-  const parsed = payoutSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check payout request details.' });
-    return;
-  }
-  if (parsed.data.method === 'UPI' && !parsed.data.details.upiId) {
-    res.status(400).json({ error: 'Enter your UPI ID for UPI withdrawals.' });
-    return;
-  }
-  if (
-    parsed.data.method === 'Bank Transfer' &&
-    (!parsed.data.details.bankName || !parsed.data.details.accountNumber || !parsed.data.details.ifscCode)
-  ) {
-    res.status(400).json({ error: 'Enter Bank Name, Account Number, and IFSC for bank transfers.' });
-    return;
-  }
-  const db = readDb();
-  const actor = resolveEffectiveUser(req, parsed.data.asUserId);
-  const now = new Date().toISOString();
-  const record: PayoutRequest = {
-    id: makeId('pay'),
-    userId: actor.id,
-    artistName: actor.stageName,
-    artistEmail: actor.email,
-    method: parsed.data.method,
-    currency: parsed.data.currency,
-    amount: Number(parsed.data.amount.toFixed(2)),
-    details: parsed.data.details,
-    status: 'Pending',
-    adminRemark: '',
-    transactionId: '',
-    createdAt: now,
-    updatedAt: now,
-  };
-  db.payouts.unshift(record);
-  writeDb(db);
-  res.status(201).json({ payout: record });
-});
+app.post(
+  '/api/payouts',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = payoutSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check payout request details.' });
+      return;
+    }
+    if (parsed.data.method === 'UPI' && !parsed.data.details.upiId) {
+      res.status(400).json({ error: 'Enter your UPI ID for UPI withdrawals.' });
+      return;
+    }
+    if (
+      parsed.data.method === 'Bank Transfer' &&
+      (!parsed.data.details.bankName || !parsed.data.details.accountNumber || !parsed.data.details.ifscCode)
+    ) {
+      res.status(400).json({ error: 'Enter Bank Name, Account Number, and IFSC for bank transfers.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const actor = resolveEffectiveUser(req, db, parsed.data.asUserId);
+    const now = new Date().toISOString();
+    const record: PayoutRequest = {
+      id: makeId('pay'),
+      userId: actor.id,
+      artistName: actor.stageName,
+      artistEmail: actor.email,
+      method: parsed.data.method,
+      currency: parsed.data.currency,
+      amount: Number(parsed.data.amount.toFixed(2)),
+      details: parsed.data.details,
+      status: 'Pending',
+      adminRemark: '',
+      transactionId: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.payouts.unshift(record);
+    await commitDb(db, ['payouts']);
+    res.status(201).json({ payout: record });
+  }),
+);
 
 // Support Tickets
 const ticketSchema = z.object({
@@ -1495,32 +1614,36 @@ const ticketSchema = z.object({
   message: z.string().trim().min(5, 'Describe your request in more detail.').max(3000),
 });
 
-app.post('/api/tickets', requireAuth, (req: AuthedRequest, res: Response) => {
-  const parsed = ticketSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check ticket fields.' });
-    return;
-  }
-  const db = readDb();
-  const actor = resolveEffectiveUser(req, parsed.data.asUserId);
-  const now = new Date().toISOString();
-  const record: SupportTicket = {
-    id: makeId('tkt'),
-    userId: actor.id,
-    artistName: actor.stageName,
-    artistEmail: actor.email,
-    subject: parsed.data.subject,
-    category: parsed.data.category,
-    message: parsed.data.message,
-    status: 'Pending',
-    adminReply: '',
-    createdAt: now,
-    updatedAt: now,
-  };
-  db.tickets.unshift(record);
-  writeDb(db);
-  res.status(201).json({ ticket: record });
-});
+app.post(
+  '/api/tickets',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = ticketSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check ticket fields.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const actor = resolveEffectiveUser(req, db, parsed.data.asUserId);
+    const now = new Date().toISOString();
+    const record: SupportTicket = {
+      id: makeId('tkt'),
+      userId: actor.id,
+      artistName: actor.stageName,
+      artistEmail: actor.email,
+      subject: parsed.data.subject,
+      category: parsed.data.category,
+      message: parsed.data.message,
+      status: 'Pending',
+      adminReply: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.tickets.unshift(record);
+    await commitDb(db, ['tickets']);
+    res.status(201).json({ ticket: record });
+  }),
+);
 
 // OAC Requests
 const oacSchema = z.object({
@@ -1531,31 +1654,35 @@ const oacSchema = z.object({
   youtubeUrl: z.string().trim().url('Enter a valid YouTube Channel URL.').max(300),
 });
 
-app.post('/api/oac', requireAuth, (req: AuthedRequest, res: Response) => {
-  const parsed = oacSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check OAC URLs.' });
-    return;
-  }
-  const db = readDb();
-  const actor = resolveEffectiveUser(req, parsed.data.asUserId);
-  const now = new Date().toISOString();
-  const record: OACRequest = {
-    id: makeId('oac'),
-    userId: actor.id,
-    artistName: parsed.data.artistName,
-    legalName: parsed.data.legalName,
-    spotifyUrl: parsed.data.spotifyUrl,
-    youtubeUrl: parsed.data.youtubeUrl,
-    status: 'Pending',
-    adminNote: '',
-    createdAt: now,
-    updatedAt: now,
-  };
-  db.oacRequests.unshift(record);
-  writeDb(db);
-  res.status(201).json({ oacRequest: record });
-});
+app.post(
+  '/api/oac',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = oacSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check OAC URLs.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const actor = resolveEffectiveUser(req, db, parsed.data.asUserId);
+    const now = new Date().toISOString();
+    const record: OACRequest = {
+      id: makeId('oac'),
+      userId: actor.id,
+      artistName: parsed.data.artistName,
+      legalName: parsed.data.legalName,
+      spotifyUrl: parsed.data.spotifyUrl,
+      youtubeUrl: parsed.data.youtubeUrl,
+      status: 'Pending',
+      adminNote: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.oacRequests.unshift(record);
+    await commitDb(db, ['oacRequests']);
+    res.status(201).json({ oacRequest: record });
+  }),
+);
 
 // ------------------------------------------------------------
 // ADMIN ENDPOINTS
@@ -1567,148 +1694,158 @@ const adminReleaseDecisionSchema = z.object({
   upc: z.string().max(40).optional(),
 });
 
-app.patch('/api/admin/releases/:id', requireAdmin, async (req, res) => {
-  const parsed = adminReleaseDecisionSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid release decision payload.' });
-    return;
-  }
-  const db = readDb();
-  const idx = db.releases.findIndex((r) => r.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Release not found.' });
-    return;
-  }
-  const target = db.releases[idx];
-  const previousStatus = target.status;
-  const effectiveFeedback = (
-    parsed.data.reviewerFeedback !== undefined
-      ? parsed.data.reviewerFeedback
-      : target.reviewerFeedback
-  ).trim();
+app.patch(
+  '/api/admin/releases/:id',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = adminReleaseDecisionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid release decision payload.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const idx = db.releases.findIndex((r) => r.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Release not found.' });
+      return;
+    }
+    const target = db.releases[idx];
+    const previousStatus = target.status;
+    const effectiveFeedback = (
+      parsed.data.reviewerFeedback !== undefined
+        ? parsed.data.reviewerFeedback
+        : target.reviewerFeedback
+    ).trim();
 
-  if (parsed.data.status === 'Rejected' && effectiveFeedback.length < 3) {
-    res.status(400).json({
-      error: 'Please provide a rejection reason (at least 3 characters) before rejecting this release.',
-    });
-    return;
-  }
+    if (parsed.data.status === 'Rejected' && effectiveFeedback.length < 3) {
+      res.status(400).json({
+        error: 'Please provide a rejection reason (at least 3 characters) before rejecting this release.',
+      });
+      return;
+    }
 
-  if (parsed.data.status) target.status = parsed.data.status;
-  if (parsed.data.reviewerFeedback !== undefined) {
-    target.reviewerFeedback = parsed.data.reviewerFeedback.trim();
-  }
-  if (parsed.data.upc !== undefined) {
-    target.upc = parsed.data.upc.trim();
-  }
-  if (parsed.data.trackIsrcs) {
-    target.tracks = target.tracks.map((t) =>
-      parsed.data.trackIsrcs && parsed.data.trackIsrcs[t.id] !== undefined
-        ? { ...t, isrc: parsed.data.trackIsrcs[t.id].trim().toUpperCase() }
-        : t,
-    );
-  }
-  target.updatedAt = new Date().toISOString();
-  writeDb(db);
-  if (parsed.data.status && parsed.data.status !== previousStatus) {
-    await notifyReleaseStatusChanged(target, parsed.data.status);
-  }
-  res.json({ release: target });
-});
+    if (parsed.data.status) target.status = parsed.data.status;
+    if (parsed.data.reviewerFeedback !== undefined) {
+      target.reviewerFeedback = parsed.data.reviewerFeedback.trim();
+    }
+    if (parsed.data.upc !== undefined) {
+      target.upc = parsed.data.upc.trim();
+    }
+    if (parsed.data.trackIsrcs) {
+      target.tracks = target.tracks.map((t) =>
+        parsed.data.trackIsrcs && parsed.data.trackIsrcs[t.id] !== undefined
+          ? { ...t, isrc: parsed.data.trackIsrcs[t.id].trim().toUpperCase() }
+          : t,
+      );
+    }
+    target.updatedAt = new Date().toISOString();
+    await commitDb(db, ['releases']);
+    if (parsed.data.status && parsed.data.status !== previousStatus) {
+      await notifyReleaseStatusChanged(target, parsed.data.status);
+    }
+    res.json({ release: target });
+  }),
+);
 
 // Admin: Permanently delete a REJECTED release (also purges cover art & audio from Cloudflare R2 and Supabase)
-app.delete('/api/admin/releases/:id', requireAdmin, async (req, res) => {
-  const db = readDb();
-  const idx = db.releases.findIndex((r) => r.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Release not found.' });
-    return;
-  }
-  const target = db.releases[idx];
-  if (target.status !== 'Rejected') {
-    res.status(400).json({ error: 'Only rejected releases can be deleted.' });
-    return;
-  }
-
-  const otherReleases = db.releases.filter((r) => r.id !== target.id);
-  const sharedUrls = new Set<string>();
-  for (const rel of otherReleases) {
-    if (rel.coverArtUrl) sharedUrls.add(rel.coverArtUrl.trim());
-    for (const tr of rel.tracks) {
-      if (tr.audioUrl) sharedUrls.add(tr.audioUrl.trim());
+app.delete(
+  '/api/admin/releases/:id',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const db = req.freshDb ?? (await readFreshDb());
+    const idx = db.releases.findIndex((r) => r.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Release not found.' });
+      return;
     }
-  }
+    const target = db.releases[idx];
+    if (target.status !== 'Rejected') {
+      res.status(400).json({ error: 'Only rejected releases can be deleted.' });
+      return;
+    }
 
-  const candidateUrls = new Set<string>();
-  if (target.coverArtUrl) candidateUrls.add(target.coverArtUrl.trim());
-  for (const tr of target.tracks) {
-    if (tr.audioUrl) candidateUrls.add(tr.audioUrl.trim());
-  }
+    const otherReleases = db.releases.filter((r) => r.id !== target.id);
+    const sharedUrls = new Set<string>();
+    for (const rel of otherReleases) {
+      if (rel.coverArtUrl) sharedUrls.add(rel.coverArtUrl.trim());
+      for (const tr of rel.tracks) {
+        if (tr.audioUrl) sharedUrls.add(tr.audioUrl.trim());
+      }
+    }
 
-  const fileIdsToRemove = new Set<string>();
-  const r2KeysToDelete = new Set<string>();
-  const localFilesToDelete = new Set<string>();
+    const candidateUrls = new Set<string>();
+    if (target.coverArtUrl) candidateUrls.add(target.coverArtUrl.trim());
+    for (const tr of target.tracks) {
+      if (tr.audioUrl) candidateUrls.add(tr.audioUrl.trim());
+    }
 
-  for (const rawUrl of candidateUrls) {
-    if (!rawUrl || sharedUrls.has(rawUrl)) continue;
-    const apiMatch = rawUrl.match(/\/api\/files\/([^/?#]+)/);
-    if (apiMatch && apiMatch[1]) {
-      const fileId = apiMatch[1];
-      const meta = db.files.find((f) => f.id === fileId);
-      if (meta) {
-        fileIdsToRemove.add(meta.id);
-        if (meta.provider === 'r2') {
-          r2KeysToDelete.add(meta.diskName);
-        } else {
-          localFilesToDelete.add(meta.diskName);
+    const fileIdsToRemove = new Set<string>();
+    const r2KeysToDelete = new Set<string>();
+    const localFilesToDelete = new Set<string>();
+
+    for (const rawUrl of candidateUrls) {
+      if (!rawUrl || sharedUrls.has(rawUrl)) continue;
+      const apiMatch = rawUrl.match(/\/api\/files\/([^/?#]+)/);
+      if (apiMatch && apiMatch[1]) {
+        const fileId = apiMatch[1];
+        const meta = db.files.find((f) => f.id === fileId);
+        if (meta) {
+          fileIdsToRemove.add(meta.id);
+          if (meta.provider === 'r2') {
+            r2KeysToDelete.add(meta.diskName);
+          } else {
+            localFilesToDelete.add(meta.diskName);
+          }
+        }
+        continue;
+      }
+      const r2Key = extractR2KeyFromUrl(rawUrl);
+      if (r2Key) {
+        r2KeysToDelete.add(r2Key);
+        const matchingMeta = db.files.find((f) => f.diskName === r2Key);
+        if (matchingMeta) {
+          fileIdsToRemove.add(matchingMeta.id);
         }
       }
-      continue;
     }
-    const r2Key = extractR2KeyFromUrl(rawUrl);
-    if (r2Key) {
-      r2KeysToDelete.add(r2Key);
-      const matchingMeta = db.files.find((f) => f.diskName === r2Key);
-      if (matchingMeta) {
-        fileIdsToRemove.add(matchingMeta.id);
+
+    let deletedFilesCount = 0;
+    for (const key of r2KeysToDelete) {
+      const removed = await deleteObjectFromR2(key);
+      if (removed) deletedFilesCount += 1;
+    }
+
+    for (const diskName of localFilesToDelete) {
+      try {
+        const baseDir = path.resolve(UPLOADS_DIR);
+        const safePath = path.resolve(baseDir, path.basename(diskName));
+        if (safePath.startsWith(baseDir + path.sep) && fs.existsSync(safePath)) {
+          fs.unlinkSync(safePath);
+          deletedFilesCount += 1;
+        }
+      } catch (err) {
+        console.error('Local file delete error:', err instanceof Error ? err.message : err);
       }
     }
-  }
 
-  let deletedFilesCount = 0;
-  for (const key of r2KeysToDelete) {
-    const removed = await deleteObjectFromR2(key);
-    if (removed) deletedFilesCount += 1;
-  }
-
-  for (const diskName of localFilesToDelete) {
-    try {
-      const baseDir = path.resolve(UPLOADS_DIR);
-      const safePath = path.resolve(baseDir, path.basename(diskName));
-      if (safePath.startsWith(baseDir + path.sep) && fs.existsSync(safePath)) {
-        fs.unlinkSync(safePath);
-        deletedFilesCount += 1;
-      }
-    } catch (err) {
-      console.error('Local file delete error:', err instanceof Error ? err.message : err);
+    if (isSupabaseConfigured()) {
+      await Promise.all([
+        deleteRowFromSupabase('wavora_releases', target.id),
+        ...Array.from(fileIdsToRemove).map((fid) => deleteRowFromSupabase('wavora_files', fid)),
+      ]);
     }
-  }
 
-  db.files = db.files.filter((f) => !fileIdsToRemove.has(f.id));
-  db.releases = otherReleases;
-  writeDb(db);
+    db.files = db.files.filter((f) => !fileIdsToRemove.has(f.id));
+    db.releases = otherReleases;
+    saveLocalSnapshot(db);
 
-  await Promise.allSettled([
-    deleteRowFromSupabase('wavora_releases', target.id),
-    ...Array.from(fileIdsToRemove).map((fid) => deleteRowFromSupabase('wavora_files', fid)),
-  ]);
-
-  res.json({
-    ok: true,
-    deletedId: target.id,
-    deletedFilesCount,
-  });
-});
+    res.json({
+      ok: true,
+      deletedId: target.id,
+      deletedFilesCount,
+    });
+  }),
+);
 
 // Admin: Create pre-approved Free-tier account
 const adminCreateUserSchema = z.object({
@@ -1721,59 +1858,63 @@ const adminCreateUserSchema = z.object({
   status: z.enum(['pending', 'approved', 'rejected']).default('approved'),
 });
 
-app.post('/api/admin/users', requireAdmin, async (req, res) => {
-  const parsed = adminCreateUserSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check account fields.' });
-    return;
-  }
-  const email = parsed.data.email.trim().toLowerCase();
-  const db = readDb();
-  if (db.users.some((u) => u.email.toLowerCase() === email)) {
-    res.status(409).json({ error: 'An account with this email already exists.' });
-    return;
-  }
-  const newUser: StoredUser = {
-    id: makeId('usr'),
-    email,
-    name: parsed.data.name,
-    stageName: parsed.data.stageName,
-    role: 'artist',
-    plan: 'Free',
-    status: parsed.data.status,
-    planStartDate: parsed.data.planStartDate,
-    planEndDate: parsed.data.planEndDate,
-    authorizedCLines: [],
-    authorizedPLines: [],
-    payoutDetails: {
-      preferredMethod: 'UPI',
-      upiId: '',
-      bankName: '',
-      accountNumber: '',
-      ifscCode: '',
-      accountHolderName: parsed.data.name,
-    },
-    createdAt: new Date().toISOString(),
-    passwordHash: hashPassword(parsed.data.password),
-  };
-  db.users.unshift(newUser);
-  writeDb(db);
-
-  if (newUser.status === 'approved' || newUser.status === 'rejected') {
-    await notifyUserAccountStatusChanged(
-      {
-        id: newUser.id,
-        name: newUser.name,
-        stageName: newUser.stageName,
-        email: newUser.email,
+app.post(
+  '/api/admin/users',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = adminCreateUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check account fields.' });
+      return;
+    }
+    const email = parsed.data.email.trim().toLowerCase();
+    const db = req.freshDb ?? (await readFreshDb());
+    if (db.users.some((u) => u.email.toLowerCase() === email)) {
+      res.status(409).json({ error: 'An account with this email already exists.' });
+      return;
+    }
+    const newUser: StoredUser = {
+      id: makeId('usr'),
+      email,
+      name: parsed.data.name,
+      stageName: parsed.data.stageName,
+      role: 'artist',
+      plan: 'Free',
+      status: parsed.data.status,
+      planStartDate: parsed.data.planStartDate,
+      planEndDate: parsed.data.planEndDate,
+      authorizedCLines: [],
+      authorizedPLines: [],
+      payoutDetails: {
+        preferredMethod: 'UPI',
+        upiId: '',
+        bankName: '',
+        accountNumber: '',
+        ifscCode: '',
+        accountHolderName: parsed.data.name,
       },
-      newUser.status,
-      { preApproved: newUser.status === 'approved' },
-    );
-  }
+      createdAt: new Date().toISOString(),
+      passwordHash: hashPassword(parsed.data.password),
+    };
+    db.users.unshift(newUser);
+    await commitDb(db, ['users']);
 
-  res.status(201).json({ user: sanitizeUser(newUser) });
-});
+    if (newUser.status === 'approved' || newUser.status === 'rejected') {
+      await notifyUserAccountStatusChanged(
+        {
+          id: newUser.id,
+          name: newUser.name,
+          stageName: newUser.stageName,
+          email: newUser.email,
+        },
+        newUser.status,
+        { preApproved: newUser.status === 'approved' },
+      );
+    }
+
+    res.status(201).json({ user: sanitizeUser(newUser) });
+  }),
+);
 
 // Admin: Update member access / dates / C&P lines / password reset
 const adminUpdateUserSchema = z.object({
@@ -1787,341 +1928,384 @@ const adminUpdateUserSchema = z.object({
   newPassword: z.string().min(6).max(128).optional(),
 });
 
-app.patch('/api/admin/users/:id', requireAdmin, async (req, res) => {
-  const parsed = adminUpdateUserSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid member update.' });
-    return;
-  }
-  const db = readDb();
-  const idx = db.users.findIndex((u) => u.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Member not found.' });
-    return;
-  }
-  const u = db.users[idx];
-  const previousStatus = u.status;
-  if (parsed.data.name !== undefined) u.name = parsed.data.name;
-  if (parsed.data.stageName !== undefined) u.stageName = parsed.data.stageName;
-  if (parsed.data.status !== undefined) u.status = parsed.data.status;
-  if (parsed.data.planStartDate !== undefined) u.planStartDate = parsed.data.planStartDate;
-  if (parsed.data.planEndDate !== undefined) u.planEndDate = parsed.data.planEndDate;
-  if (parsed.data.authorizedCLines !== undefined) u.authorizedCLines = parsed.data.authorizedCLines;
-  if (parsed.data.authorizedPLines !== undefined) u.authorizedPLines = parsed.data.authorizedPLines;
-  if (parsed.data.newPassword) u.passwordHash = hashPassword(parsed.data.newPassword);
-  u.plan = 'Free';
-  writeDb(db);
-
-  if (
-    parsed.data.status !== undefined &&
-    parsed.data.status !== previousStatus &&
-    (parsed.data.status === 'approved' || parsed.data.status === 'rejected')
-  ) {
-    await notifyUserAccountStatusChanged(
-      { id: u.id, name: u.name, stageName: u.stageName, email: u.email },
-      parsed.data.status,
-    );
-  }
-
-  res.json({ user: sanitizeUser(u) });
-});
-
-// Admin: Permanently remove a non-admin user and their associated records/files from database & cloud storage
-app.delete('/api/admin/users/:id', requireAdmin, async (req: AuthedRequest, res: Response) => {
-  const db = readDb();
-  const idx = db.users.findIndex((u) => u.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Member not found.' });
-    return;
-  }
-  const target = db.users[idx];
-  if (target.id === req.currentUser?.id) {
-    res.status(400).json({ error: 'You cannot delete your own admin account.' });
-    return;
-  }
-  if (target.role === 'admin') {
-    res.status(400).json({ error: 'Admin accounts cannot be removed here.' });
-    return;
-  }
-
-  const userReleases = db.releases.filter((r) => r.userId === target.id);
-  const remainingReleases = db.releases.filter((r) => r.userId !== target.id);
-  const userLabelsToRemove = db.labels.filter((l) => l.userId === target.id && !l.isGlobal);
-
-  // Collect URLs still referenced by remaining releases so we never delete shared assets
-  const sharedUrls = new Set<string>();
-  for (const rel of remainingReleases) {
-    if (rel.coverArtUrl) sharedUrls.add(rel.coverArtUrl.trim());
-    for (const tr of rel.tracks) {
-      if (tr.audioUrl) sharedUrls.add(tr.audioUrl.trim());
-    }
-  }
-
-  const fileIdsToRemove = new Set<string>();
-  const r2KeysToDelete = new Set<string>();
-  const localFilesToDelete = new Set<string>();
-
-  const candidateUrls = new Set<string>();
-  for (const rel of userReleases) {
-    if (rel.coverArtUrl) candidateUrls.add(rel.coverArtUrl.trim());
-    for (const tr of rel.tracks) {
-      if (tr.audioUrl) candidateUrls.add(tr.audioUrl.trim());
-    }
-  }
-
-  for (const rawUrl of candidateUrls) {
-    if (!rawUrl || sharedUrls.has(rawUrl)) continue;
-    const apiMatch = rawUrl.match(/\/api\/files\/([^/?#]+)/);
-    if (apiMatch && apiMatch[1]) {
-      const meta = db.files.find((f) => f.id === apiMatch[1]);
-      if (meta) {
-        fileIdsToRemove.add(meta.id);
-        if (meta.provider === 'r2') r2KeysToDelete.add(meta.diskName);
-        else localFilesToDelete.add(meta.diskName);
-      }
-      continue;
-    }
-    const r2Key = extractR2KeyFromUrl(rawUrl);
-    if (r2Key) {
-      r2KeysToDelete.add(r2Key);
-      const matchingMeta = db.files.find((f) => f.diskName === r2Key);
-      if (matchingMeta) fileIdsToRemove.add(matchingMeta.id);
-    }
-  }
-
-  // Also clean up any unreferenced files uploaded directly by this user
-  const sharedFileIds = new Set<string>();
-  for (const url of sharedUrls) {
-    const apiMatch = url.match(/\/api\/files\/([^/?#]+)/);
-    if (apiMatch && apiMatch[1]) sharedFileIds.add(apiMatch[1]);
-    const r2Key = extractR2KeyFromUrl(url);
-    if (r2Key) {
-      const m = db.files.find((f) => f.diskName === r2Key);
-      if (m) sharedFileIds.add(m.id);
-    }
-  }
-  for (const f of db.files) {
-    if (f.uploadedBy === target.id && !sharedFileIds.has(f.id)) {
-      fileIdsToRemove.add(f.id);
-      if (f.provider === 'r2') r2KeysToDelete.add(f.diskName);
-      else localFilesToDelete.add(f.diskName);
-    }
-  }
-
-  let deletedFilesCount = 0;
-  for (const key of r2KeysToDelete) {
-    const removed = await deleteObjectFromR2(key);
-    if (removed) deletedFilesCount += 1;
-  }
-
-  for (const diskName of localFilesToDelete) {
-    try {
-      const baseDir = path.resolve(UPLOADS_DIR);
-      const safePath = path.resolve(baseDir, path.basename(diskName));
-      if (safePath.startsWith(baseDir + path.sep) && fs.existsSync(safePath)) {
-        fs.unlinkSync(safePath);
-        deletedFilesCount += 1;
-      }
-    } catch (err) {
-      console.error('Local file delete error:', err instanceof Error ? err.message : err);
-    }
-  }
-
-  db.users = db.users.filter((u) => u.id !== target.id);
-  db.releases = remainingReleases;
-  db.artists = db.artists.filter((a) => a.userId !== target.id);
-  db.statements = db.statements.filter((s) => s.userId !== target.id);
-  db.payouts = db.payouts.filter((p) => p.userId !== target.id);
-  db.tickets = db.tickets.filter((t) => t.userId !== target.id);
-  db.oacRequests = db.oacRequests.filter((o) => o.userId !== target.id);
-  db.broadcasts = db.broadcasts.filter((b) => b.targetUserId !== target.id);
-  const labelIdsToRemove = new Set(userLabelsToRemove.map((l) => l.id));
-  db.labels = db.labels.filter((l) => !labelIdsToRemove.has(l.id));
-  db.files = db.files.filter((f) => !fileIdsToRemove.has(f.id));
-  writeDb(db);
-
-  await Promise.allSettled([
-    deleteRowFromSupabase('wavora_users', target.id),
-    deleteRowsByColumnFromSupabase('wavora_releases', 'user_id', target.id),
-    deleteRowsByColumnFromSupabase('wavora_artists', 'user_id', target.id),
-    deleteRowsByColumnFromSupabase('wavora_statements', 'user_id', target.id),
-    deleteRowsByColumnFromSupabase('wavora_payouts', 'user_id', target.id),
-    deleteRowsByColumnFromSupabase('wavora_tickets', 'user_id', target.id),
-    deleteRowsByColumnFromSupabase('wavora_oac_requests', 'user_id', target.id),
-    deleteRowsByColumnFromSupabase('wavora_broadcasts', 'target_user_id', target.id),
-    ...Array.from(labelIdsToRemove).map((lid) => deleteRowFromSupabase('wavora_labels', lid)),
-    ...Array.from(fileIdsToRemove).map((fid) => deleteRowFromSupabase('wavora_files', fid)),
-  ]);
-
-  res.json({
-    ok: true,
-    deletedUserId: target.id,
-    deletedReleasesCount: userReleases.length,
-    deletedFilesCount,
-  });
-});
-
-// Admin: OAC decision
-app.patch('/api/admin/oac/:id', requireAdmin, (req, res) => {
-  const parsed = z
-    .object({
-      status: z.enum(['Pending', 'Approved', 'Rejected']),
-      adminNote: z.string().max(1000).default(''),
-    })
-    .safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid OAC update.' });
-    return;
-  }
-  const db = readDb();
-  const idx = db.oacRequests.findIndex((o) => o.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'OAC request not found.' });
-    return;
-  }
-  db.oacRequests[idx].status = parsed.data.status;
-  db.oacRequests[idx].adminNote = parsed.data.adminNote;
-  db.oacRequests[idx].updatedAt = new Date().toISOString();
-  writeDb(db);
-  res.json({ oacRequest: db.oacRequests[idx] });
-});
-
-// Admin: Support Ticket reply
-app.patch('/api/admin/tickets/:id', requireAdmin, (req, res) => {
-  const parsed = z
-    .object({
-      status: z.enum(['Pending', 'Resolved']),
-      adminReply: z.string().max(3000),
-    })
-    .safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid ticket update.' });
-    return;
-  }
-  const db = readDb();
-  const idx = db.tickets.findIndex((t) => t.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Ticket not found.' });
-    return;
-  }
-  db.tickets[idx].status = parsed.data.status;
-  db.tickets[idx].adminReply = parsed.data.adminReply;
-  db.tickets[idx].updatedAt = new Date().toISOString();
-  writeDb(db);
-  res.json({ ticket: db.tickets[idx] });
-});
-
-// Admin: Payout decision
-app.patch('/api/admin/payouts/:id', requireAdmin, (req, res) => {
-  const parsed = z
-    .object({
-      status: z.enum(['Pending', 'Approved', 'Rejected']),
-      adminRemark: z.string().max(600).default(''),
-      transactionId: z.string().max(120).default(''),
-    })
-    .safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid payout update.' });
-    return;
-  }
-  const db = readDb();
-  const idx = db.payouts.findIndex((p) => p.id === req.params.id);
-  if (idx === -1) {
-    res.status(404).json({ error: 'Payout request not found.' });
-    return;
-  }
-  db.payouts[idx].status = parsed.data.status;
-  db.payouts[idx].adminRemark = parsed.data.adminRemark;
-  db.payouts[idx].transactionId = parsed.data.transactionId;
-  db.payouts[idx].updatedAt = new Date().toISOString();
-  writeDb(db);
-  res.json({ payout: db.payouts[idx] });
-});
-
-// Admin: Post Royalty Statement
-app.post('/api/admin/statements', requireAdmin, (req, res) => {
-  const parsed = z
-    .object({
-      userId: z.string().min(1),
-      releaseId: z.string().default(''),
-      releaseName: z.string().trim().min(1).max(200),
-      month: z.string().trim().min(4).max(20),
-      currency: z.enum(['INR', 'USD']),
-      amount: z.number().nonnegative().max(100000000),
-      note: z.string().trim().max(400).default(''),
-    })
-    .safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check royalty entry fields.' });
-    return;
-  }
-  const db = readDb();
-  const record: RoyaltyStatement = {
-    id: makeId('stmt'),
-    userId: parsed.data.userId,
-    releaseId: parsed.data.releaseId,
-    releaseName: parsed.data.releaseName,
-    month: parsed.data.month,
-    currency: parsed.data.currency,
-    amount: Number(parsed.data.amount.toFixed(2)),
-    note: parsed.data.note,
-    createdAt: new Date().toISOString(),
-  };
-  db.statements.unshift(record);
-  writeDb(db);
-  res.status(201).json({ statement: record });
-});
-
-// Admin: Broadcasts
-app.post('/api/admin/broadcasts', requireAdmin, (req: AuthedRequest, res: Response) => {
-  const parsed = z
-    .object({
-      title: z.string().trim().min(2, 'Enter a headline.').max(140),
-      message: z.string().trim().min(4, 'Enter the announcement text.').max(1500),
-      severity: z.enum(['Info', 'Success', 'Warning', 'Critical']),
-      targetUserId: z.string().nullable(),
-    })
-    .safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check broadcast fields.' });
-    return;
-  }
-  const db = readDb();
-  let targetName = 'Everyone';
-  if (parsed.data.targetUserId) {
-    const found = db.users.find((u) => u.id === parsed.data.targetUserId);
-    if (!found) {
-      res.status(404).json({ error: 'Selected artist was not found.' });
+app.patch(
+  '/api/admin/users/:id',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = adminUpdateUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid member update.' });
       return;
     }
-    targetName = found.stageName;
-  }
-  const record: BroadcastMessage = {
-    id: makeId('brd'),
-    title: parsed.data.title,
-    message: parsed.data.message,
-    severity: parsed.data.severity,
-    targetUserId: parsed.data.targetUserId,
-    targetName,
-    createdBy: req.currentUser!.name,
-    createdAt: new Date().toISOString(),
-  };
-  db.broadcasts.unshift(record);
-  writeDb(db);
-  res.status(201).json({ broadcast: record });
+    const db = req.freshDb ?? (await readFreshDb());
+    const idx = db.users.findIndex((u) => u.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Member not found.' });
+      return;
+    }
+    const u = db.users[idx];
+    const previousStatus = u.status;
+    if (parsed.data.name !== undefined) u.name = parsed.data.name;
+    if (parsed.data.stageName !== undefined) u.stageName = parsed.data.stageName;
+    if (parsed.data.status !== undefined) u.status = parsed.data.status;
+    if (parsed.data.planStartDate !== undefined) u.planStartDate = parsed.data.planStartDate;
+    if (parsed.data.planEndDate !== undefined) u.planEndDate = parsed.data.planEndDate;
+    if (parsed.data.authorizedCLines !== undefined) u.authorizedCLines = parsed.data.authorizedCLines;
+    if (parsed.data.authorizedPLines !== undefined) u.authorizedPLines = parsed.data.authorizedPLines;
+    if (parsed.data.newPassword) u.passwordHash = hashPassword(parsed.data.newPassword);
+    u.plan = 'Free';
+    await commitDb(db, ['users']);
+
+    if (
+      parsed.data.status !== undefined &&
+      parsed.data.status !== previousStatus &&
+      (parsed.data.status === 'approved' || parsed.data.status === 'rejected')
+    ) {
+      await notifyUserAccountStatusChanged(
+        { id: u.id, name: u.name, stageName: u.stageName, email: u.email },
+        parsed.data.status,
+      );
+    }
+
+    res.json({ user: sanitizeUser(u) });
+  }),
+);
+
+// Admin: Permanently remove a non-admin user and their associated records/files from database & cloud storage
+app.delete(
+  '/api/admin/users/:id',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const db = req.freshDb ?? (await readFreshDb());
+    const idx = db.users.findIndex((u) => u.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Member not found.' });
+      return;
+    }
+    const target = db.users[idx];
+    if (target.id === req.currentUser?.id) {
+      res.status(400).json({ error: 'You cannot delete your own admin account.' });
+      return;
+    }
+    if (target.role === 'admin') {
+      res.status(400).json({ error: 'Admin accounts cannot be removed here.' });
+      return;
+    }
+
+    const userReleases = db.releases.filter((r) => r.userId === target.id);
+    const remainingReleases = db.releases.filter((r) => r.userId !== target.id);
+    const userLabelsToRemove = db.labels.filter((l) => l.userId === target.id && !l.isGlobal);
+
+    // Collect URLs still referenced by remaining releases so we never delete shared assets
+    const sharedUrls = new Set<string>();
+    for (const rel of remainingReleases) {
+      if (rel.coverArtUrl) sharedUrls.add(rel.coverArtUrl.trim());
+      for (const tr of rel.tracks) {
+        if (tr.audioUrl) sharedUrls.add(tr.audioUrl.trim());
+      }
+    }
+
+    const fileIdsToRemove = new Set<string>();
+    const r2KeysToDelete = new Set<string>();
+    const localFilesToDelete = new Set<string>();
+
+    const candidateUrls = new Set<string>();
+    for (const rel of userReleases) {
+      if (rel.coverArtUrl) candidateUrls.add(rel.coverArtUrl.trim());
+      for (const tr of rel.tracks) {
+        if (tr.audioUrl) candidateUrls.add(tr.audioUrl.trim());
+      }
+    }
+
+    for (const rawUrl of candidateUrls) {
+      if (!rawUrl || sharedUrls.has(rawUrl)) continue;
+      const apiMatch = rawUrl.match(/\/api\/files\/([^/?#]+)/);
+      if (apiMatch && apiMatch[1]) {
+        const meta = db.files.find((f) => f.id === apiMatch[1]);
+        if (meta) {
+          fileIdsToRemove.add(meta.id);
+          if (meta.provider === 'r2') r2KeysToDelete.add(meta.diskName);
+          else localFilesToDelete.add(meta.diskName);
+        }
+        continue;
+      }
+      const r2Key = extractR2KeyFromUrl(rawUrl);
+      if (r2Key) {
+        r2KeysToDelete.add(r2Key);
+        const matchingMeta = db.files.find((f) => f.diskName === r2Key);
+        if (matchingMeta) fileIdsToRemove.add(matchingMeta.id);
+      }
+    }
+
+    // Also clean up any unreferenced files uploaded directly by this user
+    const sharedFileIds = new Set<string>();
+    for (const url of sharedUrls) {
+      const apiMatch = url.match(/\/api\/files\/([^/?#]+)/);
+      if (apiMatch && apiMatch[1]) sharedFileIds.add(apiMatch[1]);
+      const r2Key = extractR2KeyFromUrl(url);
+      if (r2Key) {
+        const m = db.files.find((f) => f.diskName === r2Key);
+        if (m) sharedFileIds.add(m.id);
+      }
+    }
+    for (const f of db.files) {
+      if (f.uploadedBy === target.id && !sharedFileIds.has(f.id)) {
+        fileIdsToRemove.add(f.id);
+        if (f.provider === 'r2') r2KeysToDelete.add(f.diskName);
+        else localFilesToDelete.add(f.diskName);
+      }
+    }
+
+    let deletedFilesCount = 0;
+    for (const key of r2KeysToDelete) {
+      const removed = await deleteObjectFromR2(key);
+      if (removed) deletedFilesCount += 1;
+    }
+
+    for (const diskName of localFilesToDelete) {
+      try {
+        const baseDir = path.resolve(UPLOADS_DIR);
+        const safePath = path.resolve(baseDir, path.basename(diskName));
+        if (safePath.startsWith(baseDir + path.sep) && fs.existsSync(safePath)) {
+          fs.unlinkSync(safePath);
+          deletedFilesCount += 1;
+        }
+      } catch (err) {
+        console.error('Local file delete error:', err instanceof Error ? err.message : err);
+      }
+    }
+
+    const labelIdsToRemove = new Set(userLabelsToRemove.map((l) => l.id));
+
+    if (isSupabaseConfigured()) {
+      await Promise.all([
+        deleteRowFromSupabase('wavora_users', target.id),
+        deleteRowsByColumnFromSupabase('wavora_releases', 'user_id', target.id),
+        deleteRowsByColumnFromSupabase('wavora_artists', 'user_id', target.id),
+        deleteRowsByColumnFromSupabase('wavora_statements', 'user_id', target.id),
+        deleteRowsByColumnFromSupabase('wavora_payouts', 'user_id', target.id),
+        deleteRowsByColumnFromSupabase('wavora_tickets', 'user_id', target.id),
+        deleteRowsByColumnFromSupabase('wavora_oac_requests', 'user_id', target.id),
+        deleteRowsByColumnFromSupabase('wavora_broadcasts', 'target_user_id', target.id),
+        ...Array.from(labelIdsToRemove).map((lid) => deleteRowFromSupabase('wavora_labels', lid)),
+        ...Array.from(fileIdsToRemove).map((fid) => deleteRowFromSupabase('wavora_files', fid)),
+      ]);
+    }
+
+    db.users = db.users.filter((u) => u.id !== target.id);
+    db.releases = remainingReleases;
+    db.artists = db.artists.filter((a) => a.userId !== target.id);
+    db.statements = db.statements.filter((s) => s.userId !== target.id);
+    db.payouts = db.payouts.filter((p) => p.userId !== target.id);
+    db.tickets = db.tickets.filter((t) => t.userId !== target.id);
+    db.oacRequests = db.oacRequests.filter((o) => o.userId !== target.id);
+    db.broadcasts = db.broadcasts.filter((b) => b.targetUserId !== target.id);
+    db.labels = db.labels.filter((l) => !labelIdsToRemove.has(l.id));
+    db.files = db.files.filter((f) => !fileIdsToRemove.has(f.id));
+    saveLocalSnapshot(db);
+
+    res.json({
+      ok: true,
+      deletedUserId: target.id,
+      deletedReleasesCount: userReleases.length,
+      deletedFilesCount,
+    });
+  }),
+);
+
+// Admin: OAC decision
+app.patch(
+  '/api/admin/oac/:id',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = z
+      .object({
+        status: z.enum(['Pending', 'Approved', 'Rejected']),
+        adminNote: z.string().max(1000).default(''),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid OAC update.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const idx = db.oacRequests.findIndex((o) => o.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'OAC request not found.' });
+      return;
+    }
+    db.oacRequests[idx].status = parsed.data.status;
+    db.oacRequests[idx].adminNote = parsed.data.adminNote;
+    db.oacRequests[idx].updatedAt = new Date().toISOString();
+    await commitDb(db, ['oacRequests']);
+    res.json({ oacRequest: db.oacRequests[idx] });
+  }),
+);
+
+// Admin: Support Ticket reply
+app.patch(
+  '/api/admin/tickets/:id',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = z
+      .object({
+        status: z.enum(['Pending', 'Resolved']),
+        adminReply: z.string().max(3000),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid ticket update.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const idx = db.tickets.findIndex((t) => t.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Ticket not found.' });
+      return;
+    }
+    db.tickets[idx].status = parsed.data.status;
+    db.tickets[idx].adminReply = parsed.data.adminReply;
+    db.tickets[idx].updatedAt = new Date().toISOString();
+    await commitDb(db, ['tickets']);
+    res.json({ ticket: db.tickets[idx] });
+  }),
+);
+
+// Admin: Payout decision
+app.patch(
+  '/api/admin/payouts/:id',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = z
+      .object({
+        status: z.enum(['Pending', 'Approved', 'Rejected']),
+        adminRemark: z.string().max(600).default(''),
+        transactionId: z.string().max(120).default(''),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid payout update.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const idx = db.payouts.findIndex((p) => p.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Payout request not found.' });
+      return;
+    }
+    db.payouts[idx].status = parsed.data.status;
+    db.payouts[idx].adminRemark = parsed.data.adminRemark;
+    db.payouts[idx].transactionId = parsed.data.transactionId;
+    db.payouts[idx].updatedAt = new Date().toISOString();
+    await commitDb(db, ['payouts']);
+    res.json({ payout: db.payouts[idx] });
+  }),
+);
+
+// Admin: Post Royalty Statement
+app.post(
+  '/api/admin/statements',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = z
+      .object({
+        userId: z.string().min(1),
+        releaseId: z.string().default(''),
+        releaseName: z.string().trim().min(1).max(200),
+        month: z.string().trim().min(4).max(20),
+        currency: z.enum(['INR', 'USD']),
+        amount: z.number().nonnegative().max(100000000),
+        note: z.string().trim().max(400).default(''),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check royalty entry fields.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const record: RoyaltyStatement = {
+      id: makeId('stmt'),
+      userId: parsed.data.userId,
+      releaseId: parsed.data.releaseId,
+      releaseName: parsed.data.releaseName,
+      month: parsed.data.month,
+      currency: parsed.data.currency,
+      amount: Number(parsed.data.amount.toFixed(2)),
+      note: parsed.data.note,
+      createdAt: new Date().toISOString(),
+    };
+    db.statements.unshift(record);
+    await commitDb(db, ['statements']);
+    res.status(201).json({ statement: record });
+  }),
+);
+
+// Admin: Broadcasts
+app.post(
+  '/api/admin/broadcasts',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = z
+      .object({
+        title: z.string().trim().min(2, 'Enter a headline.').max(140),
+        message: z.string().trim().min(4, 'Enter the announcement text.').max(1500),
+        severity: z.enum(['Info', 'Success', 'Warning', 'Critical']),
+        targetUserId: z.string().nullable(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check broadcast fields.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    let targetName = 'Everyone';
+    if (parsed.data.targetUserId) {
+      const found = db.users.find((u) => u.id === parsed.data.targetUserId);
+      if (!found) {
+        res.status(404).json({ error: 'Selected artist was not found.' });
+        return;
+      }
+      targetName = found.stageName;
+    }
+    const record: BroadcastMessage = {
+      id: makeId('brd'),
+      title: parsed.data.title,
+      message: parsed.data.message,
+      severity: parsed.data.severity,
+      targetUserId: parsed.data.targetUserId,
+      targetName,
+      createdBy: req.currentUser!.name,
+      createdAt: new Date().toISOString(),
+    };
+    db.broadcasts.unshift(record);
+    await commitDb(db, ['broadcasts']);
+    res.status(201).json({ broadcast: record });
+  }),
+);
+
+app.delete(
+  '/api/admin/broadcasts/:id',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const db = req.freshDb ?? (await readFreshDb());
+    if (isSupabaseConfigured()) {
+      await deleteRowFromSupabase('wavora_broadcasts', req.params.id);
+    }
+    db.broadcasts = db.broadcasts.filter((b) => b.id !== req.params.id);
+    saveLocalSnapshot(db);
+    res.json({ ok: true });
+  }),
+);
+
+// Async API error handler (prevents dropped requests or opaque hangs if DB sync fails)
+app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const message = err instanceof Error ? err.message : 'Database connectivity error. Please retry.';
+  console.error('API error:', message);
+  if (res.headersSent) return;
+  res.status(503).json({ error: message });
 });
 
-app.delete('/api/admin/broadcasts/:id', requireAdmin, (req, res) => {
-  const db = readDb();
-  db.broadcasts = db.broadcasts.filter((b) => b.id !== req.params.id);
-  writeDb(db);
-  if (isSupabaseConfigured()) {
-    void deleteRowFromSupabase('wavora_broadcasts', req.params.id);
-  }
-  res.json({ ok: true });
-});
-
-function ensureAdminAccount() {
+async function ensureAdminAccount() {
   const adminEmail = (process.env.ADMIN_EMAIL || 'admin@g.g').trim().toLowerCase();
   const adminPassword = process.env.ADMIN_PASSWORD || '232323';
   const db = readDb();
@@ -2173,7 +2357,7 @@ function ensureAdminAccount() {
   // Always guarantee global Damn Studios label exists
   if (!db.labels.some((l) => l.name.toLowerCase() === 'damn studios')) {
     db.labels.unshift({
-      id: 'lbl_damn_studios',
+      id: 'lbl_global_damn_studios',
       userId: null,
       name: 'Damn Studios',
       ownerName: 'WAVORA LIVE Global',
@@ -2184,7 +2368,9 @@ function ensureAdminAccount() {
   }
 
   if (changed) {
-    writeDb(db);
+    await commitDb(db, ['users', 'labels']).catch((err) => {
+      console.error('Admin bootstrap commit failed:', err instanceof Error ? err.message : err);
+    });
   }
 }
 
@@ -2211,7 +2397,7 @@ export function ensureServerReady(): Promise<void> {
           );
         }
       }
-      ensureAdminAccount();
+      await ensureAdminAccount();
     })();
   }
   return readyPromise;

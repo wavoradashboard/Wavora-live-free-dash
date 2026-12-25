@@ -46,7 +46,12 @@ export function CatalogueView({
     });
   }, [releases, query, statusFilter]);
 
-  if (deliveryRelease) {
+  const activeDeliveryRelease = useMemo(() => {
+    if (!deliveryRelease) return null;
+    return releases.find((r) => r.id === deliveryRelease.id) ?? deliveryRelease;
+  }, [deliveryRelease, releases]);
+
+  if (activeDeliveryRelease) {
     return (
       <div className="space-y-4">
         <button
@@ -58,7 +63,7 @@ export function CatalogueView({
           <span>Back to Music Catalogue</span>
         </button>
         <ReleaseSuccessView
-          release={deliveryRelease}
+          release={activeDeliveryRelease}
           user={user}
           onSubmitAnother={() => {
             setDeliveryRelease(null);

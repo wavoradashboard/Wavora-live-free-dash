@@ -47,10 +47,46 @@ export function getSupabase(): SupabaseClient | null {
   if (!supabaseClient || supabaseInitKey !== sig) {
     supabaseClient = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        fetch: (input, init) => fetch(input, { ...init, cache: 'no-store' }),
+      },
     });
     supabaseInitKey = sig;
   }
   return supabaseClient;
+}
+
+export async function pingSupabase(): Promise<{
+  configured: boolean;
+  connected: boolean;
+  latencyMs?: number;
+  error?: string;
+}> {
+  if (!isSupabaseConfigured()) {
+    return { configured: false, connected: false };
+  }
+  const sb = getSupabase();
+  if (!sb) {
+    return { configured: false, connected: false };
+  }
+  const started = Date.now();
+  try {
+    const { error } = await sb
+      .from('wavora_users')
+      .select('id', { count: 'exact', head: true });
+    const latencyMs = Date.now() - started;
+    if (error) {
+      return { configured: true, connected: false, latencyMs, error: error.message };
+    }
+    return { configured: true, connected: true, latencyMs };
+  } catch (err) {
+    return {
+      configured: true,
+      connected: false,
+      latencyMs: Date.now() - started,
+      error: err instanceof Error ? err.message : 'Supabase ping failed',
+    };
+  }
 }
 
 export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> {
@@ -70,15 +106,15 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     filesRes,
   ] = await Promise.all([
     sb.from('wavora_users').select('*').order('created_at', { ascending: false }),
-    sb.from('wavora_labels').select('*'),
-    sb.from('wavora_artists').select('*'),
-    sb.from('wavora_releases').select('*'),
-    sb.from('wavora_statements').select('*'),
-    sb.from('wavora_payouts').select('*'),
-    sb.from('wavora_tickets').select('*'),
-    sb.from('wavora_oac_requests').select('*'),
-    sb.from('wavora_broadcasts').select('*'),
-    sb.from('wavora_files').select('*'),
+    sb.from('wavora_labels').select('*').order('created_at', { ascending: false }),
+    sb.from('wavora_artists').select('*').order('created_at', { ascending: false }),
+    sb.from('wavora_releases').select('*').order('submitted_at', { ascending: false }),
+    sb.from('wavora_statements').select('*').order('created_at', { ascending: false }),
+    sb.from('wavora_payouts').select('*').order('created_at', { ascending: false }),
+    sb.from('wavora_tickets').select('*').order('created_at', { ascending: false }),
+    sb.from('wavora_oac_requests').select('*').order('created_at', { ascending: false }),
+    sb.from('wavora_broadcasts').select('*').order('created_at', { ascending: false }),
+    sb.from('wavora_files').select('*').order('created_at', { ascending: false }),
   ]);
 
   const firstError =
@@ -289,182 +325,225 @@ export async function upsertUserToSupabase(u: StoredUser): Promise<void> {
   }
 }
 
-export async function pushDatabaseToSupabase(db: DatabaseState): Promise<void> {
+export type DbCollectionKey =
+  | 'users'
+  | 'labels'
+  | 'artists'
+  | 'releases'
+  | 'statements'
+  | 'payouts'
+  | 'tickets'
+  | 'oacRequests'
+  | 'broadcasts'
+  | 'files';
+
+function toSupabaseLabelRow(l: LabelRecord) {
+  return {
+    id: l.id,
+    user_id: l.userId,
+    name: l.name,
+    owner_name: l.ownerName,
+    is_global: l.isGlobal,
+    created_at: l.createdAt,
+  };
+}
+
+function toSupabaseArtistRow(a: ArtistProfile) {
+  return {
+    id: a.id,
+    user_id: a.userId,
+    name: a.name,
+    spotify_url: a.spotifyUrl,
+    apple_music_url: a.appleMusicUrl,
+    instagram_url: a.instagramUrl,
+    default_c_line: a.defaultCLine,
+    default_p_line: a.defaultPLine,
+    created_at: a.createdAt,
+  };
+}
+
+function toSupabaseReleaseRow(r: ReleaseRecord) {
+  return {
+    id: r.id,
+    user_id: r.userId,
+    artist_email: r.artistEmail,
+    release_name: r.releaseName,
+    release_type: r.releaseType,
+    main_artist: r.mainArtist,
+    featured_artists: r.featuredArtists,
+    other_artists: r.otherArtists,
+    language: r.language,
+    content_type: r.contentType,
+    primary_genre: r.primaryGenre,
+    sub_genre: r.subGenre,
+    label_name: r.labelName,
+    upc: r.upc,
+    content_id: r.contentId,
+    c_line: r.cLine,
+    p_line: r.pLine,
+    release_date: r.releaseDate,
+    cover_art_url: r.coverArtUrl,
+    pitching_note: r.pitchingNote,
+    tracks: Array.isArray(r.tracks) ? r.tracks : [],
+    status: r.status,
+    reviewer_feedback: r.reviewerFeedback,
+    submitted_at: r.submittedAt,
+    updated_at: r.updatedAt,
+  };
+}
+
+function toSupabaseStatementRow(s: RoyaltyStatement) {
+  return {
+    id: s.id,
+    user_id: s.userId,
+    release_id: s.releaseId,
+    release_name: s.releaseName,
+    month: s.month,
+    currency: s.currency,
+    amount: s.amount,
+    note: s.note,
+    created_at: s.createdAt,
+  };
+}
+
+function toSupabasePayoutRow(p: PayoutRequest) {
+  return {
+    id: p.id,
+    user_id: p.userId,
+    artist_name: p.artistName,
+    artist_email: p.artistEmail,
+    method: p.method,
+    currency: p.currency,
+    amount: p.amount,
+    details: p.details,
+    status: p.status,
+    admin_remark: p.adminRemark,
+    transaction_id: p.transactionId,
+    created_at: p.createdAt,
+    updated_at: p.updatedAt,
+  };
+}
+
+function toSupabaseTicketRow(t: SupportTicket) {
+  return {
+    id: t.id,
+    user_id: t.userId,
+    artist_name: t.artistName,
+    artist_email: t.artistEmail,
+    subject: t.subject,
+    category: t.category,
+    message: t.message,
+    status: t.status,
+    admin_reply: t.adminReply,
+    created_at: t.createdAt,
+    updated_at: t.updatedAt,
+  };
+}
+
+function toSupabaseOacRow(o: OACRequest) {
+  return {
+    id: o.id,
+    user_id: o.userId,
+    artist_name: o.artistName,
+    legal_name: o.legalName,
+    spotify_url: o.spotifyUrl,
+    youtube_url: o.youtubeUrl,
+    status: o.status,
+    admin_note: o.adminNote,
+    created_at: o.createdAt,
+    updated_at: o.updatedAt,
+  };
+}
+
+function toSupabaseBroadcastRow(b: BroadcastMessage) {
+  return {
+    id: b.id,
+    title: b.title,
+    message: b.message,
+    severity: b.severity,
+    target_user_id: b.targetUserId,
+    target_name: b.targetName,
+    created_by: b.createdBy,
+    created_at: b.createdAt,
+  };
+}
+
+function toSupabaseFileRow(f: StoredFileMeta) {
+  return {
+    id: f.id,
+    original_name: f.originalName,
+    mime_type: f.mimeType,
+    storage_key: f.diskName,
+    storage_provider: f.provider || 'local',
+    size: f.size,
+    uploaded_by: f.uploadedBy,
+    created_at: f.createdAt,
+  };
+}
+
+async function upsertTableRows(
+  sb: SupabaseClient,
+  table: string,
+  rows: Record<string, unknown>[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  const { error } = await sb.from(table).upsert(rows, { onConflict: 'id' });
+  if (error) {
+    throw new Error(`Supabase upsert ${table} error: ${error.message}`);
+  }
+}
+
+export async function pushDatabaseToSupabase(
+  db: DatabaseState,
+  tables?: DbCollectionKey[],
+): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
+  const includeAll = !tables || tables.length === 0;
+  const want = (k: DbCollectionKey) => includeAll || tables!.includes(k);
 
-  if (db.users.length > 0) {
-    const { error } = await sb.from('wavora_users').upsert(db.users.map(toSupabaseUserRow));
-    if (error) console.error('Supabase upsert wavora_users error:', error.message);
+  const tasks: Promise<void>[] = [];
+  if (want('users')) {
+    tasks.push(upsertTableRows(sb, 'wavora_users', db.users.map(toSupabaseUserRow)));
+  }
+  if (want('labels')) {
+    tasks.push(upsertTableRows(sb, 'wavora_labels', db.labels.map(toSupabaseLabelRow)));
+  }
+  if (want('artists')) {
+    tasks.push(upsertTableRows(sb, 'wavora_artists', db.artists.map(toSupabaseArtistRow)));
+  }
+  if (want('releases')) {
+    tasks.push(upsertTableRows(sb, 'wavora_releases', db.releases.map(toSupabaseReleaseRow)));
+  }
+  if (want('statements')) {
+    tasks.push(upsertTableRows(sb, 'wavora_statements', db.statements.map(toSupabaseStatementRow)));
+  }
+  if (want('payouts')) {
+    tasks.push(upsertTableRows(sb, 'wavora_payouts', db.payouts.map(toSupabasePayoutRow)));
+  }
+  if (want('tickets')) {
+    tasks.push(upsertTableRows(sb, 'wavora_tickets', db.tickets.map(toSupabaseTicketRow)));
+  }
+  if (want('oacRequests')) {
+    tasks.push(upsertTableRows(sb, 'wavora_oac_requests', db.oacRequests.map(toSupabaseOacRow)));
+  }
+  if (want('broadcasts')) {
+    tasks.push(upsertTableRows(sb, 'wavora_broadcasts', db.broadcasts.map(toSupabaseBroadcastRow)));
+  }
+  if (want('files')) {
+    tasks.push(upsertTableRows(sb, 'wavora_files', db.files.map(toSupabaseFileRow)));
   }
 
-  if (db.labels.length > 0) {
-    await sb.from('wavora_labels').upsert(
-      db.labels.map((l) => ({
-        id: l.id,
-        user_id: l.userId,
-        name: l.name,
-        owner_name: l.ownerName,
-        is_global: l.isGlobal,
-        created_at: l.createdAt,
-      })),
-    );
-  }
-
-  if (db.artists.length > 0) {
-    await sb.from('wavora_artists').upsert(
-      db.artists.map((a) => ({
-        id: a.id,
-        user_id: a.userId,
-        name: a.name,
-        spotify_url: a.spotifyUrl,
-        apple_music_url: a.appleMusicUrl,
-        instagram_url: a.instagramUrl,
-        default_c_line: a.defaultCLine,
-        default_p_line: a.defaultPLine,
-        created_at: a.createdAt,
-      })),
-    );
-  }
-
-  if (db.releases.length > 0) {
-    await sb.from('wavora_releases').upsert(
-      db.releases.map((r) => ({
-        id: r.id,
-        user_id: r.userId,
-        artist_email: r.artistEmail,
-        release_name: r.releaseName,
-        release_type: r.releaseType,
-        main_artist: r.mainArtist,
-        featured_artists: r.featuredArtists,
-        other_artists: r.otherArtists,
-        language: r.language,
-        content_type: r.contentType,
-        primary_genre: r.primaryGenre,
-        sub_genre: r.subGenre,
-        label_name: r.labelName,
-        upc: r.upc,
-        content_id: r.contentId,
-        c_line: r.cLine,
-        p_line: r.pLine,
-        release_date: r.releaseDate,
-        cover_art_url: r.coverArtUrl,
-        pitching_note: r.pitchingNote,
-        tracks: r.tracks,
-        status: r.status,
-        reviewer_feedback: r.reviewerFeedback,
-        submitted_at: r.submittedAt,
-        updated_at: r.updatedAt,
-      })),
-    );
-  }
-
-  if (db.statements.length > 0) {
-    await sb.from('wavora_statements').upsert(
-      db.statements.map((s) => ({
-        id: s.id,
-        user_id: s.userId,
-        release_id: s.releaseId,
-        release_name: s.releaseName,
-        month: s.month,
-        currency: s.currency,
-        amount: s.amount,
-        note: s.note,
-        created_at: s.createdAt,
-      })),
-    );
-  }
-
-  if (db.payouts.length > 0) {
-    await sb.from('wavora_payouts').upsert(
-      db.payouts.map((p) => ({
-        id: p.id,
-        user_id: p.userId,
-        artist_name: p.artistName,
-        artist_email: p.artistEmail,
-        method: p.method,
-        currency: p.currency,
-        amount: p.amount,
-        details: p.details,
-        status: p.status,
-        admin_remark: p.adminRemark,
-        transaction_id: p.transactionId,
-        created_at: p.createdAt,
-        updated_at: p.updatedAt,
-      })),
-    );
-  }
-
-  if (db.tickets.length > 0) {
-    await sb.from('wavora_tickets').upsert(
-      db.tickets.map((t) => ({
-        id: t.id,
-        user_id: t.userId,
-        artist_name: t.artistName,
-        artist_email: t.artistEmail,
-        subject: t.subject,
-        category: t.category,
-        message: t.message,
-        status: t.status,
-        admin_reply: t.adminReply,
-        created_at: t.createdAt,
-        updated_at: t.updatedAt,
-      })),
-    );
-  }
-
-  if (db.oacRequests.length > 0) {
-    await sb.from('wavora_oac_requests').upsert(
-      db.oacRequests.map((o) => ({
-        id: o.id,
-        user_id: o.userId,
-        artist_name: o.artistName,
-        legal_name: o.legalName,
-        spotify_url: o.spotifyUrl,
-        youtube_url: o.youtubeUrl,
-        status: o.status,
-        admin_note: o.adminNote,
-        created_at: o.createdAt,
-        updated_at: o.updatedAt,
-      })),
-    );
-  }
-
-  if (db.broadcasts.length > 0) {
-    await sb.from('wavora_broadcasts').upsert(
-      db.broadcasts.map((b) => ({
-        id: b.id,
-        title: b.title,
-        message: b.message,
-        severity: b.severity,
-        target_user_id: b.targetUserId,
-        target_name: b.targetName,
-        created_by: b.createdBy,
-        created_at: b.createdAt,
-      })),
-    );
-  }
-
-  if (db.files.length > 0) {
-    await sb.from('wavora_files').upsert(
-      db.files.map((f) => ({
-        id: f.id,
-        original_name: f.originalName,
-        mime_type: f.mimeType,
-        storage_key: f.diskName,
-        storage_provider: f.provider || 'local',
-        size: f.size,
-        uploaded_by: f.uploadedBy,
-        created_at: f.createdAt,
-      })),
-    );
-  }
+  await Promise.all(tasks);
 }
 
 export async function deleteRowFromSupabase(table: string, id: string): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
-  await sb.from(table).delete().eq('id', id);
+  const { error } = await sb.from(table).delete().eq('id', id);
+  if (error) {
+    throw new Error(`Supabase delete ${table} error: ${error.message}`);
+  }
 }
 
 export async function deleteRowsByColumnFromSupabase(
@@ -474,7 +553,10 @@ export async function deleteRowsByColumnFromSupabase(
 ): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
-  await sb.from(table).delete().eq(column, value);
+  const { error } = await sb.from(table).delete().eq(column, value);
+  if (error) {
+    throw new Error(`Supabase delete ${table}.${column} error: ${error.message}`);
+  }
 }
 
 // ------------------------------------------------------------

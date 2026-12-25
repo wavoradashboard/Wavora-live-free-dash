@@ -104,29 +104,56 @@ export async function apiRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(path, {
-    credentials: 'include',
-    ...options,
-    headers,
-  });
+  const method = (options.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 3 : 1;
+  const retryDelays = [350, 800];
 
-  const text = await response.text();
-  let data: unknown = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        credentials: 'include',
+        cache: 'no-store',
+        ...options,
+        headers,
+      });
+    } catch (networkErr) {
+      if (attempt < maxAttempts - 1) {
+        await new Promise((r) => window.setTimeout(r, retryDelays[attempt] ?? 600));
+        continue;
+      }
+      throw networkErr;
+    }
+
+    if (
+      method === 'GET' &&
+      (response.status === 502 || response.status === 503 || response.status === 504) &&
+      attempt < maxAttempts - 1
+    ) {
+      await new Promise((r) => window.setTimeout(r, retryDelays[attempt] ?? 600));
+      continue;
+    }
+
+    const text = await response.text();
+    let data: unknown = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok) {
+      const message =
+        data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
+          ? (data as { error: string }).error
+          : `Request failed (${response.status}).`;
+      throw new ApiError(message, response.status);
+    }
+
+    return data as T;
   }
 
-  if (!response.ok) {
-    const message =
-      data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
-        ? (data as { error: string }).error
-        : `Request failed (${response.status}).`;
-    throw new ApiError(message, response.status);
-  }
-
-  return data as T;
+  throw new ApiError('Unable to reach server. Please retry.', 503);
 }
 
 export interface UploadedFileResponse {

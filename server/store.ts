@@ -13,7 +13,12 @@ import type {
   SupportTicket,
   UserProfile,
 } from '../src/types.ts';
-import { isSupabaseConfigured, pushDatabaseToSupabase } from './cloud.ts';
+import {
+  isSupabaseConfigured,
+  loadDatabaseFromSupabase,
+  pushDatabaseToSupabase,
+  type DbCollectionKey,
+} from './cloud.ts';
 
 export interface StoredUser extends UserProfile {
   passwordHash: string;
@@ -666,6 +671,36 @@ function createSeedDatabase(): DatabaseState {
 }
 
 let cachedDb: DatabaseState | null = null;
+let pendingSync: Promise<void> = Promise.resolve();
+let mutationSeq = 0;
+let inFlightRead: { seq: number; promise: Promise<DatabaseState> } | null = null;
+
+function persistLocalSnapshot(db: DatabaseState): void {
+  ensureDirs();
+  cachedDb = db;
+  const tmpPath = `${DB_PATH}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf8');
+  fs.renameSync(tmpPath, DB_PATH);
+}
+
+function ensureGlobalLabel(db: DatabaseState): boolean {
+  const hasDamnStudios = db.labels.some(
+    (l) => l.name.toLowerCase() === 'damn studios',
+  );
+  if (hasDamnStudios) return false;
+  db.labels = [
+    {
+      id: 'lbl_global_damn_studios',
+      userId: null,
+      name: 'Damn Studios',
+      ownerName: 'Damn Studios',
+      isGlobal: true,
+      createdAt: new Date().toISOString(),
+    },
+    ...db.labels.filter((l) => l.isGlobal),
+  ];
+  return true;
+}
 
 export function readDb(): DatabaseState {
   if (cachedDb) return cachedDb;
@@ -677,21 +712,7 @@ export function readDb(): DatabaseState {
   }
   const raw = fs.readFileSync(DB_PATH, 'utf8');
   const parsed = JSON.parse(raw) as DatabaseState;
-  const hasDamnStudios = parsed.labels.some(
-    (l) => l.name.toLowerCase() === 'damn studios',
-  );
-  if (!hasDamnStudios) {
-    parsed.labels = [
-      {
-        id: 'lbl_global_damn_studios',
-        userId: null,
-        name: 'Damn Studios',
-        ownerName: 'Damn Studios',
-        isGlobal: true,
-        createdAt: new Date().toISOString(),
-      },
-      ...parsed.labels.filter((l) => l.isGlobal),
-    ];
+  if (ensureGlobalLabel(parsed)) {
     writeDb(parsed);
   }
   cachedDb = parsed;
@@ -702,22 +723,126 @@ export function setCachedDb(db: DatabaseState): void {
   cachedDb = db;
 }
 
-let pendingSync: Promise<void> = Promise.resolve();
-
 export function flushDbSync(): Promise<void> {
   return pendingSync;
 }
 
+async function fetchRemoteWithRetry(): Promise<DatabaseState | null> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await loadDatabaseFromSupabase();
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 180));
+      }
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Unable to read from Supabase database.');
+}
+
+/**
+ * Always reads fresh authoritative state from Supabase (when configured),
+ * coalescing concurrent reads in the same tick while invalidating immediately on writes.
+ */
+export async function readFreshDb(): Promise<DatabaseState> {
+  await pendingSync.catch(() => {});
+
+  if (!isSupabaseConfigured()) {
+    return readDb();
+  }
+
+  const seqAtStart = mutationSeq;
+  if (inFlightRead && inFlightRead.seq === seqAtStart) {
+    return inFlightRead.promise;
+  }
+
+  const loadPromise = (async () => {
+    const remote = await fetchRemoteWithRetry();
+    if (remote && remote.users.length > 0) {
+      const addedLabel = ensureGlobalLabel(remote);
+      persistLocalSnapshot(remote);
+      if (addedLabel) {
+        await pushDatabaseToSupabase(remote, ['labels']).catch(() => {});
+      }
+      return remote;
+    }
+    const localSeed = readDb();
+    await pushDatabaseToSupabase(localSeed);
+    return localSeed;
+  })();
+
+  inFlightRead = { seq: seqAtStart, promise: loadPromise };
+  try {
+    return await loadPromise;
+  } finally {
+    if (inFlightRead?.promise === loadPromise) {
+      inFlightRead = null;
+    }
+  }
+}
+
+async function pushWithRetry(db: DatabaseState, tables?: DbCollectionKey[]): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await pushDatabaseToSupabase(db, tables);
+      return;
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Failed to save changes to Supabase database.');
+}
+
+/**
+ * Persists changes locally and awaits authoritative Supabase upsert before resolving.
+ */
+export async function commitDb(
+  db: DatabaseState,
+  tables?: DbCollectionKey[],
+): Promise<void> {
+  mutationSeq += 1;
+  inFlightRead = null;
+  persistLocalSnapshot(db);
+
+  if (!isSupabaseConfigured()) {
+    return;
+  }
+
+  const writeJob = pendingSync
+    .catch(() => {})
+    .then(() => pushWithRetry(db, tables));
+
+  pendingSync = writeJob.catch((err) => {
+    console.error('Supabase sync error:', err instanceof Error ? err.message : err);
+  });
+
+  await writeJob;
+}
+
+export function saveLocalSnapshot(db: DatabaseState): void {
+  mutationSeq += 1;
+  inFlightRead = null;
+  persistLocalSnapshot(db);
+}
+
 export function writeDb(db: DatabaseState): void {
-  ensureDirs();
-  cachedDb = db;
-  const tmpPath = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf8');
-  fs.renameSync(tmpPath, DB_PATH);
+  mutationSeq += 1;
+  inFlightRead = null;
+  persistLocalSnapshot(db);
   if (isSupabaseConfigured()) {
     const syncJob = pushDatabaseToSupabase(db).catch((err) => {
       console.error('Supabase background sync error:', err instanceof Error ? err.message : err);
     });
-    pendingSync = pendingSync.then(() => syncJob);
+    pendingSync = pendingSync.catch(() => {}).then(() => syncJob);
   }
 }
