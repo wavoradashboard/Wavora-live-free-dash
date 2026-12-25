@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ExternalLink,
   Lock,
   Music2,
   Plus,
@@ -497,11 +498,42 @@ export function NewReleaseWizard({
   async function handleCoverUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    const isJpeg =
+      file.type === 'image/jpeg' || /\.(jpe?g)$/i.test(file.name);
+    if (!isJpeg) {
+      e.target.value = '';
+      onNotify('error', 'Cover artwork must be a JPG / JPEG image (3000 × 3000 px).');
+      return;
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const dims = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+        img.onerror = () => reject(new Error('Could not read image dimensions.'));
+        img.src = objectUrl;
+      });
+      if (dims.width !== 3000 || dims.height !== 3000) {
+        onNotify(
+          'error',
+          `Cover art must be exactly 3000 × 3000 px (yours is ${dims.width} × ${dims.height} px). Use the resize link below.`,
+        );
+        return;
+      }
+    } catch {
+      onNotify('error', 'Could not read image file. Upload a valid 3000 × 3000 JPG.');
+      return;
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+      e.target.value = '';
+    }
+
     setUploadingCover(true);
     try {
       const res = await uploadMediaFile(file);
       setCoverArtUrl(res.url);
-      onNotify('success', 'Cover artwork uploaded.');
+      onNotify('success', '3000 × 3000 JPG cover artwork uploaded.');
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Cover upload failed.');
     } finally {
@@ -524,13 +556,64 @@ export function NewReleaseWizard({
     }
   }
 
-  function nextFromStep1() {
+  function validateStep1(): string | null {
     if (uniqueArtistNames.length === 0) {
-      onNotify('error', 'Add at least one artist in Manage Artists first.');
-      return;
+      return 'Add at least one artist in Manage Artists first.';
     }
-    if (!releaseName.trim() || !mainArtist.trim()) {
-      onNotify('error', 'Fill in release name and select a main artist first.');
+    if (!coverArtUrl.trim()) {
+      return 'Upload a 3000 × 3000 JPG cover artwork before continuing.';
+    }
+    if (!releaseName.trim()) {
+      return 'Release name is required.';
+    }
+    if (!mainArtist.trim()) {
+      return 'Select a main artist from Manage Artists.';
+    }
+    if (!primaryGenre.trim() || !subGenre.trim()) {
+      return 'Select both Primary Genre and Sub-Genre.';
+    }
+    if (!language.trim()) {
+      return 'Select a release language.';
+    }
+    if (!releaseDate.trim()) {
+      return 'Select a target release date.';
+    }
+    return null;
+  }
+
+  function validateStep2(): string | null {
+    if (uniqueArtistNames.length === 0) {
+      return 'Add at least one artist in Manage Artists first.';
+    }
+    for (let i = 0; i < tracks.length; i++) {
+      const t = tracks[i];
+      const label = `Track ${i + 1}`;
+      if (!t.trackName.trim()) return `${label}: Track name is required.`;
+      if (!t.mainArtist.trim()) return `${label}: Select a main artist.`;
+      if (!t.producer.trim()) return `${label}: Producer name is required.`;
+      if (!t.lyricist.trim()) return `${label}: Lyricist name is required.`;
+      if (!t.composer.trim()) return `${label}: Composer name is required.`;
+      if (!t.genre.trim() || !t.subGenre.trim()) {
+        return `${label}: Select both Genre and Sub-Genre.`;
+      }
+      if (!t.language.trim()) return `${label}: Select a language.`;
+      const hasAudio = Boolean(t.audioUrl.trim());
+      const drive = t.driveLink.trim();
+      const hasDrive = Boolean(drive);
+      if (!hasAudio && !hasDrive) {
+        return `${label}: Upload an audio master (WAV/FLAC/MP3) OR provide a Google Drive link.`;
+      }
+      if (hasDrive && !/^https?:\/\//i.test(drive)) {
+        return `${label}: Google Drive link must start with https:// or http://.`;
+      }
+    }
+    return null;
+  }
+
+  function nextFromStep1() {
+    const err = validateStep1();
+    if (err) {
+      onNotify('error', err);
       return;
     }
     setTracks((prev) =>
@@ -538,30 +621,36 @@ export function NewReleaseWizard({
         ...t,
         trackName: i === 0 && !t.trackName && releaseType === 'Single' ? releaseName : t.trackName,
         mainArtist: t.mainArtist || mainArtist,
+        genre: t.genre || primaryGenre,
+        subGenre: t.subGenre || subGenre,
+        language: t.language || language,
       })),
     );
     setStep(2);
   }
 
   function nextFromStep2() {
-    if (uniqueArtistNames.length === 0) {
-      onNotify('error', 'Add at least one artist in Manage Artists first.');
-      return;
-    }
-    const missing = tracks.find((t) => !t.trackName.trim());
-    if (missing) {
-      onNotify('error', 'Give every track a title before reviewing.');
-      return;
-    }
-    const missingArtist = tracks.find((t) => !t.mainArtist.trim());
-    if (missingArtist) {
-      onNotify('error', 'Select a main artist from Manage Artists for every track.');
+    const err = validateStep2();
+    if (err) {
+      onNotify('error', err);
       return;
     }
     setStep(3);
   }
 
   async function handleSubmit() {
+    const step1Err = validateStep1();
+    if (step1Err) {
+      onNotify('error', step1Err);
+      setStep(1);
+      return;
+    }
+    const step2Err = validateStep2();
+    if (step2Err) {
+      onNotify('error', step2Err);
+      setStep(2);
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await apiRequest<{ release: ReleaseRecord }>('/api/releases', {
@@ -758,15 +847,21 @@ export function NewReleaseWizard({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Cover Art Upload */}
             <div className="lg:col-span-4 space-y-3">
-              <p className="text-xs font-medium text-[#a198ac]">Cover Artwork (Square PNG/JPG)</p>
+              <p className="text-xs font-medium text-[#a198ac]">Cover Artwork (3000 × 3000 JPG) *</p>
               <div className="yume-card rounded-3xl p-4 space-y-3">
                 <CoverArt src={coverArtUrl} alt="Release cover preview" className="w-full aspect-square rounded-2xl" />
                 <label className="flex items-center justify-center gap-2 w-full rounded-full py-2.5 px-4 bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-[#e4dfe9] cursor-pointer transition-colors">
                   <Upload className="w-4 h-4 text-[#cfa7b8]" />
-                  <span>{uploadingCover ? 'Uploading...' : coverArtUrl ? 'Replace Artwork' : 'Upload Artwork'}</span>
+                  <span>
+                    {uploadingCover
+                      ? 'Uploading...'
+                      : coverArtUrl
+                        ? 'Replace 3000×3000 JPG'
+                        : 'Upload 3000×3000 JPG'}
+                  </span>
                   <input
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
+                    accept="image/jpeg,.jpg,.jpeg"
                     onChange={handleCoverUpload}
                     className="sr-only"
                   />
@@ -781,9 +876,18 @@ export function NewReleaseWizard({
                   </button>
                 ) : (
                   <p className="text-[11px] text-center text-[#a198ac]">
-                    No cover artwork uploaded yet.
+                    Exact 3000 × 3000 px JPG required.
                   </p>
                 )}
+                <a
+                  href="https://imresizer.com/resize-image-to-3000x3000"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-center gap-1.5 w-full rounded-xl bg-[#14121b]/65 hover:bg-[#14121b] border border-[#c4d1ca]/25 px-3 py-2 text-[11px] font-semibold text-[#c4d1ca] transition-colors"
+                >
+                  <span>Resize / Convert to 3000×3000 JPG</span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                </a>
               </div>
             </div>
 
@@ -932,7 +1036,7 @@ export function NewReleaseWizard({
               </label>
 
               <label className="block">
-                <span className="text-xs font-medium text-[#a198ac]">Primary Genre</span>
+                <span className="text-xs font-medium text-[#a198ac]">Primary Genre *</span>
                 <select
                   value={primaryGenre}
                   onChange={(e) => {
@@ -952,7 +1056,7 @@ export function NewReleaseWizard({
                 </select>
               </label>
               <div className="block">
-                <span className="text-xs font-medium text-[#a198ac]">Sub-Genre</span>
+                <span className="text-xs font-medium text-[#a198ac]">Sub-Genre *</span>
                 {(() => {
                   const subOptions = SUB_GENRES_BY_GENRE[primaryGenre] || [];
                   const isCustom =
@@ -994,7 +1098,7 @@ export function NewReleaseWizard({
               </div>
 
               <label className="block">
-                <span className="text-xs font-medium text-[#a198ac]">Language</span>
+                <span className="text-xs font-medium text-[#a198ac]">Language *</span>
                 <select
                   value={language}
                   onChange={(e) => setLanguage(e.target.value)}
@@ -1006,7 +1110,7 @@ export function NewReleaseWizard({
                 </select>
               </label>
               <label className="block">
-                <span className="text-xs font-medium text-[#a198ac]">Content Type</span>
+                <span className="text-xs font-medium text-[#a198ac]">Content Type *</span>
                 <select
                   value={contentType}
                   onChange={(e) => setContentType(e.target.value as ContentType)}
@@ -1181,7 +1285,7 @@ export function NewReleaseWizard({
                 </label>
                 <div className="block">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-[#a198ac]">Main Artist</span>
+                    <span className="text-xs font-medium text-[#a198ac]">Main Artist *</span>
                     <button
                       type="button"
                       onClick={() => openAddArtistModal({ scope: 'track-main', trackIdx: idx })}
@@ -1270,34 +1374,37 @@ export function NewReleaseWizard({
                   })()}
                 </div>
                 <label className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">Producer</span>
+                  <span className="text-xs font-medium text-[#a198ac]">Producer *</span>
                   <input
                     type="text"
+                    required
                     value={track.producer}
                     onChange={(e) => updateTrack(idx, { producer: e.target.value })}
                     className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
                   />
                 </label>
                 <label className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">Lyricist</span>
+                  <span className="text-xs font-medium text-[#a198ac]">Lyricist *</span>
                   <input
                     type="text"
+                    required
                     value={track.lyricist}
                     onChange={(e) => updateTrack(idx, { lyricist: e.target.value })}
                     className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
                   />
                 </label>
                 <label className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">Composer</span>
+                  <span className="text-xs font-medium text-[#a198ac]">Composer *</span>
                   <input
                     type="text"
+                    required
                     value={track.composer}
                     onChange={(e) => updateTrack(idx, { composer: e.target.value })}
                     className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
                   />
                 </label>
                 <label className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">Genre</span>
+                  <span className="text-xs font-medium text-[#a198ac]">Genre *</span>
                   <select
                     value={track.genre}
                     onChange={(e) => {
@@ -1320,7 +1427,7 @@ export function NewReleaseWizard({
                   </select>
                 </label>
                 <div className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">Sub-Genre</span>
+                  <span className="text-xs font-medium text-[#a198ac]">Sub-Genre *</span>
                   {(() => {
                     const subOptions = SUB_GENRES_BY_GENRE[track.genre] || [];
                     const isCustom =
@@ -1364,7 +1471,7 @@ export function NewReleaseWizard({
                   })()}
                 </div>
                 <label className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">Language</span>
+                  <span className="text-xs font-medium text-[#a198ac]">Language *</span>
                   <select
                     value={track.language}
                     onChange={(e) => updateTrack(idx, { language: e.target.value })}
@@ -1384,37 +1491,50 @@ export function NewReleaseWizard({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <label className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-[#cfa7b8]/35 bg-[#cfa7b8]/8 hover:bg-[#cfa7b8]/12 px-4 py-3.5 cursor-pointer transition-colors">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Music2 className="w-5 h-5 text-[#cfa7b8] shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#e4dfe9] truncate">
-                        {uploadingTrackIdx === idx
-                          ? 'Uploading audio master...'
-                          : track.audioFileName || 'Upload Audio Master (WAV / FLAC / MP3)'}
-                      </p>
-                      <p className="text-[11px] text-[#a198ac]">Recommended: 16-bit or 24-bit WAV</p>
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold text-[#c4d1ca]">
+                  Audio Source Required * — Upload WAV/FLAC/MP3 or paste a Google Drive link (at least one).
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <label
+                    className={`flex items-center justify-between gap-3 rounded-2xl border border-dashed px-4 py-3.5 cursor-pointer transition-colors ${
+                      track.audioUrl
+                        ? 'border-[#c4d1ca]/45 bg-[#c4d1ca]/10'
+                        : 'border-[#cfa7b8]/35 bg-[#cfa7b8]/8 hover:bg-[#cfa7b8]/12'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Music2 className="w-5 h-5 text-[#cfa7b8] shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#e4dfe9] truncate">
+                          {uploadingTrackIdx === idx
+                            ? 'Uploading audio master...'
+                            : track.audioFileName || 'Upload Audio Master (WAV / FLAC / MP3)'}
+                        </p>
+                        <p className="text-[11px] text-[#a198ac]">Recommended: 16-bit or 24-bit WAV</p>
+                      </div>
                     </div>
-                  </div>
-                  <input
-                    type="file"
-                    accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,.wav,.mp3,.flac"
-                    onChange={(e) => handleAudioUpload(idx, e)}
-                    className="sr-only"
-                  />
-                </label>
+                    <input
+                      type="file"
+                      accept="audio/wav,audio/x-wav,audio/mpeg,audio/flac,.wav,.mp3,.flac"
+                      onChange={(e) => handleAudioUpload(idx, e)}
+                      className="sr-only"
+                    />
+                  </label>
 
-                <label className="block">
-                  <span className="text-xs font-medium text-[#a198ac]">Optional Google Drive Master Link</span>
-                  <input
-                    type="url"
-                    value={track.driveLink}
-                    onChange={(e) => updateTrack(idx, { driveLink: e.target.value })}
-                    placeholder="https://drive.google.com/..."
-                    className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
-                  />
-                </label>
+                  <label className="block">
+                    <span className="text-xs font-medium text-[#a198ac]">
+                      Google Drive Master Link {!track.audioUrl ? '(or upload WAV)' : '(Optional)'}
+                    </span>
+                    <input
+                      type="url"
+                      value={track.driveLink}
+                      onChange={(e) => updateTrack(idx, { driveLink: e.target.value })}
+                      placeholder="https://drive.google.com/..."
+                      className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
+                    />
+                  </label>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -545,26 +545,44 @@ app.patch('/api/profile', requireAuth, (req: AuthedRequest, res: Response) => {
 });
 
 // Releases
-const trackSchema = z.object({
-  id: z.string().optional(),
-  trackName: z.string().trim().min(1, 'Track name is required.').max(200),
-  mainArtist: z.string().trim().min(1).max(200),
-  featuredArtists: z.string().trim().max(200).default(''),
-  otherArtists: z.string().trim().max(200).default(''),
-  genre: z.string().trim().max(80).default('Pop'),
-  subGenre: z.string().trim().max(80).default(''),
-  language: z.string().trim().max(60).default('English'),
-  producer: z.string().trim().max(160).default(''),
-  lyricist: z.string().trim().max(160).default(''),
-  composer: z.string().trim().max(160).default(''),
-  isrc: z.string().trim().max(32).default(''),
-  explicit: z.boolean().default(false),
-  contentId: z.boolean().default(false),
-  lyrics: z.string().max(12000).default(''),
-  audioUrl: z.string().max(500).default(''),
-  audioFileName: z.string().max(240).default(''),
-  driveLink: z.string().max(500).default(''),
-});
+const trackSchema = z
+  .object({
+    id: z.string().optional(),
+    trackName: z.string().trim().min(1, 'Track name is required.').max(200),
+    mainArtist: z.string().trim().min(1, 'Track main artist is required.').max(200),
+    featuredArtists: z.string().trim().max(200).default(''),
+    otherArtists: z.string().trim().max(200).default(''),
+    genre: z.string().trim().min(1, 'Track genre is required.').max(80),
+    subGenre: z.string().trim().min(1, 'Track sub-genre is required.').max(80),
+    language: z.string().trim().min(1, 'Track language is required.').max(60),
+    producer: z.string().trim().min(1, 'Producer name is required.').max(160),
+    lyricist: z.string().trim().min(1, 'Lyricist name is required.').max(160),
+    composer: z.string().trim().min(1, 'Composer name is required.').max(160),
+    isrc: z.string().trim().max(32).default(''),
+    explicit: z.boolean().default(false),
+    contentId: z.boolean().default(false),
+    lyrics: z.string().max(12000).default(''),
+    audioUrl: z.string().trim().max(500).default(''),
+    audioFileName: z.string().max(240).default(''),
+    driveLink: z.string().trim().max(500).default(''),
+  })
+  .superRefine((t, ctx) => {
+    const hasAudio = Boolean(t.audioUrl);
+    const hasDrive = Boolean(t.driveLink);
+    if (!hasAudio && !hasDrive) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Track "${t.trackName || 'Untitled'}" requires an uploaded audio file or a Google Drive link.`,
+        path: ['audioUrl'],
+      });
+    } else if (hasDrive && !/^https?:\/\//i.test(t.driveLink)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Track "${t.trackName || 'Untitled'}" Google Drive link must start with https:// or http://.`,
+        path: ['driveLink'],
+      });
+    }
+  });
 
 const releaseSchema = z.object({
   asUserId: z.string().optional(),
@@ -573,17 +591,17 @@ const releaseSchema = z.object({
   mainArtist: z.string().trim().min(1, 'Main artist is required.').max(200),
   featuredArtists: z.string().trim().max(200).default(''),
   otherArtists: z.string().trim().max(200).default(''),
-  language: z.string().trim().min(1).max(60),
+  language: z.string().trim().min(1, 'Language is required.').max(60),
   contentType: z.enum(['Original', 'Non-Exclusive', 'Licensed', 'AI Music']),
-  primaryGenre: z.string().trim().min(1).max(80),
-  subGenre: z.string().trim().max(80).default(''),
-  labelName: z.string().trim().min(1).max(140),
+  primaryGenre: z.string().trim().min(1, 'Primary genre is required.').max(80),
+  subGenre: z.string().trim().min(1, 'Sub-genre is required.').max(80),
+  labelName: z.string().trim().min(1, 'Label name is required.').max(140),
   upc: z.string().trim().max(32).default(''),
   contentId: z.boolean().default(false),
   cLine: z.string().trim().max(200).default(''),
   pLine: z.string().trim().max(200).default(''),
-  releaseDate: z.string().trim().min(4).max(30),
-  coverArtUrl: z.string().max(500).default(''),
+  releaseDate: z.string().trim().min(4, 'Target release date is required.').max(30),
+  coverArtUrl: z.string().trim().min(1, '3000 × 3000 JPG cover artwork is required.').max(500),
   pitchingNote: z.string().max(2000).default(''),
   tracks: z.array(trackSchema).min(1, 'Add at least one track.').max(30),
 });
