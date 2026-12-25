@@ -146,8 +146,15 @@ export function AdminSuiteView({
   }, [snapshot.releases, queueFilter]);
 
   async function decideRelease(rel: ReleaseRecord, status: ReleaseRecord['status']) {
+    const reviewerFeedback = (feedbackDrafts[rel.id] ?? rel.reviewerFeedback ?? '').trim();
+    if (status === 'Rejected' && reviewerFeedback.length < 3) {
+      onNotify(
+        'error',
+        'Please enter a rejection reason (at least 3 characters) before rejecting this release.',
+      );
+      return;
+    }
     try {
-      const reviewerFeedback = feedbackDrafts[rel.id] ?? rel.reviewerFeedback;
       await apiRequest(`/api/admin/releases/${rel.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ status, reviewerFeedback }),
@@ -703,39 +710,69 @@ export function AdminSuiteView({
                         </div>
                       </div>
 
-                      <textarea
-                        rows={3}
-                        value={feedbackDrafts[rel.id] ?? rel.reviewerFeedback}
-                        onChange={(e) =>
-                          setFeedbackDrafts((d) => ({ ...d, [rel.id]: e.target.value }))
-                        }
-                        placeholder="Add reviewer feedback or rejection reason..."
-                        className="w-full yume-input rounded-xl px-3 py-2 text-xs resize-none"
-                      />
+                      {(() => {
+                        const draftFeedback = feedbackDrafts[rel.id] ?? rel.reviewerFeedback ?? '';
+                        const hasRejectionReason = draftFeedback.trim().length >= 3;
+                        return (
+                          <>
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-medium text-[#a198ac]">
+                                  Feedback / Rejection Reason
+                                </span>
+                                <span
+                                  className={
+                                    hasRejectionReason
+                                      ? 'font-semibold text-[#c4d1ca]'
+                                      : 'font-semibold text-[#dfb0b3]'
+                                  }
+                                >
+                                  {hasRejectionReason ? 'Ready for decision' : 'Required to reject'}
+                                </span>
+                              </div>
+                              <textarea
+                                rows={3}
+                                value={draftFeedback}
+                                onChange={(e) =>
+                                  setFeedbackDrafts((d) => ({ ...d, [rel.id]: e.target.value }))
+                                }
+                                placeholder="Enter feedback or exact rejection reason (required before rejecting)..."
+                                className="w-full yume-input rounded-xl px-3 py-2 text-xs resize-none"
+                              />
+                            </div>
 
-                      <div className="grid grid-cols-3 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => decideRelease(rel, 'Live')}
-                          className="rounded-full py-2 text-[11px] font-bold bg-[#c4d1ca] text-[#16141d] hover:brightness-105 cursor-pointer"
-                        >
-                          Ship Live
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => decideRelease(rel, 'Approved')}
-                          className="rounded-full py-2 text-[11px] font-bold bg-[#cfa7b8] text-[#16141d] hover:brightness-105 cursor-pointer"
-                        >
-                          Pre-Approve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => decideRelease(rel, 'Rejected')}
-                          className="rounded-full py-2 text-[11px] font-bold bg-[#d49a9e]/25 border border-[#d49a9e]/45 text-[#dfb0b3] hover:bg-[#d49a9e]/35 cursor-pointer"
-                        >
-                          Reject
-                        </button>
-                      </div>
+                            <div className="grid grid-cols-3 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => decideRelease(rel, 'Live')}
+                                className="rounded-full py-2 text-[11px] font-bold bg-[#c4d1ca] text-[#16141d] hover:brightness-105 cursor-pointer"
+                              >
+                                Ship Live
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => decideRelease(rel, 'Approved')}
+                                className="rounded-full py-2 text-[11px] font-bold bg-[#cfa7b8] text-[#16141d] hover:brightness-105 cursor-pointer"
+                              >
+                                Pre-Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!hasRejectionReason}
+                                title={
+                                  hasRejectionReason
+                                    ? 'Reject this release with the entered reason'
+                                    : 'Enter a rejection reason above first'
+                                }
+                                onClick={() => decideRelease(rel, 'Rejected')}
+                                className="rounded-full py-2 text-[11px] font-bold bg-[#d49a9e]/25 border border-[#d49a9e]/45 text-[#dfb0b3] hover:bg-[#d49a9e]/35 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#d49a9e]/25"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          </>
+                        );
+                      })()}
 
                       {rel.status === 'Rejected' && (
                         <div className="pt-1 border-t border-white/8">

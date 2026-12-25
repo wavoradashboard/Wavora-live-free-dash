@@ -1581,9 +1581,22 @@ app.patch('/api/admin/releases/:id', requireAdmin, async (req, res) => {
   }
   const target = db.releases[idx];
   const previousStatus = target.status;
+  const effectiveFeedback = (
+    parsed.data.reviewerFeedback !== undefined
+      ? parsed.data.reviewerFeedback
+      : target.reviewerFeedback
+  ).trim();
+
+  if (parsed.data.status === 'Rejected' && effectiveFeedback.length < 3) {
+    res.status(400).json({
+      error: 'Please provide a rejection reason (at least 3 characters) before rejecting this release.',
+    });
+    return;
+  }
+
   if (parsed.data.status) target.status = parsed.data.status;
   if (parsed.data.reviewerFeedback !== undefined) {
-    target.reviewerFeedback = parsed.data.reviewerFeedback;
+    target.reviewerFeedback = parsed.data.reviewerFeedback.trim();
   }
   if (parsed.data.upc !== undefined) {
     target.upc = parsed.data.upc.trim();
