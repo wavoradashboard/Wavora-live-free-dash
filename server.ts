@@ -33,6 +33,7 @@ import {
   isEmailConfigured,
   notifyReleaseStatusChanged,
   notifyReleaseSubmitted,
+  notifyUserAccountStatusChanged,
 } from './server/email.ts';
 import type {
   ArtistProfile,
@@ -1223,7 +1224,7 @@ const adminUpdateUserSchema = z.object({
   newPassword: z.string().min(6).max(128).optional(),
 });
 
-app.patch('/api/admin/users/:id', requireAdmin, (req, res) => {
+app.patch('/api/admin/users/:id', requireAdmin, async (req, res) => {
   const parsed = adminUpdateUserSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid member update.' });
@@ -1236,6 +1237,7 @@ app.patch('/api/admin/users/:id', requireAdmin, (req, res) => {
     return;
   }
   const u = db.users[idx];
+  const previousStatus = u.status;
   if (parsed.data.name !== undefined) u.name = parsed.data.name;
   if (parsed.data.stageName !== undefined) u.stageName = parsed.data.stageName;
   if (parsed.data.status !== undefined) u.status = parsed.data.status;
@@ -1246,6 +1248,18 @@ app.patch('/api/admin/users/:id', requireAdmin, (req, res) => {
   if (parsed.data.newPassword) u.passwordHash = hashPassword(parsed.data.newPassword);
   u.plan = 'Free';
   writeDb(db);
+
+  if (
+    parsed.data.status !== undefined &&
+    parsed.data.status !== previousStatus &&
+    (parsed.data.status === 'approved' || parsed.data.status === 'rejected')
+  ) {
+    await notifyUserAccountStatusChanged(
+      { id: u.id, name: u.name, stageName: u.stageName, email: u.email },
+      parsed.data.status,
+    );
+  }
+
   res.json({ user: sanitizeUser(u) });
 });
 

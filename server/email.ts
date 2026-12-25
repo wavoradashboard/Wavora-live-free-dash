@@ -244,3 +244,67 @@ export async function notifyReleaseStatusChanged(
 
   await Promise.allSettled([artistTask, adminTask]);
 }
+
+export async function notifyUserAccountStatusChanged(
+  user: { id: string; name: string; stageName?: string; email: string },
+  newStatus: 'approved' | 'rejected',
+): Promise<void> {
+  if (!isEmailConfigured()) return;
+  if (newStatus !== 'approved' && newStatus !== 'rejected') return;
+
+  const { adminEmail } = getEmailConfig();
+  const isApproved = newStatus === 'approved';
+  const displayName = (user.stageName || user.name || 'Artist').trim();
+
+  const badge = isApproved ? 'Account Approved' : 'Application Rejected';
+  const badgeColor = isApproved ? '#c4d1ca' : '#dfb0b3';
+  const heading = isApproved
+    ? `Welcome to ${BRAND_NAME}, ${displayName}`
+    : `Update on your ${BRAND_NAME} application`;
+  const intro = isApproved
+    ? `Great news! Your ${BRAND_NAME} account has been approved. You can now sign in and start releasing music to Spotify, Apple Music, YouTube & Amazon Music on our Free Plan (₹0 / Forever, 70% royalties to artist, 10-day release time).`
+    : `Hi ${displayName}, we could not approve your ${BRAND_NAME} account application at this time. If you believe this is a mistake or want to share more details, please reach out to our team at distribution@wavora.live.`;
+
+  const rows = [
+    { label: 'Account Name', value: user.name || displayName },
+    ...(user.stageName ? [{ label: 'Stage Name', value: user.stageName }] : []),
+    { label: 'Email', value: user.email },
+    { label: 'Account Status', value: isApproved ? 'Approved' : 'Rejected' },
+    { label: 'Plan', value: 'Free Plan (₹0 / Forever · 70% royalties)' },
+    { label: 'Account ID', value: user.id },
+  ];
+
+  const userTask = sendResendEmail({
+    to: user.email,
+    subject: isApproved
+      ? `Account Approved: Welcome to ${BRAND_NAME}`
+      : `Account Application Update: ${BRAND_NAME}`,
+    html: buildEmailLayout({
+      badge,
+      badgeColor,
+      heading,
+      intro,
+      rows,
+    }),
+    text: `${heading}\n\n${intro}\nAccount Name: ${user.name || displayName}\nEmail: ${user.email}\nStatus: ${isApproved ? 'Approved' : 'Rejected'}\nAccount ID: ${user.id}`,
+  });
+
+  const adminTask =
+    adminEmail.toLowerCase() !== user.email.toLowerCase()
+      ? sendResendEmail({
+          to: adminEmail,
+          subject: `[Admin Log] Account ${isApproved ? 'Approved' : 'Rejected'}: ${displayName}`,
+          html: buildEmailLayout({
+            badge: `User ${isApproved ? 'Approved' : 'Rejected'}`,
+            badgeColor,
+            heading: `${displayName} marked as ${isApproved ? 'Approved' : 'Rejected'}`,
+            intro: `User (${user.email}) has been notified automatically via email.`,
+            rows,
+          }),
+          text: `Account "${displayName}" (${user.email}) marked as ${newStatus}. User notified automatically.`,
+        })
+      : Promise.resolve(false);
+
+  await Promise.allSettled([userTask, adminTask]);
+}
+
