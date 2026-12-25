@@ -31,6 +31,7 @@ import {
 } from './server/cloud.ts';
 import {
   isEmailConfigured,
+  notifyNewArtistApplication,
   notifyReleaseStatusChanged,
   notifyReleaseSubmitted,
   notifyUserAccountStatusChanged,
@@ -381,7 +382,7 @@ const registerSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters.').max(128),
 });
 
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', async (req, res) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Please check your details.' });
@@ -421,6 +422,15 @@ app.post('/api/auth/register', (req, res) => {
   };
   db.users.push(newUser);
   writeDb(db);
+
+  await notifyNewArtistApplication({
+    id: newUser.id,
+    name: newUser.name,
+    stageName: newUser.stageName,
+    email: newUser.email,
+    createdAt: newUser.createdAt,
+  });
+
   res.status(201).json({
     pendingApproval: true,
     message:

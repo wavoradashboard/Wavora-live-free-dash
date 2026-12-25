@@ -316,3 +316,56 @@ export async function notifyUserAccountStatusChanged(
   await Promise.allSettled([userTask, adminTask]);
 }
 
+export async function notifyNewArtistApplication(user: {
+  id: string;
+  name: string;
+  stageName?: string;
+  email: string;
+  createdAt?: string;
+}): Promise<void> {
+  if (!isEmailConfigured()) return;
+  const { adminEmail } = getEmailConfig();
+  const displayName = (user.stageName || user.name || 'Artist').trim();
+
+  const rows = [
+    { label: 'Full Name', value: user.name || displayName },
+    ...(user.stageName ? [{ label: 'Stage Name', value: user.stageName }] : []),
+    { label: 'Email', value: user.email },
+    { label: 'Account Status', value: 'Pending Approval' },
+    { label: 'Plan', value: 'Free Plan (₹0 / Forever · 70% royalties)' },
+    { label: 'Account ID', value: user.id },
+  ];
+
+  const adminTask = sendResendEmail({
+    to: adminEmail,
+    subject: `New Artist Application Pending Review: ${displayName}`,
+    html: buildEmailLayout({
+      badge: 'Admin Alert · New Application',
+      badgeColor: '#cfa7b8',
+      heading: `New application from ${displayName}`,
+      intro: `A new artist just applied to join ${BRAND_NAME}. Open Admin Suite to review and approve or reject this account.`,
+      rows,
+    }),
+    text: `New artist application on ${BRAND_NAME}.\nName: ${user.name || displayName}\n${user.stageName ? `Stage Name: ${user.stageName}\n` : ''}Email: ${user.email}\nStatus: Pending Approval\nAccount ID: ${user.id}\n\nOpen Admin Suite to approve or reject.`,
+  });
+
+  const applicantTask =
+    adminEmail.toLowerCase() !== user.email.toLowerCase()
+      ? sendResendEmail({
+          to: user.email,
+          subject: `Application Received: ${BRAND_NAME}`,
+          html: buildEmailLayout({
+            badge: 'Application Received',
+            badgeColor: '#cfa7b8',
+            heading: `We received your application, ${displayName}`,
+            intro: `Thanks for applying to ${BRAND_NAME}. Your account is now pending admin approval. We will email you again as soon as your application is reviewed.`,
+            rows,
+          }),
+          text: `Hi ${displayName},\n\nThanks for applying to ${BRAND_NAME}. Your account (${user.email}) is pending admin approval. We will email you once your application is approved or reviewed.\nAccount ID: ${user.id}`,
+        })
+      : Promise.resolve(false);
+
+  await Promise.allSettled([adminTask, applicantTask]);
+}
+
+
