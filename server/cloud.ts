@@ -341,7 +341,12 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     size: Number(r.size || 0),
     uploadedBy: String(r.uploaded_by),
     createdAt: String(r.created_at),
-    provider: r.storage_provider === 'r2' ? 'r2' : 'local',
+    provider:
+      r.storage_provider === 'r2'
+        ? 'r2'
+        : r.storage_provider === 'supabase'
+          ? 'supabase'
+          : 'local',
   }));
 
   return {
@@ -895,3 +900,123 @@ export async function deleteObjectFromR2(key: string): Promise<boolean> {
     return false;
   }
 }
+
+// ------------------------------------------------------------
+// Supabase Storage (Automatic Backup / Failover for Cloudflare R2)
+// ------------------------------------------------------------
+export const SUPABASE_STORAGE_MAX_BYTES = 50 * 1024 * 1024; // 50 MB Free-tier single-file cap
+
+export function getSupabaseStorageBucket(): string {
+  return (process.env.SUPABASE_STORAGE_BUCKET || 'wavora-free').trim();
+}
+
+export function isSupabaseStorageConfigured(): boolean {
+  return isSupabaseConfigured() && Boolean(getSupabaseStorageBucket());
+}
+
+export function getSupabaseStoragePublicUrl(key: string): string {
+  const sb = getSupabase();
+  const bucket = getSupabaseStorageBucket();
+  if (!sb || !bucket || !key) return '';
+  const { data } = sb.storage.from(bucket).getPublicUrl(key);
+  return data?.publicUrl || '';
+}
+
+export async function uploadBufferToSupabaseStorage(
+  key: string,
+  buffer: Buffer,
+  contentType: string,
+): Promise<string> {
+  const sb = getSupabase();
+  const bucket = getSupabaseStorageBucket();
+  if (!sb || !bucket) {
+    throw new Error('Supabase Storage is not configured.');
+  }
+  const { error } = await sb.storage.from(bucket).upload(key, buffer, {
+    contentType,
+    upsert: false,
+  });
+  if (error) {
+    throw new Error(`Supabase Storage upload error: ${error.message}`);
+  }
+  return getSupabaseStoragePublicUrl(key);
+}
+
+export async function createSupabaseSignedUploadUrl(
+  key: string,
+): Promise<{ signedUrl: string; token: string; publicUrl: string }> {
+  const sb = getSupabase();
+  const bucket = getSupabaseStorageBucket();
+  if (!sb || !bucket) {
+    throw new Error('Supabase Storage is not configured.');
+  }
+  const { data, error } = await sb.storage.from(bucket).createSignedUploadUrl(key);
+  if (error || !data?.signedUrl) {
+    throw new Error(`Supabase signed upload URL error: ${error?.message || 'Unknown error'}`);
+  }
+  return {
+    signedUrl: data.signedUrl,
+    token: data.token,
+    publicUrl: getSupabaseStoragePublicUrl(key),
+  };
+}
+
+export async function getSupabaseSignedDownloadUrl(
+  key: string,
+  downloadName?: string,
+): Promise<string> {
+  const sb = getSupabase();
+  const bucket = getSupabaseStorageBucket();
+  if (!sb || !bucket) {
+    throw new Error('Supabase Storage is not configured.');
+  }
+  const { data, error } = await sb.storage
+    .from(bucket)
+    .createSignedUrl(key, 3600, downloadName ? { download: downloadName } : undefined);
+  if (error || !data?.signedUrl) {
+    throw new Error(`Supabase signed download URL error: ${error?.message || 'Unknown error'}`);
+  }
+  return data.signedUrl;
+}
+
+export function extractSupabaseKeyFromUrl(url: string): string | null {
+  const clean = url.trim();
+  if (!clean) return null;
+  const bucket = getSupabaseStorageBucket();
+  const { url: supabaseUrl } = getSupabaseEnv();
+  if (!bucket || !supabaseUrl) return null;
+  try {
+    const parsed = new URL(clean);
+    const expectedOrigin = new URL(supabaseUrl).origin;
+    if (parsed.origin !== expectedOrigin) return null;
+    const escapedBucket = bucket.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = parsed.pathname.match(
+      new RegExp(`^/storage/v1/object/(?:public|sign)/${escapedBucket}/(.+)$`),
+    );
+    if (!match || !match[1]) return null;
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteObjectFromSupabaseStorage(key: string): Promise<boolean> {
+  const sb = getSupabase();
+  const bucket = getSupabaseStorageBucket();
+  if (!sb || !bucket || !key) return false;
+  try {
+    const { error } = await sb.storage.from(bucket).remove([key]);
+    if (error) {
+      console.error(`Supabase Storage delete error for key ${key}:`, error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error(
+      `Supabase Storage delete error for key ${key}:`,
+      err instanceof Error ? err.message : err,
+    );
+    return false;
+  }
+}
+

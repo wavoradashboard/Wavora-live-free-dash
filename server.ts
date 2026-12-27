@@ -24,19 +24,28 @@ import {
   abortR2MultipartUpload,
   completeR2MultipartUpload,
   createR2MultipartUpload,
+  createSupabaseSignedUploadUrl,
   deleteObjectFromR2,
+  deleteObjectFromSupabaseStorage,
   deleteRowFromSupabase,
   deleteRowsByColumnFromSupabase,
   extractR2KeyFromUrl,
+  extractSupabaseKeyFromUrl,
   getR2PublicUrlForKey,
   getR2SignedDownloadUrl,
   getR2SignedUploadUrl,
+  getSupabaseSignedDownloadUrl,
+  getSupabaseStorageBucket,
+  getSupabaseStoragePublicUrl,
   isR2Configured,
   isSupabaseConfigured,
+  isSupabaseStorageConfigured,
   loadDatabaseFromSupabase,
   pingSupabase,
   pushDatabaseToSupabase,
+  SUPABASE_STORAGE_MAX_BYTES,
   uploadBufferToR2,
+  uploadBufferToSupabaseStorage,
   uploadR2MultipartPart,
 } from './server/cloud.ts';
 import {
@@ -414,6 +423,8 @@ app.get(
       supabaseLatencyMs: sb.latencyMs ?? null,
       ...(sb.error ? { supabaseError: sb.error } : {}),
       r2Configured: isR2Configured(),
+      supabaseStorageConfigured: isSupabaseStorageConfigured(),
+      supabaseStorageBucket: getSupabaseStorageBucket(),
       emailConfigured: isEmailConfigured(),
     });
   }),
@@ -443,6 +454,28 @@ app.get(
       return;
     }
   }
+  if (meta.provider === 'supabase' && isSupabaseStorageConfigured()) {
+    try {
+      if (req.query.download === '1') {
+        const signed = await getSupabaseSignedDownloadUrl(meta.diskName, cleanName);
+        res.redirect(302, signed);
+        return;
+      }
+      const pubUrl = getSupabaseStoragePublicUrl(meta.diskName);
+      if (pubUrl) {
+        res.redirect(302, pubUrl);
+        return;
+      }
+      const signed = await getSupabaseSignedDownloadUrl(meta.diskName);
+      res.redirect(302, signed);
+      return;
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to fetch file from Supabase Storage.',
+      });
+      return;
+    }
+  }
   const baseDir = path.resolve(UPLOADS_DIR);
   const safePath = path.resolve(baseDir, path.basename(meta.diskName));
   if (!safePath.startsWith(baseDir + path.sep) || !fs.existsSync(safePath)) {
@@ -458,13 +491,14 @@ app.get(
   }),
 );
 
-// Direct-to-Cloudflare-R2 presigned upload (bypasses 4.5 MB serverless body limit for large WAVs)
+// Direct-to-Cloudflare-R2 (or automatic Supabase Storage backup) presigned upload
 const presignSchema = z.object({
   name: z.string().trim().min(1).max(240),
   size: z.number().int().positive().max(MAX_UPLOAD_BYTES, 'File must be 120 MB or smaller.'),
   mimeType: z.string().trim().max(120).default('application/octet-stream'),
   artistName: z.string().trim().max(160).optional(),
   songTitle: z.string().trim().max(160).optional(),
+  preferredProvider: z.enum(['r2', 'supabase']).optional(),
 });
 
 app.post(
@@ -481,39 +515,91 @@ app.post(
       res.status(400).json({ error: 'Unsupported file type. Upload JPG/PNG/WEBP artwork or WAV/MP3/FLAC audio.' });
       return;
     }
-    if (!isR2Configured() || !req.currentUser) {
+    if (!req.currentUser) {
       res.json({ useDirectUpload: false });
       return;
     }
-    try {
-      const db = req.freshDb ?? (await readFreshDb());
-      const id = makeId('file');
-      const storageKey = buildR2StorageKey({
-        artistName: parsed.data.artistName,
-        songTitle: parsed.data.songTitle,
-        originalName: parsed.data.name,
-        normalizedMime,
-        user: req.currentUser,
-        existingKeys: new Set(db.files.map((f) => f.diskName)),
-      });
-      const uploadUrl = await getR2SignedUploadUrl(storageKey, normalizedMime);
-      const directUrl = getR2PublicUrlForKey(storageKey);
-      const uploadToken = signUploadProof(id, storageKey, req.currentUser.id, normalizedMime);
-      res.json({
-        useDirectUpload: true,
-        id,
-        storageKey,
-        uploadUrl,
-        uploadToken,
-        publicUrl: directUrl || `/api/files/${id}`,
-        downloadUrl: `/api/files/${id}?download=1`,
-        contentType: normalizedMime,
-      });
-    } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : 'Unable to prepare direct R2 upload.',
-      });
+
+    const db = req.freshDb ?? (await readFreshDb());
+    const id = makeId('file');
+    const storageKey = buildR2StorageKey({
+      artistName: parsed.data.artistName,
+      songTitle: parsed.data.songTitle,
+      originalName: parsed.data.name,
+      normalizedMime,
+      user: req.currentUser,
+      existingKeys: new Set(db.files.map((f) => f.diskName)),
+    });
+
+    const wantR2 = parsed.data.preferredProvider !== 'supabase' && isR2Configured();
+    let r2ErrMessage = '';
+
+    if (wantR2) {
+      try {
+        const uploadUrl = await getR2SignedUploadUrl(storageKey, normalizedMime);
+        const directUrl = getR2PublicUrlForKey(storageKey);
+        const uploadToken = signUploadProof(id, storageKey, req.currentUser.id, normalizedMime);
+        res.json({
+          useDirectUpload: true,
+          provider: 'r2',
+          id,
+          storageKey,
+          uploadUrl,
+          uploadToken,
+          publicUrl: directUrl || `/api/files/${id}`,
+          downloadUrl: `/api/files/${id}?download=1`,
+          contentType: normalizedMime,
+        });
+        return;
+      } catch (err) {
+        r2ErrMessage = err instanceof Error ? err.message : 'Unable to prepare direct R2 upload.';
+        console.warn('R2 presign failed, trying Supabase Storage backup:', r2ErrMessage);
+      }
     }
+
+    // Automatic fallback to Supabase Storage backup bucket (wavora-free)
+    if (isSupabaseStorageConfigured()) {
+      if (parsed.data.size > SUPABASE_STORAGE_MAX_BYTES) {
+        res.json({
+          useDirectUpload: false,
+          reason: `File exceeds Supabase Free backup limit (50 MB).${r2ErrMessage ? ` R2 error: ${r2ErrMessage}` : ''}`,
+        });
+        return;
+      }
+      try {
+        const signed = await createSupabaseSignedUploadUrl(storageKey);
+        const uploadToken = signUploadProof(
+          id,
+          storageKey,
+          req.currentUser.id,
+          normalizedMime,
+          'supabase',
+        );
+        res.json({
+          useDirectUpload: true,
+          provider: 'supabase',
+          id,
+          storageKey,
+          uploadUrl: signed.signedUrl,
+          uploadToken,
+          publicUrl: signed.publicUrl || `/api/files/${id}`,
+          downloadUrl: `/api/files/${id}?download=1`,
+          contentType: normalizedMime,
+        });
+        return;
+      } catch (sbErr) {
+        console.warn(
+          'Supabase Storage presign failed:',
+          sbErr instanceof Error ? sbErr.message : sbErr,
+        );
+      }
+    }
+
+    if (r2ErrMessage) {
+      res.status(502).json({ error: r2ErrMessage });
+      return;
+    }
+    res.json({ useDirectUpload: false });
   }),
 );
 
@@ -524,6 +610,7 @@ const completeUploadSchema = z.object({
   name: z.string().trim().min(1).max(240),
   size: z.number().int().positive().max(MAX_UPLOAD_BYTES),
   mimeType: z.string().trim().max(120),
+  provider: z.enum(['r2', 'supabase']).optional(),
 });
 
 app.post(
@@ -540,6 +627,11 @@ app.post(
       res.status(400).json({ error: 'Unsupported file type.' });
       return;
     }
+    const provider: 'r2' | 'supabase' = parsed.data.provider === 'supabase' ? 'supabase' : 'r2';
+    if (provider === 'supabase' && parsed.data.size > SUPABASE_STORAGE_MAX_BYTES) {
+      res.status(400).json({ error: 'File exceeds Supabase Free backup limit (50 MB).' });
+      return;
+    }
     if (
       parsed.data.storageKey.includes('..') ||
       !parsed.data.storageKey.startsWith('uploads/') ||
@@ -549,6 +641,7 @@ app.post(
         parsed.data.storageKey,
         req.currentUser.id,
         normalizedMime,
+        provider === 'supabase' ? 'supabase' : '',
       )
     ) {
       res.status(403).json({ error: 'Invalid upload verification token.' });
@@ -569,11 +662,14 @@ app.post(
         size: parsed.data.size,
         uploadedBy: req.currentUser.id,
         createdAt: new Date().toISOString(),
-        provider: 'r2',
+        provider,
       });
       await commitDb(db, ['files']);
     }
-    const directUrl = getR2PublicUrlForKey(parsed.data.storageKey);
+    const directUrl =
+      provider === 'supabase'
+        ? getSupabaseStoragePublicUrl(parsed.data.storageKey)
+        : getR2PublicUrlForKey(parsed.data.storageKey);
     res.json({
       id: parsed.data.id,
       url: directUrl || `/api/files/${parsed.data.id}`,
@@ -581,7 +677,7 @@ app.post(
       name: parsed.data.name,
       size: parsed.data.size,
       mimeType: normalizedMime,
-      provider: 'r2',
+      provider,
     });
   }),
 );
@@ -803,7 +899,7 @@ app.post(
   }),
 );
 
-// File upload endpoint (uses Cloudflare R2 when configured, local disk fallback otherwise)
+// File upload endpoint (Cloudflare R2 -> automatic Supabase Storage backup -> local disk fallback)
 app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
   upload.single('file')(req, res, async (err: unknown) => {
     if (err) {
@@ -822,37 +918,64 @@ app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
         'application/octet-stream';
       const db = await readFreshDb();
       const id = makeId('file');
-      let provider: 'local' | 'r2' = 'local';
+      let provider: 'local' | 'r2' | 'supabase' = 'local';
       let storageKey = req.file.filename;
       let publicUrl = `/api/files/${id}`;
 
-      if (isR2Configured()) {
-        const localPath = path.resolve(UPLOADS_DIR, path.basename(req.file.filename));
-        try {
-          const buffer = fs.readFileSync(localPath);
-          const requestedArtist =
-            typeof req.body?.artistName === 'string' ? req.body.artistName : undefined;
-          const requestedSongTitle =
-            typeof req.body?.songTitle === 'string' ? req.body.songTitle : undefined;
-          storageKey = buildR2StorageKey({
-            artistName: requestedArtist,
-            songTitle: requestedSongTitle,
-            originalName: req.file.originalname,
-            normalizedMime,
-            user: req.currentUser,
-            existingKeys: new Set(db.files.map((f) => f.diskName)),
-          });
-          const directUrl = await uploadBufferToR2(
-            storageKey,
-            buffer,
-            normalizedMime,
-          );
-          provider = 'r2';
-          if (directUrl) publicUrl = directUrl;
-        } finally {
-          if (fs.existsSync(localPath)) {
-            fs.unlinkSync(localPath);
+      const localPath = path.resolve(UPLOADS_DIR, path.basename(req.file.filename));
+      const requestedArtist =
+        typeof req.body?.artistName === 'string' ? req.body.artistName : undefined;
+      const requestedSongTitle =
+        typeof req.body?.songTitle === 'string' ? req.body.songTitle : undefined;
+      const cloudKey = buildR2StorageKey({
+        artistName: requestedArtist,
+        songTitle: requestedSongTitle,
+        originalName: req.file.originalname,
+        normalizedMime,
+        user: req.currentUser,
+        existingKeys: new Set(db.files.map((f) => f.diskName)),
+      });
+
+      const canTryR2 = isR2Configured();
+      const canTrySupabase =
+        isSupabaseStorageConfigured() && req.file.size <= SUPABASE_STORAGE_MAX_BYTES;
+
+      if (canTryR2 || canTrySupabase) {
+        const buffer = fs.readFileSync(localPath);
+        if (canTryR2) {
+          try {
+            const directUrl = await uploadBufferToR2(cloudKey, buffer, normalizedMime);
+            provider = 'r2';
+            storageKey = cloudKey;
+            if (directUrl) publicUrl = directUrl;
+          } catch (r2Err) {
+            console.warn(
+              'R2 upload failed, trying Supabase Storage backup:',
+              r2Err instanceof Error ? r2Err.message : r2Err,
+            );
           }
+        }
+
+        if (provider === 'local' && canTrySupabase) {
+          try {
+            const directUrl = await uploadBufferToSupabaseStorage(
+              cloudKey,
+              buffer,
+              normalizedMime,
+            );
+            provider = 'supabase';
+            storageKey = cloudKey;
+            if (directUrl) publicUrl = directUrl;
+          } catch (sbErr) {
+            console.warn(
+              'Supabase Storage backup upload failed:',
+              sbErr instanceof Error ? sbErr.message : sbErr,
+            );
+          }
+        }
+
+        if (provider !== 'local' && fs.existsSync(localPath)) {
+          fs.unlinkSync(localPath);
         }
       }
 
@@ -2434,6 +2557,7 @@ app.delete(
 
     const fileIdsToRemove = new Set<string>();
     const r2KeysToDelete = new Set<string>();
+    const supabaseKeysToDelete = new Set<string>();
     const localFilesToDelete = new Set<string>();
 
     for (const rawUrl of candidateUrls) {
@@ -2446,6 +2570,8 @@ app.delete(
           fileIdsToRemove.add(meta.id);
           if (meta.provider === 'r2') {
             r2KeysToDelete.add(meta.diskName);
+          } else if (meta.provider === 'supabase') {
+            supabaseKeysToDelete.add(meta.diskName);
           } else {
             localFilesToDelete.add(meta.diskName);
           }
@@ -2455,7 +2581,16 @@ app.delete(
       const r2Key = extractR2KeyFromUrl(rawUrl);
       if (r2Key) {
         r2KeysToDelete.add(r2Key);
-        const matchingMeta = db.files.find((f) => f.diskName === r2Key);
+        const matchingMeta = db.files.find((f) => f.diskName === r2Key && f.provider === 'r2');
+        if (matchingMeta) {
+          fileIdsToRemove.add(matchingMeta.id);
+        }
+        continue;
+      }
+      const sbKey = extractSupabaseKeyFromUrl(rawUrl);
+      if (sbKey) {
+        supabaseKeysToDelete.add(sbKey);
+        const matchingMeta = db.files.find((f) => f.diskName === sbKey && f.provider === 'supabase');
         if (matchingMeta) {
           fileIdsToRemove.add(matchingMeta.id);
         }
@@ -2465,6 +2600,10 @@ app.delete(
     let deletedFilesCount = 0;
     for (const key of r2KeysToDelete) {
       const removed = await deleteObjectFromR2(key);
+      if (removed) deletedFilesCount += 1;
+    }
+    for (const key of supabaseKeysToDelete) {
+      const removed = await deleteObjectFromSupabaseStorage(key);
       if (removed) deletedFilesCount += 1;
     }
 
@@ -2670,6 +2809,8 @@ app.delete(
       }
     }
 
+    const supabaseKeysToDelete = new Set<string>();
+
     for (const rawUrl of candidateUrls) {
       if (!rawUrl || sharedUrls.has(rawUrl)) continue;
       const apiMatch = rawUrl.match(/\/api\/files\/([^/?#]+)/);
@@ -2678,6 +2819,7 @@ app.delete(
         if (meta) {
           fileIdsToRemove.add(meta.id);
           if (meta.provider === 'r2') r2KeysToDelete.add(meta.diskName);
+          else if (meta.provider === 'supabase') supabaseKeysToDelete.add(meta.diskName);
           else localFilesToDelete.add(meta.diskName);
         }
         continue;
@@ -2685,7 +2827,14 @@ app.delete(
       const r2Key = extractR2KeyFromUrl(rawUrl);
       if (r2Key) {
         r2KeysToDelete.add(r2Key);
-        const matchingMeta = db.files.find((f) => f.diskName === r2Key);
+        const matchingMeta = db.files.find((f) => f.diskName === r2Key && f.provider === 'r2');
+        if (matchingMeta) fileIdsToRemove.add(matchingMeta.id);
+        continue;
+      }
+      const sbKey = extractSupabaseKeyFromUrl(rawUrl);
+      if (sbKey) {
+        supabaseKeysToDelete.add(sbKey);
+        const matchingMeta = db.files.find((f) => f.diskName === sbKey && f.provider === 'supabase');
         if (matchingMeta) fileIdsToRemove.add(matchingMeta.id);
       }
     }
@@ -2697,7 +2846,12 @@ app.delete(
       if (apiMatch && apiMatch[1]) sharedFileIds.add(apiMatch[1]);
       const r2Key = extractR2KeyFromUrl(url);
       if (r2Key) {
-        const m = db.files.find((f) => f.diskName === r2Key);
+        const m = db.files.find((f) => f.diskName === r2Key && f.provider === 'r2');
+        if (m) sharedFileIds.add(m.id);
+      }
+      const sbKey = extractSupabaseKeyFromUrl(url);
+      if (sbKey) {
+        const m = db.files.find((f) => f.diskName === sbKey && f.provider === 'supabase');
         if (m) sharedFileIds.add(m.id);
       }
     }
@@ -2705,6 +2859,7 @@ app.delete(
       if (f.uploadedBy === target.id && !sharedFileIds.has(f.id)) {
         fileIdsToRemove.add(f.id);
         if (f.provider === 'r2') r2KeysToDelete.add(f.diskName);
+        else if (f.provider === 'supabase') supabaseKeysToDelete.add(f.diskName);
         else localFilesToDelete.add(f.diskName);
       }
     }
@@ -2712,6 +2867,10 @@ app.delete(
     let deletedFilesCount = 0;
     for (const key of r2KeysToDelete) {
       const removed = await deleteObjectFromR2(key);
+      if (removed) deletedFilesCount += 1;
+    }
+    for (const key of supabaseKeysToDelete) {
+      const removed = await deleteObjectFromSupabaseStorage(key);
       if (removed) deletedFilesCount += 1;
     }
 

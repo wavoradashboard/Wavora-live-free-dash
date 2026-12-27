@@ -163,11 +163,13 @@ export interface UploadedFileResponse {
   name: string;
   size: number;
   mimeType: string;
-  provider?: 'r2' | 'local';
+  provider?: 'r2' | 'supabase' | 'local';
 }
 
 interface PresignResponse {
   useDirectUpload: boolean;
+  provider?: 'r2' | 'supabase';
+  reason?: string;
   id?: string;
   storageKey?: string;
   uploadUrl?: string;
@@ -178,6 +180,7 @@ interface PresignResponse {
 }
 
 const MULTIPART_CHUNK_BYTES = 5 * 1024 * 1024; // 5 MiB exact minimum required by Cloudflare R2 / S3 multipart spec (fits well under Cloud Run 32 MB limit)
+const SUPABASE_BACKUP_MAX_BYTES = 50 * 1024 * 1024; // Supabase Storage Free tier single-file limit (50 MB)
 
 interface MultipartStartResponse {
   id: string;
@@ -339,6 +342,59 @@ async function uploadViaServerMultipart(
   }
 }
 
+async function putViaPresigned(
+  file: File,
+  presign: PresignResponse,
+  provider: 'r2' | 'supabase',
+  onProgress?: (percent: number) => void,
+): Promise<UploadedFileResponse> {
+  if (
+    !presign.uploadUrl ||
+    !presign.uploadToken ||
+    !presign.id ||
+    !presign.storageKey ||
+    !presign.contentType
+  ) {
+    throw new Error(`Incomplete ${provider.toUpperCase()} upload signature.`);
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': presign.contentType,
+  };
+  if (provider === 'supabase') {
+    headers['x-upsert'] = 'false';
+  }
+
+  const putRes = await uploadWithXhr(presign.uploadUrl, {
+    method: 'PUT',
+    body: file,
+    headers,
+    withCredentials: false,
+    onProgress: (loaded, total) => {
+      onProgress?.(Math.min(99, Math.max(0, Math.round((loaded / total) * 100))));
+    },
+  });
+
+  if (putRes.status < 200 || putRes.status >= 300) {
+    throw new Error(`${provider === 'supabase' ? 'Supabase Storage' : 'R2'} rejected direct upload (HTTP ${putRes.status}).`);
+  }
+
+  const completed = await apiRequest<UploadedFileResponse>('/api/upload/complete', {
+    method: 'POST',
+    body: JSON.stringify({
+      id: presign.id,
+      storageKey: presign.storageKey,
+      uploadToken: presign.uploadToken,
+      provider,
+      name: file.name,
+      size: file.size,
+      mimeType: presign.contentType,
+    }),
+  });
+  onProgress?.(100);
+  return completed;
+}
+
 export async function uploadMediaFile(
   file: File,
   options?: { onProgress?: (percent: number) => void; artistName?: string; songTitle?: string },
@@ -348,8 +404,9 @@ export async function uploadMediaFile(
   const songTitle = options?.songTitle?.trim() || undefined;
   onProgress?.(0);
 
-  // 1) Try Direct-to-Cloudflare-R2 presigned PUT first (fastest, bypasses server limits completely when R2 CORS is set)
+  // 1) Try Direct-to-Cloudflare-R2 presigned PUT first (server auto-falls back to Supabase signed URL if R2 isn't configured)
   let directErrorMessage = '';
+  let triedSupabase = false;
   try {
     const presign = await apiRequest<PresignResponse>('/api/upload/presign', {
       method: 'POST',
@@ -359,50 +416,23 @@ export async function uploadMediaFile(
         mimeType: file.type || 'application/octet-stream',
         artistName,
         songTitle,
+        preferredProvider: 'r2',
       }),
     });
 
-    if (
-      presign.useDirectUpload &&
-      presign.uploadUrl &&
-      presign.uploadToken &&
-      presign.id &&
-      presign.storageKey &&
-      presign.contentType
-    ) {
-      const putRes = await uploadWithXhr(presign.uploadUrl, {
-        method: 'PUT',
-        body: file,
-        headers: {
-          'Content-Type': presign.contentType,
-        },
-        withCredentials: false,
-        onProgress: (loaded, total) => {
-          onProgress?.(Math.min(99, Math.max(0, Math.round((loaded / total) * 100))));
-        },
-      });
-
-      if (putRes.status >= 200 && putRes.status < 300) {
-        const completed = await apiRequest<UploadedFileResponse>('/api/upload/complete', {
-          method: 'POST',
-          body: JSON.stringify({
-            id: presign.id,
-            storageKey: presign.storageKey,
-            uploadToken: presign.uploadToken,
-            name: file.name,
-            size: file.size,
-            mimeType: presign.contentType,
-          }),
-        });
-        onProgress?.(100);
-        return completed;
+    if (presign.useDirectUpload) {
+      const activeProvider: 'r2' | 'supabase' = presign.provider === 'supabase' ? 'supabase' : 'r2';
+      if (activeProvider === 'supabase') {
+        triedSupabase = true;
       }
-      directErrorMessage = `R2 rejected direct upload (HTTP ${putRes.status}).`;
-      throw new Error(directErrorMessage);
+      return await putViaPresigned(file, presign, activeProvider, onProgress);
+    }
+    if (presign.reason) {
+      directErrorMessage = presign.reason;
     }
   } catch (directErr) {
-    directErrorMessage = directErr instanceof Error ? directErr.message : 'Direct R2 upload failed.';
-    console.warn('Direct R2 upload unavailable, trying fallback:', directErrorMessage);
+    directErrorMessage = directErr instanceof Error ? directErr.message : 'Direct cloud upload failed.';
+    console.warn('Direct cloud upload unavailable, trying fallback:', directErrorMessage);
   }
 
   // 2) Fallback for larger files (> 5 MiB): 5 MiB chunked multipart upload through our backend straight into R2
@@ -412,12 +442,39 @@ export async function uploadMediaFile(
       return await uploadViaServerMultipart(file, artistName, songTitle, onProgress);
     } catch (multipartErr) {
       multipartErrorMessage =
-        multipartErr instanceof Error ? multipartErr.message : 'Chunked upload failed.';
-      console.warn('Server multipart upload unavailable, trying /api/upload:', multipartErrorMessage);
+        multipartErr instanceof Error ? multipartErr.message : 'Chunked R2 upload failed.';
+      console.warn('Server R2 multipart upload unavailable, trying Supabase backup:', multipartErrorMessage);
     }
   }
 
-  // 3) Fallback: Single multipart upload through /api/upload (works for small files & local dev)
+  // 3) Automatic Backup: Direct upload to Supabase Storage (wavora-free) when R2 fails (up to 50 MB Free limit)
+  let supabaseErrorMessage = '';
+  if (!triedSupabase && file.size <= SUPABASE_BACKUP_MAX_BYTES) {
+    triedSupabase = true;
+    try {
+      const supabasePresign = await apiRequest<PresignResponse>('/api/upload/presign', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: file.name,
+          size: file.size,
+          mimeType: file.type || 'application/octet-stream',
+          artistName,
+          songTitle,
+          preferredProvider: 'supabase',
+        }),
+      });
+
+      if (supabasePresign.useDirectUpload && supabasePresign.provider === 'supabase') {
+        return await putViaPresigned(file, supabasePresign, 'supabase', onProgress);
+      }
+      supabaseErrorMessage = supabasePresign.reason || 'Supabase Storage backup unavailable.';
+    } catch (sbErr) {
+      supabaseErrorMessage = sbErr instanceof Error ? sbErr.message : 'Supabase Storage upload failed.';
+      console.warn('Supabase direct backup unavailable, trying /api/upload:', supabaseErrorMessage);
+    }
+  }
+
+  // 4) Final Fallback: Single multipart upload through /api/upload (server tries R2 -> Supabase -> local disk)
   const form = new FormData();
   form.append('file', file);
   if (artistName) {
@@ -451,11 +508,17 @@ export async function uploadMediaFile(
 
   if (res.status < 200 || res.status >= 300) {
     if (res.status === 413) {
-      const detail = [directErrorMessage, multipartErrorMessage].filter(Boolean).join(' · ');
+      const detail = [directErrorMessage, multipartErrorMessage, supabaseErrorMessage]
+        .filter(Boolean)
+        .join(' · ');
+      const sizeHint =
+        file.size > SUPABASE_BACKUP_MAX_BYTES
+          ? ' File exceeds the 50 MB Supabase Storage backup limit.'
+          : '';
       throw new ApiError(
         detail
-          ? `Upload hit server limit (413) (${detail}). Add R2 CORS for direct upload or paste a Google Drive link.`
-          : 'File is too large for single-request upload. Please try again or paste a Google Drive link.',
+          ? `Upload hit server limit (413) (${detail}).${sizeHint} Retry, enable R2 CORS, or paste a Google Drive link.`
+          : `File is too large for single-request upload.${sizeHint} Please try again or paste a Google Drive link.`,
         413,
       );
     }
@@ -469,4 +532,3 @@ export async function uploadMediaFile(
   onProgress?.(100);
   return parsed as UploadedFileResponse;
 }
-

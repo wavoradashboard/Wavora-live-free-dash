@@ -33,7 +33,7 @@ export interface StoredFileMeta {
   size: number;
   uploadedBy: string;
   createdAt: string;
-  provider?: 'local' | 'r2';
+  provider?: 'local' | 'r2' | 'supabase';
 }
 
 export interface DatabaseState {
