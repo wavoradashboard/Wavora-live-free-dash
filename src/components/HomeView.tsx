@@ -42,12 +42,12 @@ export function HomeView({
   const activeAnnouncements = broadcasts.slice(0, 3);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Hero welcome split inspired directly by the reference image */}
-      <section className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
-        <div className="xl:col-span-7 yume-panel rounded-[32px] p-6 sm:p-8 flex flex-col justify-between gap-6">
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+      <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-6 items-stretch">
+        <div className="xl:col-span-7 yume-panel rounded-[24px] sm:rounded-[32px] p-5 sm:p-8 flex flex-col justify-between gap-5 sm:gap-6">
+          <div className="space-y-3 sm:space-y-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="inline-flex items-center rounded-full bg-[#cfa7b8] text-[#16141d] px-3 py-1 font-bold">
                 Free Plan · ₹0 / Forever
               </span>
@@ -63,7 +63,7 @@ export function HomeView({
               )}
             </div>
 
-            <h1 className="font-display font-extrabold text-[clamp(2rem,3.6vw,3.15rem)] leading-[1.02] tracking-[-0.03em] text-[#e4dfe9] [text-wrap:balance]">
+            <h1 className="font-display font-extrabold text-[clamp(1.75rem,3.6vw,3.15rem)] leading-[1.04] tracking-[-0.03em] text-[#e4dfe9] [text-wrap:balance]">
               Welcome back, {user.stageName}
             </h1>
             <p className="max-w-xl text-sm sm:text-base text-[#a198ac] leading-relaxed">
@@ -71,11 +71,11 @@ export function HomeView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => onNavigate('new-release')}
-              className="yume-cta rounded-full px-6 py-3 text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              className="yume-cta rounded-full px-6 min-h-[46px] py-3 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <UploadCloud className="w-4 h-4" />
               <span>Distribute New Track</span>
@@ -83,7 +83,7 @@ export function HomeView({
             <button
               type="button"
               onClick={() => onNavigate('catalogue')}
-              className="rounded-full px-5 py-3 text-sm font-semibold text-[#e4dfe9] bg-white/8 hover:bg-white/14 border border-white/12 transition-colors cursor-pointer"
+              className="rounded-full px-5 min-h-[46px] py-3 text-sm font-semibold text-[#e4dfe9] bg-white/8 hover:bg-white/14 border border-white/12 transition-colors inline-flex items-center justify-center cursor-pointer"
             >
               View Full Catalogue
             </button>
@@ -91,7 +91,7 @@ export function HomeView({
         </div>
 
         {/* Visual spotlight card mimicking the reference eye media player */}
-        <div className="xl:col-span-5 yume-card rounded-[32px] p-5 sm:p-6 flex flex-col justify-center gap-4">
+        <div className="xl:col-span-5 yume-card rounded-[24px] sm:rounded-[32px] p-4 sm:p-6 flex flex-col justify-center gap-4">
           <div className="relative w-full aspect-video rounded-2xl bg-[#13111a] border border-white/10 overflow-hidden">
             <video
               src="/assets/aistudio/clean_by_devriq_tools_generated_video_65ebe5c6_e25adac2.mp4"
@@ -105,7 +105,7 @@ export function HomeView({
             />
           </div>
           {latestStatement || recentReleases[0] ? (
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-xs text-[#a198ac]">Latest release in studio</p>
                 <p className="text-sm font-bold text-[#e4dfe9] truncate mt-0.5">
@@ -127,7 +127,7 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={() => onOpenPoster(recentReleases[0])}
-                  className="rounded-full px-3.5 py-2 text-xs font-semibold bg-white/10 hover:bg-white/18 text-[#e4dfe9] border border-white/12 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="rounded-full px-4 min-h-[42px] py-2 text-xs font-semibold bg-white/10 hover:bg-white/18 text-[#e4dfe9] border border-white/12 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Poster
                 </button>
@@ -138,63 +138,63 @@ export function HomeView({
       </section>
 
       {/* 4 KPI Cards Row */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <section className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         <button
           type="button"
           onClick={() => onNavigate('catalogue')}
-          className="yume-card rounded-[26px] p-5 text-left hover:border-[#cfa7b8]/40 transition-colors cursor-pointer"
+          className="yume-card rounded-[22px] sm:rounded-[26px] p-4 sm:p-5 text-left hover:border-[#cfa7b8]/40 transition-colors cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-2 text-[#a198ac]">
-            <span className="text-xs font-medium">Total Releases</span>
-            <Disc3 className="w-4 h-4 text-[#cfa7b8]" />
+            <span className="text-[11px] sm:text-xs font-medium truncate">Total Releases</span>
+            <Disc3 className="w-4 h-4 text-[#cfa7b8] shrink-0" />
           </div>
-          <p className="mt-3 font-display text-3xl font-extrabold text-[#e4dfe9] font-tabular">
+          <p className="mt-2.5 sm:mt-3 font-display text-2xl sm:text-3xl font-extrabold text-[#e4dfe9] font-tabular truncate">
             {releases.length}
           </p>
-          <p className="mt-1.5 text-xs text-[#a198ac] font-tabular">
-            {liveCount} Live · {reviewCount} In Review
+          <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-[#a198ac] font-tabular truncate">
+            {liveCount} Live · {reviewCount} Review
           </p>
         </button>
 
         <button
           type="button"
           onClick={onOpenRevenueModal}
-          className="yume-card rounded-[26px] p-5 text-left hover:border-[#c4d1ca]/45 transition-colors cursor-pointer"
+          className="yume-card rounded-[22px] sm:rounded-[26px] p-4 sm:p-5 text-left hover:border-[#c4d1ca]/45 transition-colors cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-2 text-[#a198ac]">
-            <span className="text-xs font-medium">Artist Revenue</span>
-            <TrendingUp className="w-4 h-4 text-[#c4d1ca]" />
+            <span className="text-[11px] sm:text-xs font-medium truncate">Artist Revenue</span>
+            <TrendingUp className="w-4 h-4 text-[#c4d1ca] shrink-0" />
           </div>
-          <p className="mt-3 font-display text-2xl font-extrabold text-[#e4dfe9] font-tabular leading-tight">
+          <p className="mt-2.5 sm:mt-3 font-display text-xl sm:text-2xl font-extrabold text-[#e4dfe9] font-tabular leading-tight truncate">
             {formatCurrency(inrTotal, 'INR')}
           </p>
-          <p className="mt-1.5 text-xs text-[#c4d1ca] font-tabular">
-            {formatCurrency(usdTotal, 'USD')} · View statements
+          <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-[#c4d1ca] font-tabular truncate">
+            {formatCurrency(usdTotal, 'USD')} · View
           </p>
         </button>
 
         <button
           type="button"
           onClick={onOpenRevenueModal}
-          className="yume-card rounded-[26px] p-5 text-left hover:border-[#b1a2c9]/45 transition-colors cursor-pointer"
+          className="yume-card rounded-[22px] sm:rounded-[26px] p-4 sm:p-5 text-left hover:border-[#b1a2c9]/45 transition-colors cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-2 text-[#a198ac]">
-            <span className="text-xs font-medium">Latest Statement</span>
-            <ShieldCheck className="w-4 h-4 text-[#b1a2c9]" />
+            <span className="text-[11px] sm:text-xs font-medium truncate">Latest Statement</span>
+            <ShieldCheck className="w-4 h-4 text-[#b1a2c9] shrink-0" />
           </div>
           {latestStatement ? (
             <>
-              <p className="mt-3 font-display text-2xl font-extrabold text-[#e4dfe9] font-tabular leading-tight">
+              <p className="mt-2.5 sm:mt-3 font-display text-xl sm:text-2xl font-extrabold text-[#e4dfe9] font-tabular leading-tight truncate">
                 {formatCurrency(latestStatement.amount, latestStatement.currency)}
               </p>
-              <p className="mt-1.5 text-xs text-[#a198ac] truncate">
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-[#a198ac] truncate">
                 {formatMonth(latestStatement.month)} · {latestStatement.releaseName}
               </p>
             </>
           ) : (
             <>
-              <p className="mt-3 font-display text-xl font-bold text-[#e4dfe9]">None yet</p>
-              <p className="mt-1.5 text-xs text-[#a198ac]">Statements post monthly</p>
+              <p className="mt-2.5 sm:mt-3 font-display text-lg sm:text-xl font-bold text-[#e4dfe9]">None yet</p>
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-[#a198ac] truncate">Monthly posts</p>
             </>
           )}
         </button>
@@ -202,17 +202,17 @@ export function HomeView({
         <button
           type="button"
           onClick={() => onNavigate('new-release')}
-          className="yume-card rounded-[26px] p-5 text-left hover:border-[#cfa7b8]/45 transition-colors cursor-pointer"
+          className="yume-card rounded-[22px] sm:rounded-[26px] p-4 sm:p-5 text-left hover:border-[#cfa7b8]/45 transition-colors cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-2 text-[#a198ac]">
-            <span className="text-xs font-medium">Delivery Speed</span>
-            <Timer className="w-4 h-4 text-[#cfa7b8]" />
+            <span className="text-[11px] sm:text-xs font-medium truncate">Delivery Speed</span>
+            <Timer className="w-4 h-4 text-[#cfa7b8] shrink-0" />
           </div>
-          <p className="mt-3 font-display text-2xl font-extrabold text-[#e4dfe9]">
+          <p className="mt-2.5 sm:mt-3 font-display text-xl sm:text-2xl font-extrabold text-[#e4dfe9] truncate">
             Free Plan
           </p>
-          <p className="mt-1.5 text-xs text-[#a198ac] font-tabular">
-            10-day release time · {totalTracks} track{totalTracks === 1 ? '' : 's'} submitted
+          <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-[#a198ac] font-tabular truncate">
+            10-day · {totalTracks} track{totalTracks === 1 ? '' : 's'}
           </p>
         </button>
       </section>

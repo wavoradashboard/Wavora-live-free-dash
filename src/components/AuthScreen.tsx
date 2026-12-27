@@ -64,9 +64,9 @@ export function AuthScreen({
   }
 
   return (
-    <div className="min-h-screen w-full flex flex-col justify-between p-4 sm:p-6 lg:p-8">
+    <div className="min-h-[100dvh] w-full flex flex-col justify-between p-3 sm:p-6 lg:p-8 pb-[calc(1rem+env(safe-area-inset-bottom))]">
       {/* Top pill header matching theme reference */}
-      <header className="w-full max-w-[1360px] mx-auto yume-topbar rounded-full px-5 sm:px-7 py-3 flex items-center justify-between gap-4">
+      <header className="w-full max-w-[1360px] mx-auto yume-topbar rounded-[22px] sm:rounded-full px-4 sm:px-7 py-2.5 sm:py-3 flex items-center justify-between gap-3">
         <YumeWordmark />
         <div className="flex items-center gap-3">
           <span className="hidden sm:inline text-xs font-medium text-[#a198ac]">
@@ -78,7 +78,7 @@ export function AuthScreen({
               setMode(mode === 'login' ? 'signup' : 'login');
               setError('');
             }}
-            className="yume-cta rounded-full px-5 py-2 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            className="yume-cta rounded-full px-4 sm:px-5 min-h-[42px] sm:min-h-0 sm:py-2 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             {mode === 'login' ? 'Create Free Account' : 'Sign In'}
           </button>
@@ -147,15 +147,15 @@ export function AuthScreen({
           transition={{ duration: 0.45, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
           className="order-1 lg:order-2 lg:col-span-6 w-full max-w-lg mx-auto lg:ml-auto"
         >
-          <div className="yume-panel rounded-[32px] p-6 sm:p-8">
-            <div className="flex items-center gap-1 p-1 rounded-2xl bg-[#14121b]/70 border border-white/10 mb-6">
+          <div className="yume-panel rounded-[26px] sm:rounded-[32px] p-5 sm:p-8">
+            <div className="flex items-center gap-1 p-1 rounded-2xl bg-[#14121b]/70 border border-white/10 mb-5 sm:mb-6">
               <button
                 type="button"
                 onClick={() => {
                   setMode('login');
                   setError('');
                 }}
-                className={`flex-1 py-2.5 text-sm font-semibold rounded-xl transition-all cursor-pointer ${
+                className={`flex-1 min-h-[44px] py-2.5 text-sm font-semibold rounded-xl transition-all cursor-pointer ${
                   mode === 'login'
                     ? 'bg-[#cfa7b8] text-[#16141d] shadow-md'
                     : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -169,7 +169,7 @@ export function AuthScreen({
                   setMode('signup');
                   setError('');
                 }}
-                className={`flex-1 py-2.5 text-sm font-semibold rounded-xl transition-all cursor-pointer ${
+                className={`flex-1 min-h-[44px] py-2.5 text-sm font-semibold rounded-xl transition-all cursor-pointer ${
                   mode === 'signup'
                     ? 'bg-[#cfa7b8] text-[#16141d] shadow-md'
                     : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -269,7 +269,7 @@ export function AuthScreen({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full yume-cta rounded-full py-3.5 px-6 text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-65 cursor-pointer"
+                className="w-full yume-cta rounded-full min-h-[48px] py-3.5 px-6 text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-65 cursor-pointer"
               >
                 <span>
                   {loading

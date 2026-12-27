@@ -62,7 +62,70 @@ export function MemberPoolView({
         </div>
       </div>
 
-      <div className="yume-panel rounded-[28px] p-4 overflow-x-auto">
+      {/* Mobile Member Cards */}
+      <div className="md:hidden space-y-3">
+        {members.map((u) => (
+          <div key={u.id} className="yume-card rounded-[24px] p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-display text-base font-bold text-[#e4dfe9] truncate">{u.stageName}</p>
+                <p className="text-xs text-[#a198ac] truncate">{u.name}</p>
+                <p className="text-xs text-[#a198ac]/80 truncate mt-0.5">{u.email}</p>
+              </div>
+              <StatusBadge status={u.status} />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#14121b]/55 border border-white/8 p-3 text-xs">
+              <div>
+                <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">Registered</p>
+                <p className="text-[#e4dfe9] font-tabular mt-0.5">{formatDate(u.createdAt)}</p>
+              </div>
+              <div>
+                <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">Free Plan</p>
+                <p className="text-[#e4dfe9] font-tabular mt-0.5 truncate">
+                  {u.planStartDate} → {u.planEndDate}
+                </p>
+              </div>
+            </div>
+
+            {(u.status === 'pending' || u.role !== 'admin') && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {u.status === 'pending' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setStatus(u, 'approved')}
+                      className="flex-1 min-h-[44px] rounded-full px-3 py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] cursor-pointer"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStatus(u, 'rejected')}
+                      className="flex-1 min-h-[44px] rounded-full px-3 py-2 text-xs font-bold bg-[#d49a9e]/25 text-[#dfb0b3] cursor-pointer"
+                    >
+                      Reject
+                    </button>
+                  </>
+                )}
+                {u.role !== 'admin' && (
+                  <button
+                    type="button"
+                    onClick={() => onImpersonate(u)}
+                    className="flex-1 min-h-[44px] rounded-full px-3 py-2 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>Impersonate</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Desktop Member Table */}
+      <div className="hidden md:block yume-panel rounded-[28px] p-4 overflow-x-auto">
         <table className="w-full text-left text-xs min-w-[760px]">
           <thead>
             <tr className="border-b border-white/10 text-[#a198ac]">
@@ -186,7 +249,7 @@ export function ArtistDBView({
           ].join('\n');
 
           return (
-            <div key={a.id} className="yume-panel rounded-[26px] p-5 space-y-3">
+            <div key={a.id} className="yume-panel rounded-[26px] p-4 sm:p-5 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="font-display text-lg font-bold text-[#e4dfe9] truncate">{a.name}</p>
@@ -196,7 +259,7 @@ export function ArtistDBView({
                   <button
                     type="button"
                     onClick={() => copyField(allText, `${a.name} details`)}
-                    className="rounded-full px-2.5 py-1 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
+                    className="min-h-[38px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
                   >
                     <Copy className="w-3 h-3" />
                     <span>All</span>
@@ -205,7 +268,7 @@ export function ArtistDBView({
                     <button
                       type="button"
                       onClick={() => onImpersonate(owner)}
-                      className="rounded-full px-3 py-1 text-[11px] font-bold bg-[#cfa7b8] text-[#16141d] cursor-pointer"
+                      className="min-h-[38px] rounded-full px-3.5 py-1.5 text-[11px] font-bold bg-[#cfa7b8] text-[#16141d] cursor-pointer"
                     >
                       Access
                     </button>
@@ -224,25 +287,25 @@ export function ArtistDBView({
                       <p className="text-xs text-[#e4dfe9] truncate">{row.value || 'Not added'}</p>
                     </div>
                     {row.value && (
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         {row.isLink && (
                           <a
                             href={row.value}
                             target="_blank"
                             rel="noreferrer"
                             aria-label={`Open ${row.label}`}
-                            className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca]"
+                            className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca]"
                           >
-                            <ExternalLink className="w-3 h-3" />
+                            <ExternalLink className="w-3.5 h-3.5" />
                           </a>
                         )}
                         <button
                           type="button"
                           onClick={() => copyField(row.value, `${a.name} ${row.label}`)}
                           aria-label={`Copy ${row.label}`}
-                          className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+                          className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
                         >
-                          <Copy className="w-3 h-3" />
+                          <Copy className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     )}
@@ -298,7 +361,7 @@ export function LabelDBView({
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {list.map((l) => (
-          <div key={l.id} className="yume-card rounded-[24px] p-5 flex items-center justify-between gap-3">
+          <div key={l.id} className="yume-card rounded-[24px] p-4 sm:p-5 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="font-display text-base font-bold text-[#e4dfe9] truncate">{l.name}</p>
               <p className="text-xs text-[#a198ac]">
@@ -309,9 +372,9 @@ export function LabelDBView({
               type="button"
               onClick={() => remove(l.id)}
               aria-label={`Delete ${l.name}`}
-              className="w-8 h-8 rounded-full bg-white/8 hover:bg-[#d49a9e]/20 flex items-center justify-center text-[#a198ac] hover:text-[#dfb0b3] cursor-pointer"
+              className="w-11 h-11 sm:w-8 sm:h-8 shrink-0 rounded-full bg-white/8 hover:bg-[#d49a9e]/20 flex items-center justify-center text-[#a198ac] hover:text-[#dfb0b3] cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
           </div>
         ))}

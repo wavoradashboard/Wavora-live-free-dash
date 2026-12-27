@@ -77,10 +77,10 @@ export function CatalogueView({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Toolbar */}
-      <div className="yume-card rounded-[26px] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="relative flex-1 max-w-md">
+      <div className="yume-card rounded-[22px] sm:rounded-[26px] p-3.5 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
+        <div className="relative flex-1 lg:max-w-md">
           <Search className="w-4 h-4 text-[#a198ac]/60 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -90,13 +90,13 @@ export function CatalogueView({
             className="w-full yume-input rounded-full pl-10 pr-4 py-2.5 text-sm"
           />
         </div>
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:pb-0">
           {STATUS_FILTERS.map((status) => (
             <button
               key={status}
               type="button"
               onClick={() => setStatusFilter(status)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                 statusFilter === status
                   ? 'bg-[#cfa7b8] text-[#16141d]'
                   : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]'
@@ -122,7 +122,7 @@ export function CatalogueView({
               <button
                 type="button"
                 onClick={onGoNewRelease}
-                className="yume-cta rounded-full px-5 py-2.5 text-xs font-bold cursor-pointer"
+                className="yume-cta rounded-full px-5 min-h-[44px] py-2.5 text-xs font-bold cursor-pointer"
               >
                 Distribute New Track
               </button>
@@ -134,13 +134,13 @@ export function CatalogueView({
           {filtered.map((rel) => {
             const expanded = expandedId === rel.id;
             return (
-              <article key={rel.id} className="yume-panel rounded-[28px] overflow-hidden">
-                <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-4 min-w-0">
+              <article key={rel.id} className="yume-panel rounded-[24px] sm:rounded-[28px] overflow-hidden">
+                <div className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
                     <CoverArt src={rel.coverArtUrl} alt={rel.releaseName} className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl" />
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 space-y-1 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-display text-lg font-bold text-[#e4dfe9] truncate">
+                        <h3 className="font-display text-base sm:text-lg font-bold text-[#e4dfe9] truncate">
                           {rel.releaseName}
                         </h3>
                         <StatusBadge status={rel.status} />
@@ -150,16 +150,16 @@ export function CatalogueView({
                         {rel.featuredArtists ? ` feat. ${rel.featuredArtists}` : ''}
                       </p>
                       <p className="text-xs text-[#a198ac] font-tabular">
-                        {rel.releaseType} · {rel.tracks.length} track{rel.tracks.length === 1 ? '' : 's'} · {rel.labelName} · Release {formatDate(rel.releaseDate)}
+                        {rel.releaseType} · {rel.tracks.length} track{rel.tracks.length === 1 ? '' : 's'} · {rel.labelName} · {formatDate(rel.releaseDate)}
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
                     <button
                       type="button"
                       onClick={() => setDeliveryRelease(rel)}
-                      className="yume-cta rounded-full px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="col-span-2 sm:col-span-1 yume-cta rounded-full px-4 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>Delivery View</span>
@@ -167,7 +167,7 @@ export function CatalogueView({
                     <button
                       type="button"
                       onClick={() => onOpenPoster(rel)}
-                      className="rounded-full px-3.5 py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 border border-white/12 text-[#e4dfe9] inline-flex items-center gap-1.5 cursor-pointer"
+                      className="rounded-full px-3.5 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 border border-white/12 text-[#e4dfe9] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <ImageIcon className="w-3.5 h-3.5" />
                       <span>Poster</span>
@@ -175,7 +175,7 @@ export function CatalogueView({
                     <button
                       type="button"
                       onClick={() => setExpandedId(expanded ? null : rel.id)}
-                      className="rounded-full px-3.5 py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 border border-white/12 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
+                      className="rounded-full px-3.5 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 border border-white/12 text-[#e4dfe9] inline-flex items-center justify-center gap-1 cursor-pointer"
                     >
                       <span>Details</span>
                       {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -184,8 +184,8 @@ export function CatalogueView({
                 </div>
 
                 {expanded && (
-                  <div className="px-5 sm:px-6 pb-6 pt-4 border-t border-white/10 space-y-4">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+                  <div className="px-4 sm:px-6 pb-5 sm:pb-6 pt-4 border-t border-white/10 space-y-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 text-xs">
                       <div>
                         <p className="text-[#a198ac]">Genre</p>
                         <p className="mt-0.5 font-semibold text-[#e4dfe9]">
@@ -200,7 +200,7 @@ export function CatalogueView({
                       </div>
                       <div>
                         <p className="text-[#a198ac]">UPC</p>
-                        <p className="mt-0.5 font-mono text-[#c4d1ca] font-tabular">
+                        <p className="mt-0.5 font-mono text-[#c4d1ca] font-tabular break-all">
                           {rel.upc || 'Pending assignment'}
                         </p>
                       </div>
@@ -230,7 +230,36 @@ export function CatalogueView({
                       </div>
                     )}
 
-                    <div className="overflow-x-auto">
+                    {/* Mobile Stacked Track Cards */}
+                    <div className="sm:hidden space-y-2.5">
+                      {rel.tracks.map((t, i) => (
+                        <div key={t.id} className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3.5 space-y-1.5 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-semibold text-[#e4dfe9]">
+                              <span className="text-[#a198ac] font-tabular mr-1.5">{i + 1}.</span>
+                              {t.trackName}
+                              {t.featuredArtists && (
+                                <span className="font-normal text-[#a198ac]"> (feat. {t.featuredArtists})</span>
+                              )}
+                            </p>
+                            <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold bg-white/8 text-[#e4dfe9] shrink-0">
+                              {t.explicit ? 'Explicit' : 'Clean'}
+                            </span>
+                          </div>
+                          <p className="font-mono text-[#c4d1ca] font-tabular text-[11px]">
+                            ISRC: {t.isrc || <span className="font-sans text-[#a198ac]">Pending Admin ISRC</span>}
+                          </p>
+                          <p className="text-[11px] text-[#a198ac]">
+                            {[t.producer && `Prod. ${t.producer}`, t.lyricist && `Lyrics ${t.lyricist}`]
+                              .filter(Boolean)
+                              .join(' · ') || '—'}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop Track Table */}
+                    <div className="hidden sm:block overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead>
                           <tr className="border-b border-white/10 text-[#a198ac]">

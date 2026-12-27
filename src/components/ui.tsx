@@ -92,7 +92,7 @@ export function Modal({
     <AnimatePresence>
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6"
           role="dialog"
           aria-modal="true"
           aria-label={title}
@@ -106,15 +106,18 @@ export function Modal({
             className="absolute inset-0 bg-[#0d0918]/75 backdrop-blur-md"
           />
           <motion.div
-            initial={{ opacity: 0, y: 14, scale: 0.98 }}
+            initial={{ opacity: 0, y: 24, scale: 0.99 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.98 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className={`relative z-10 w-full ${maxWidth} max-h-[88vh] flex flex-col rounded-3xl yume-panel overflow-hidden`}
+            exit={{ opacity: 0, y: 20, scale: 0.99 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            className={`relative z-10 w-full ${maxWidth} max-h-[92dvh] sm:max-h-[88vh] flex flex-col rounded-t-[28px] rounded-b-none sm:rounded-3xl yume-panel overflow-hidden`}
           >
-            <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-white/10 shrink-0">
+            <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0" aria-hidden="true">
+              <span className="w-10 h-1 rounded-full bg-white/20" />
+            </div>
+            <div className="flex items-start justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-5 border-b border-white/10 shrink-0">
               <div className="min-w-0">
-                <h2 className="font-display text-xl font-bold text-[#e4dfe9] leading-tight">
+                <h2 className="font-display text-lg sm:text-xl font-bold text-[#e4dfe9] leading-tight">
                   {title}
                 </h2>
                 {subtitle && (
@@ -125,12 +128,14 @@ export function Modal({
                 type="button"
                 onClick={onClose}
                 aria-label="Close modal"
-                className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/15 border border-white/10 flex items-center justify-center text-[#e4dfe9] transition-colors shrink-0 cursor-pointer"
+                className="w-11 h-11 sm:w-9 sm:h-9 rounded-full bg-white/8 hover:bg-white/15 border border-white/10 flex items-center justify-center text-[#e4dfe9] transition-colors shrink-0 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-6 overflow-y-auto yume-scroll">{children}</div>
+            <div className="p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 overflow-y-auto yume-scroll">
+              {children}
+            </div>
           </motion.div>
         </div>
       )}
@@ -153,7 +158,7 @@ export function ToastNotice({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 16, scale: 0.97 }}
           transition={{ duration: 0.18 }}
-          className="fixed bottom-5 right-5 z-[60] max-w-sm"
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-[60] sm:max-w-sm"
         >
           <div
             className={`flex items-center gap-3 rounded-2xl px-4 py-3 text-sm font-medium shadow-2xl border backdrop-blur-xl ${
@@ -167,7 +172,7 @@ export function ToastNotice({
               type="button"
               onClick={onDismiss}
               aria-label="Dismiss notification"
-              className="opacity-70 hover:opacity-100 cursor-pointer"
+              className="w-9 h-9 -mr-1.5 flex items-center justify-center rounded-full opacity-75 hover:opacity-100 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>

@@ -428,14 +428,25 @@ export default function App() {
       </div>
 
       {/* Bottom Settings / Logout */}
-      <div className="space-y-1.5 pt-4 border-t border-white/10">
+      <div className="space-y-1.5 pt-4 border-t border-white/10 pb-[env(safe-area-inset-bottom)]">
+        <button
+          type="button"
+          onClick={() => {
+            setFactOpen(true);
+            setMobileMenuOpen(false);
+          }}
+          className={`lg:hidden w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} min-h-[44px] py-2.5 rounded-2xl text-xs font-semibold text-[#c4d1ca] hover:bg-white/6 cursor-pointer`}
+        >
+          <Lightbulb className={`w-4 h-4 shrink-0 ${collapsed ? '' : 'mr-3'}`} />
+          {!collapsed && <span>Daily Music Fact</span>}
+        </button>
         <button
           type="button"
           onClick={() => {
             setProfileOpen(true);
             setMobileMenuOpen(false);
           }}
-          className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} py-2.5 rounded-2xl text-xs font-semibold text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/6 cursor-pointer`}
+          className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} min-h-[44px] py-2.5 rounded-2xl text-xs font-semibold text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/6 cursor-pointer`}
         >
           <UserCircle2 className={`w-4 h-4 shrink-0 ${collapsed ? '' : 'mr-3'}`} />
           {!collapsed && <span>Profile & Payouts</span>}
@@ -443,7 +454,7 @@ export default function App() {
         <button
           type="button"
           onClick={handleLogout}
-          className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} py-2.5 rounded-2xl text-xs font-semibold text-[#a198ac] hover:text-[#dfb0b3] hover:bg-white/6 cursor-pointer`}
+          className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} min-h-[44px] py-2.5 rounded-2xl text-xs font-semibold text-[#a198ac] hover:text-[#dfb0b3] hover:bg-white/6 cursor-pointer`}
         >
           <LogOut className={`w-4 h-4 shrink-0 ${collapsed ? '' : 'mr-3'}`} />
           {!collapsed && <span>Sign Out</span>}
@@ -452,8 +463,22 @@ export default function App() {
     </div>
   );
 
+  const mobileBottomTabs = showAdminLinks
+    ? [
+        { id: 'admin-suite' as AppViewId, label: 'Queue', icon: Shield, accent: false },
+        { id: 'member-pool' as AppViewId, label: 'Members', icon: Users, accent: false },
+        { id: 'artist-db' as AppViewId, label: 'Artists', icon: Database, accent: false },
+        { id: 'label-db' as AppViewId, label: 'Labels', icon: Building2, accent: false },
+      ]
+    : [
+        { id: 'home' as AppViewId, label: 'Home', icon: Home, accent: false },
+        { id: 'catalogue' as AppViewId, label: 'Catalogue', icon: Disc3, accent: false },
+        { id: 'new-release' as AppViewId, label: 'Release', icon: UploadCloud, accent: true },
+        { id: 'revenue' as AppViewId, label: 'Revenue', icon: IndianRupee, accent: false },
+      ];
+
   return (
-    <div className="min-h-screen w-full flex p-3 sm:p-5 lg:p-6 gap-5 lg:gap-6">
+    <div className="min-h-[100dvh] w-full flex p-2.5 sm:p-5 lg:p-6 gap-4 sm:gap-5 lg:gap-6">
       {/* Desktop Floating Collapsible Sidebar (matches Main_3ce34f19.png) */}
       <aside
         className={`hidden lg:block shrink-0 transition-[width] duration-200 ease-out ${
@@ -489,13 +514,13 @@ export default function App() {
                   setMobileMenuOpen(false);
                 }
               }}
-              className="relative z-10 w-[280px] max-w-[84vw] h-full yume-panel rounded-r-[32px] overflow-y-auto yume-scroll"
+              className="relative z-10 w-[285px] max-w-[84vw] h-full yume-panel rounded-r-[32px] overflow-y-auto yume-scroll"
             >
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close navigation menu"
-                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-[#e4dfe9]"
+                className="absolute top-3.5 right-3.5 w-11 h-11 rounded-full bg-white/10 hover:bg-white/18 flex items-center justify-center text-[#e4dfe9] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -506,17 +531,17 @@ export default function App() {
       </AnimatePresence>
 
       {/* Main Content Shell */}
-      <div className="flex-1 min-w-0 flex flex-col gap-5">
+      <div className="flex-1 min-w-0 flex flex-col gap-4 sm:gap-5">
         {/* Impersonation Banner */}
         {impersonatedUser && (
-          <div className="rounded-full bg-[#c4d1ca] text-[#16141d] px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-bold shadow-lg">
-            <span>
+          <div className="rounded-2xl sm:rounded-full bg-[#c4d1ca] text-[#16141d] px-4 sm:px-5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs font-bold shadow-lg">
+            <span className="leading-snug">
               Impersonation Mode — Viewing Free Artist workspace for {impersonatedUser.stageName} ({impersonatedUser.email})
             </span>
             <button
               type="button"
               onClick={handleBackToAdmin}
-              className="rounded-full bg-[#16141d] text-[#e4dfe9] px-4 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              className="rounded-full bg-[#16141d] text-[#e4dfe9] px-4 min-h-[40px] sm:min-h-0 sm:py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to Admin</span>
@@ -525,13 +550,13 @@ export default function App() {
         )}
 
         {/* Pill-shaped frosted Top Bar matching reference image */}
-        <header className="yume-topbar rounded-full px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="yume-topbar rounded-[22px] sm:rounded-full px-3 sm:px-6 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open menu"
-              className="lg:hidden w-9 h-9 rounded-full bg-white/10 flex items-center justify-center text-[#e4dfe9] shrink-0"
+              className="lg:hidden w-11 h-11 rounded-full bg-white/10 hover:bg-white/16 flex items-center justify-center text-[#e4dfe9] shrink-0 cursor-pointer"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -540,14 +565,14 @@ export default function App() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               disabled={loadingSnapshot}
               onClick={() => void refreshSnapshot()}
               title="Sync Database"
               aria-label="Sync Database"
-              className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 flex items-center justify-center text-[#c4d1ca] transition-colors cursor-pointer disabled:opacity-60"
+              className="w-11 h-11 sm:w-9 sm:h-9 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 flex items-center justify-center text-[#c4d1ca] transition-colors cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-4 h-4 ${loadingSnapshot ? 'animate-spin' : ''}`} />
             </button>
@@ -557,7 +582,7 @@ export default function App() {
               onClick={() => setFactOpen(true)}
               title="Daily Music Fact"
               aria-label="Daily Music Fact"
-              className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 flex items-center justify-center text-[#c4d1ca] transition-colors cursor-pointer"
+              className="hidden sm:flex w-9 h-9 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 items-center justify-center text-[#c4d1ca] transition-colors cursor-pointer"
             >
               <Lightbulb className="w-4 h-4" />
             </button>
@@ -567,11 +592,11 @@ export default function App() {
               onClick={() => setNotificationsOpen(true)}
               title="Notifications"
               aria-label="Notifications"
-              className="relative w-9 h-9 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 flex items-center justify-center text-[#e4dfe9] transition-colors cursor-pointer"
+              className="relative w-11 h-11 sm:w-9 sm:h-9 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 flex items-center justify-center text-[#e4dfe9] transition-colors cursor-pointer"
             >
               <Bell className="w-4 h-4" />
               {snapshot.broadcasts.length > 0 && (
-                <span className="w-2 h-2 rounded-full bg-[#cfa7b8] absolute top-1.5 right-1.5" />
+                <span className="w-2 h-2 rounded-full bg-[#cfa7b8] absolute top-2.5 right-2.5 sm:top-1.5 sm:right-1.5" />
               )}
             </button>
 
@@ -580,16 +605,16 @@ export default function App() {
               onClick={() => setProfileOpen(true)}
               title="Profile & Payouts"
               aria-label="Profile & Payouts"
-              className="hidden sm:inline-flex items-center gap-2 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 px-3 py-1.5 text-xs font-semibold text-[#e4dfe9] transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center sm:gap-2 w-11 h-11 sm:w-auto sm:h-auto rounded-full bg-white/8 hover:bg-white/16 border border-white/10 sm:px-3 sm:py-1.5 text-xs font-semibold text-[#e4dfe9] transition-colors cursor-pointer"
             >
               <UserCircle2 className="w-4 h-4 text-[#cfa7b8]" />
-              <span className="max-w-[110px] truncate">{effectiveUser.stageName}</span>
+              <span className="hidden sm:inline max-w-[110px] truncate">{effectiveUser.stageName}</span>
             </button>
 
             <button
               type="button"
               onClick={() => navigateTo('new-release')}
-              className="yume-cta rounded-full px-4 sm:px-5 py-2 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex yume-cta rounded-full px-5 py-2 text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
             >
               Upload a track
             </button>
@@ -597,7 +622,7 @@ export default function App() {
         </header>
 
         {/* Active View Surface */}
-        <main className="flex-1 min-w-0 pb-10">
+        <main className="flex-1 min-w-0 pb-24 lg:pb-10">
           {loadingSnapshot && snapshot.releases.length === 0 ? (
             <div className="yume-card rounded-[28px] p-12 text-center text-sm text-[#a198ac]">
               Syncing your studio...
@@ -818,6 +843,48 @@ export default function App() {
       </Modal>
 
       <ToastNotice notice={notice} onDismiss={() => setNotice(null)} />
+
+      {/* Mobile Thumb-Zone Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-2 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] bg-[#191622]/95 border-t border-white/10 backdrop-blur-xl"
+      >
+        <div className="max-w-md mx-auto grid grid-cols-5 items-center gap-1">
+          {mobileBottomTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeView === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => navigateTo(tab.id)}
+                className={`min-h-[48px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                  tab.accent
+                    ? active
+                      ? 'bg-[#cfa7b8] text-[#16141d] shadow-md'
+                      : 'bg-[#cfa7b8]/22 text-[#cfa7b8] border border-[#cfa7b8]/35'
+                    : active
+                      ? 'bg-white/10 text-[#e4dfe9]'
+                      : 'text-[#a198ac] hover:text-[#e4dfe9]'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="text-[10px] font-semibold leading-none whitespace-nowrap">
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="min-h-[48px] px-1 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 text-[#a198ac] hover:text-[#e4dfe9] cursor-pointer"
+          >
+            <Menu className="w-4 h-4 shrink-0" />
+            <span className="text-[10px] font-semibold leading-none whitespace-nowrap">More</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }

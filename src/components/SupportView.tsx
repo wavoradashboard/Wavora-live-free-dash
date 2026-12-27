@@ -81,13 +81,13 @@ export function SupportView({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-6 items-start">
         {/* Support Ticket Form */}
-        <section className="yume-panel rounded-[30px] p-6 space-y-4">
+        <section className="yume-panel rounded-[24px] sm:rounded-[30px] p-4 sm:p-6 space-y-4">
           <div className="flex items-center gap-2.5">
             <LifeBuoy className="w-5 h-5 text-[#cfa7b8]" />
-            <h2 className="font-display text-xl font-bold text-[#e4dfe9]">Submit Support Ticket</h2>
+            <h2 className="font-display text-lg sm:text-xl font-bold text-[#e4dfe9]">Submit Support Ticket</h2>
           </div>
           <form onSubmit={handleTicket} className="space-y-4">
             <label className="block">
@@ -129,7 +129,7 @@ export function SupportView({
             <button
               type="submit"
               disabled={sendingTicket}
-              className="yume-cta rounded-full px-6 py-3 text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              className="w-full sm:w-auto yume-cta rounded-full px-6 min-h-[46px] py-3 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <Send className="w-4 h-4" />
               <span>{sendingTicket ? 'Sending...' : 'Send Ticket'}</span>
@@ -138,11 +138,11 @@ export function SupportView({
         </section>
 
         {/* OAC Application Form */}
-        <section className="yume-panel rounded-[30px] p-6 space-y-4">
+        <section className="yume-panel rounded-[24px] sm:rounded-[30px] p-4 sm:p-6 space-y-4">
           <div className="flex items-center gap-2.5">
             <BadgeCheck className="w-5 h-5 text-[#c4d1ca]" />
             <div>
-              <h2 className="font-display text-xl font-bold text-[#e4dfe9]">YouTube OAC Application</h2>
+              <h2 className="font-display text-lg sm:text-xl font-bold text-[#e4dfe9]">YouTube OAC Application</h2>
               <p className="text-xs text-[#a198ac]">Apply for Official Artist Channel verification.</p>
             </div>
           </div>
@@ -194,7 +194,7 @@ export function SupportView({
             <button
               type="submit"
               disabled={sendingOac}
-              className="yume-cta rounded-full px-6 py-3 text-sm font-bold cursor-pointer"
+              className="w-full sm:w-auto yume-cta rounded-full px-6 min-h-[46px] py-3 text-sm font-bold cursor-pointer"
             >
               {sendingOac ? 'Submitting...' : 'Submit OAC Application'}
             </button>
@@ -203,8 +203,8 @@ export function SupportView({
       </div>
 
       {/* History lists */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <section className="yume-card rounded-[28px] p-6 space-y-4">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 sm:gap-6">
+        <section className="yume-card rounded-[24px] sm:rounded-[28px] p-4 sm:p-6 space-y-4">
           <h3 className="font-display text-lg font-bold text-[#e4dfe9]">Your Support Tickets</h3>
           {tickets.length === 0 ? (
             <p className="text-sm text-[#a198ac]">No tickets submitted yet.</p>
@@ -230,7 +230,7 @@ export function SupportView({
           )}
         </section>
 
-        <section className="yume-card rounded-[28px] p-6 space-y-4">
+        <section className="yume-card rounded-[24px] sm:rounded-[28px] p-4 sm:p-6 space-y-4">
           <h3 className="font-display text-lg font-bold text-[#e4dfe9]">OAC Verification Status</h3>
           {oacRequests.length === 0 ? (
             <p className="text-sm text-[#a198ac]">No OAC verification applications yet.</p>

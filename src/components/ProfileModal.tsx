@@ -176,7 +176,7 @@ export function ProfileModal({
 
           {/* Payout section */}
           <div className="pt-4 border-t border-white/10 space-y-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <h3 className="font-display text-base font-bold text-[#e4dfe9]">Saved Payout Details</h3>
               <div className="flex items-center gap-1 p-1 rounded-xl bg-[#14121b]/70 border border-white/10">
                 {(['UPI', 'Bank Transfer'] as const).map((method) => (
@@ -184,7 +184,7 @@ export function ProfileModal({
                     key={method}
                     type="button"
                     onClick={() => setPayout((p) => ({ ...p, preferredMethod: method }))}
-                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                       payout.preferredMethod === method
                         ? 'bg-[#cfa7b8] text-[#16141d]'
                         : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -251,18 +251,18 @@ export function ProfileModal({
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-1">
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2.5 sm:gap-3 pt-1">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full px-5 py-2.5 text-xs font-semibold text-[#a198ac] hover:text-[#e4dfe9] bg-white/8 hover:bg-white/12 transition-colors cursor-pointer"
+              className="rounded-full px-5 min-h-[44px] py-2.5 text-xs font-semibold text-[#a198ac] hover:text-[#e4dfe9] bg-white/8 hover:bg-white/12 transition-colors cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="yume-cta rounded-full px-6 py-2.5 text-xs font-bold disabled:opacity-60 cursor-pointer"
+              className="yume-cta rounded-full px-6 min-h-[44px] py-2.5 text-xs font-bold disabled:opacity-60 cursor-pointer"
             >
               {saving ? 'Saving...' : 'Save Changes'}
             </button>
@@ -325,14 +325,14 @@ export function ProfileModal({
               </label>
             </div>
 
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <p className="text-[11px] text-[#a198ac]">
                 Takes effect immediately on all new logins.
               </p>
               <button
                 type="submit"
                 disabled={changingPassword}
-                className="rounded-full px-5 py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] hover:opacity-90 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                className="w-full sm:w-auto rounded-full px-5 min-h-[44px] py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] hover:opacity-90 disabled:opacity-60 cursor-pointer whitespace-nowrap"
               >
                 {changingPassword ? 'Updating...' : 'Update Password'}
               </button>

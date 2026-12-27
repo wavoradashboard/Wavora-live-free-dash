@@ -126,21 +126,21 @@ export function PosterGeneratorModal({
       subtitle="Switch between Coming Soon and Released Now themes and export a 1080 × 1350 PNG poster."
       maxWidth="max-w-4xl"
     >
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 flex flex-col items-center gap-2.5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
+        <div className="lg:col-span-7 flex flex-col items-center gap-2">
           <button
             type="button"
             onClick={() => artInputRef.current?.click()}
             title="Click poster to replace cover art"
-            className="w-full max-w-[390px] rounded-2xl overflow-hidden border border-white/15 shadow-2xl bg-[#131118] cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#cfa7b8]"
+            className="w-full max-w-[270px] sm:max-w-[390px] rounded-2xl overflow-hidden border border-white/15 shadow-2xl bg-[#131118] cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#cfa7b8]"
           >
             <canvas
               ref={canvasRef}
               className="w-full aspect-[4/5] block"
             />
           </button>
-          <p className="text-[11px] text-[#a198ac]">
-            Click poster artwork anytime to swap cover art · 1080 × 1350 HD PNG
+          <p className="text-[11px] text-[#a198ac] text-center">
+            Tap poster artwork anytime to swap cover art · 1080 × 1350 HD PNG
           </p>
         </div>
 
@@ -160,7 +160,7 @@ export function PosterGeneratorModal({
               <button
                 type="button"
                 onClick={() => handleModeChange('coming-soon')}
-                className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[42px] py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   mode === 'coming-soon'
                     ? 'bg-[#cfa7b8] text-[#16141d]'
                     : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -171,7 +171,7 @@ export function PosterGeneratorModal({
               <button
                 type="button"
                 onClick={() => handleModeChange('released-now')}
-                className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[42px] py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   mode === 'released-now'
                     ? 'bg-[#cfa7b8] text-[#16141d]'
                     : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -281,7 +281,7 @@ export function PosterGeneratorModal({
             type="button"
             onClick={handleDownload}
             disabled={downloading}
-            className="w-full yume-cta rounded-full py-3.5 px-6 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full yume-cta rounded-full min-h-[48px] py-3.5 px-6 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
           >
             <Download className="w-4 h-4" />
             <span>

@@ -402,7 +402,7 @@ export function ReleaseSuccessView({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Hidden Audio Element */}
       <audio
         ref={audioRef}
@@ -423,7 +423,7 @@ export function ReleaseSuccessView({
       />
 
       {/* 1. Confirmation Header & Live Visualizer */}
-      <section className="yume-panel rounded-[30px] p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+      <section className="yume-panel rounded-[24px] sm:rounded-[30px] p-4 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
         <div className="space-y-3 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#c4d1ca]/18 border border-[#c4d1ca]/35 px-3 py-1 text-[11px] font-bold text-[#c4d1ca]">
@@ -431,13 +431,13 @@ export function ReleaseSuccessView({
               <span>Submission Received • Vaulted</span>
             </span>
             <StatusBadge status={release.status} />
-            <span className="rounded-full bg-white/8 border border-white/10 px-3 py-1 text-[11px] font-mono text-[#a198ac]">
+            <span className="rounded-full bg-white/8 border border-white/10 px-3 py-1 text-[11px] font-mono text-[#a198ac] truncate max-w-full">
               Ref: {release.id}
             </span>
           </div>
 
           <div className="space-y-1">
-            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#e4dfe9] leading-tight">
+            <h1 className="font-display text-xl sm:text-3xl font-extrabold text-[#e4dfe9] leading-tight">
               Track Package Dispatched — {release.releaseName}
             </h1>
             <p className="text-xs sm:text-sm text-[#a198ac] max-w-2xl">
@@ -447,7 +447,7 @@ export function ReleaseSuccessView({
         </div>
 
         {/* Compact Live Audio Bar Visualizer */}
-        <div className="yume-card rounded-2xl px-4 py-3.5 flex items-center gap-4 shrink-0">
+        <div className="yume-card rounded-2xl px-4 py-3 flex items-center justify-between lg:justify-start gap-4 shrink-0">
           <div className="flex items-end gap-1 h-10" aria-hidden="true">
             {VISUALIZER_BAR_WEIGHTS.map((weight, idx) => (
               <span
@@ -475,7 +475,7 @@ export function ReleaseSuccessView({
       </section>
 
       {/* 2. Interactive Master Audio Player */}
-      <section className="yume-card rounded-[28px] p-5 sm:p-6 space-y-4">
+      <section className="yume-card rounded-[24px] sm:rounded-[28px] p-4 sm:p-6 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <CoverArt
@@ -496,13 +496,13 @@ export function ReleaseSuccessView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 w-full md:w-auto">
             {tracks.length > 1 && (
               <select
                 value={activeTrackIdx}
                 onChange={(e) => selectTrack(Number(e.target.value))}
                 aria-label="Select track to preview"
-                className="yume-input rounded-xl px-3 py-2 text-xs font-semibold max-w-[220px]"
+                className="yume-input rounded-xl px-3 py-2 text-xs font-semibold flex-1 sm:flex-initial min-w-0 sm:max-w-[220px]"
               >
                 {tracks.map((t, idx) => (
                   <option key={t.id} value={idx}>
@@ -518,7 +518,7 @@ export function ReleaseSuccessView({
                 disabled={activeTrackIdx === 0}
                 onClick={() => selectTrack(activeTrackIdx - 1)}
                 aria-label="Previous track"
-                className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/15 disabled:opacity-35 flex items-center justify-center text-[#e4dfe9] cursor-pointer"
+                className="w-11 h-11 sm:w-9 sm:h-9 rounded-full bg-white/8 hover:bg-white/15 disabled:opacity-35 flex items-center justify-center text-[#e4dfe9] cursor-pointer"
               >
                 <SkipBack className="w-4 h-4" />
               </button>
@@ -527,7 +527,7 @@ export function ReleaseSuccessView({
                 disabled={!activeTrack?.audioUrl}
                 onClick={togglePlayback}
                 aria-label={isPlaying ? 'Pause master' : 'Play master'}
-                className="yume-cta w-11 h-11 rounded-full flex items-center justify-center disabled:opacity-45 cursor-pointer"
+                className="yume-cta w-12 h-12 sm:w-11 sm:h-11 rounded-full flex items-center justify-center disabled:opacity-45 cursor-pointer"
               >
                 {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
               </button>
@@ -536,7 +536,7 @@ export function ReleaseSuccessView({
                 disabled={activeTrackIdx >= tracks.length - 1}
                 onClick={() => selectTrack(activeTrackIdx + 1)}
                 aria-label="Next track"
-                className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/15 disabled:opacity-35 flex items-center justify-center text-[#e4dfe9] cursor-pointer"
+                className="w-11 h-11 sm:w-9 sm:h-9 rounded-full bg-white/8 hover:bg-white/15 disabled:opacity-35 flex items-center justify-center text-[#e4dfe9] cursor-pointer"
               >
                 <SkipForward className="w-4 h-4" />
               </button>
@@ -545,7 +545,7 @@ export function ReleaseSuccessView({
         </div>
 
         {/* Scrubber & Volume Row */}
-        <div className="flex flex-col sm:flex-row sm:items-center gap-4 pt-1">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 pt-1">
           <div className="flex-1 flex items-center gap-3">
             <span className="text-[11px] font-mono text-[#a198ac] font-tabular w-10 text-right">
               {formatAudioTime(currentTime)}
@@ -571,7 +571,7 @@ export function ReleaseSuccessView({
               type="button"
               onClick={() => setMuted((m) => !m)}
               aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-              className="w-8 h-8 rounded-full bg-white/8 hover:bg-white/14 flex items-center justify-center text-[#a198ac] hover:text-[#e4dfe9] cursor-pointer"
+              className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-white/8 hover:bg-white/14 flex items-center justify-center text-[#a198ac] hover:text-[#e4dfe9] cursor-pointer"
             >
               {muted || volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
@@ -587,7 +587,7 @@ export function ReleaseSuccessView({
                 if (v > 0 && muted) setMuted(false);
               }}
               aria-label="Volume"
-              className="w-24 accent-[#c4d1ca] cursor-pointer"
+              className="flex-1 sm:w-24 sm:flex-initial accent-[#c4d1ca] cursor-pointer"
             />
           </div>
         </div>
@@ -600,20 +600,20 @@ export function ReleaseSuccessView({
       </section>
 
       {/* 3. Release Showcase, Spinning Vinyl & Receipt Downloads */}
-      <section className="yume-panel rounded-[30px] p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+      <section className="yume-panel rounded-[24px] sm:rounded-[30px] p-4 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
         {/* Left: Cover Art + Peeking Spinning Vinyl */}
         <div className="lg:col-span-5 flex flex-col items-center justify-center gap-4">
-          <div className="relative flex items-center justify-center pr-12 sm:pr-16 py-2">
+          <div className="relative flex items-center justify-center pr-10 sm:pr-16 py-2">
             {/* Peeking Vinyl */}
             <div
-              className={`absolute right-0 w-40 h-40 sm:w-48 sm:h-48 rounded-full bg-[#110f17] border border-white/15 shadow-2xl flex items-center justify-center transition-transform ${
+              className={`absolute right-0 w-36 h-36 sm:w-48 sm:h-48 rounded-full bg-[#110f17] border border-white/15 shadow-2xl flex items-center justify-center transition-transform ${
                 isPlaying ? 'animate-[spin_6s_linear_infinite]' : ''
               }`}
               aria-hidden="true"
             >
               <div className="w-[78%] h-[78%] rounded-full border border-white/10 flex items-center justify-center">
                 <div className="w-[72%] h-[72%] rounded-full border border-white/8 flex items-center justify-center">
-                  <div className="w-14 h-14 rounded-full bg-[#cfa7b8] flex items-center justify-center">
+                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#cfa7b8] flex items-center justify-center">
                     <div className="w-3 h-3 rounded-full bg-[#16141d]" />
                   </div>
                 </div>
@@ -624,7 +624,7 @@ export function ReleaseSuccessView({
             <CoverArt
               src={release.coverArtUrl}
               alt={release.releaseName}
-              className="relative z-10 w-44 h-44 sm:w-52 sm:h-52 rounded-[24px] shadow-2xl border border-white/20"
+              className="relative z-10 w-40 h-40 sm:w-52 sm:h-52 rounded-[24px] shadow-2xl border border-white/20"
             />
           </div>
 
@@ -639,36 +639,36 @@ export function ReleaseSuccessView({
         </div>
 
         {/* Right: Release Metadata Summary & 3 Receipt Action Buttons */}
-        <div className="lg:col-span-7 space-y-5">
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3.5">
+        <div className="lg:col-span-7 space-y-4 sm:space-y-5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 text-xs">
+            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3 sm:p-3.5">
               <p className="text-[#a198ac]">Genre / Sub-genre</p>
               <p className="mt-1 font-semibold text-[#e4dfe9] truncate">
                 {release.primaryGenre}{release.subGenre ? ` / ${release.subGenre}` : ''}
               </p>
             </div>
-            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3.5">
+            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3 sm:p-3.5">
               <p className="text-[#a198ac]">Language</p>
               <p className="mt-1 font-semibold text-[#e4dfe9]">{release.language}</p>
             </div>
-            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3.5">
+            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3 sm:p-3.5">
               <p className="text-[#a198ac]">Release Date</p>
               <p className="mt-1 font-semibold text-[#c4d1ca] font-tabular">
                 {formatDate(release.releaseDate)}
               </p>
               <p className="text-[10px] text-[#a198ac] mt-0.5">{getReleaseCountdown(release.releaseDate)}</p>
             </div>
-            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3.5">
+            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3 sm:p-3.5">
               <p className="text-[#a198ac]">Tracks</p>
               <p className="mt-1 font-semibold text-[#e4dfe9] font-tabular">
                 {tracks.length} Track{tracks.length === 1 ? '' : 's'}
               </p>
             </div>
-            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3.5">
+            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3 sm:p-3.5">
               <p className="text-[#a198ac]">Label / Imprint</p>
               <p className="mt-1 font-semibold text-[#e4dfe9] truncate">{release.labelName}</p>
             </div>
-            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3.5">
+            <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3 sm:p-3.5">
               <p className="text-[#a198ac]">UPC</p>
               <p className="mt-1 font-mono text-[#c4d1ca] font-tabular truncate">
                 {release.upc || 'Pending Admin'}
@@ -676,7 +676,7 @@ export function ReleaseSuccessView({
             </div>
           </div>
 
-          <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span>
               <strong className="text-[#cfa7b8]">C-Line:</strong>{' '}
               <span className="text-[#e4dfe9]">{release.cLine}</span>
@@ -687,11 +687,11 @@ export function ReleaseSuccessView({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={handlePrintReceipt}
-              className="yume-cta rounded-full px-4 py-2.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              className="yume-cta rounded-full px-4 min-h-[44px] py-2.5 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Download PDF Receipt</span>
@@ -699,7 +699,7 @@ export function ReleaseSuccessView({
             <button
               type="button"
               onClick={handleCopyManifest}
-              className="rounded-full px-4 py-2.5 text-xs font-semibold bg-white/8 hover:bg-white/15 border border-white/12 text-[#e4dfe9] inline-flex items-center gap-1.5 cursor-pointer"
+              className="rounded-full px-4 min-h-[44px] py-2.5 text-xs font-semibold bg-white/8 hover:bg-white/15 border border-white/12 text-[#e4dfe9] inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               {copiedManifest ? <Check className="w-3.5 h-3.5 text-[#c4d1ca]" /> : <ClipboardCopy className="w-3.5 h-3.5" />}
               <span>{copiedManifest ? 'Copied!' : 'Copy Metadata Text'}</span>
@@ -707,7 +707,7 @@ export function ReleaseSuccessView({
             <button
               type="button"
               onClick={handleDownloadTxtReceipt}
-              className="rounded-full px-4 py-2.5 text-xs font-semibold bg-white/8 hover:bg-white/15 border border-white/12 text-[#e4dfe9] inline-flex items-center gap-1.5 cursor-pointer"
+              className="rounded-full px-4 min-h-[44px] py-2.5 text-xs font-semibold bg-white/8 hover:bg-white/15 border border-white/12 text-[#e4dfe9] inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Download Text Receipt</span>
@@ -739,10 +739,10 @@ export function ReleaseSuccessView({
       </section>
 
       {/* 5. Custom "Coming Soon" / "Released Now" HD Poster Studio (1080x1350 PNG) */}
-      <section className="yume-panel rounded-[30px] p-6 sm:p-8 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="yume-panel rounded-[24px] sm:rounded-[30px] p-4 sm:p-8 space-y-5 sm:space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <div>
-            <h2 className="font-display text-xl sm:text-2xl font-bold text-[#e4dfe9]">
+            <h2 className="font-display text-lg sm:text-2xl font-bold text-[#e4dfe9]">
               HD Poster Studio (1080 × 1350 PNG)
             </h2>
             <p className="text-xs text-[#a198ac] mt-1">
@@ -754,16 +754,16 @@ export function ReleaseSuccessView({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
           {/* Left Controls */}
-          <div className="lg:col-span-5 space-y-5">
+          <div className="lg:col-span-5 space-y-4 sm:space-y-5">
             <div className="space-y-1.5">
               <span className="text-xs font-medium text-[#a198ac]">Poster Theme</span>
               <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#14121b]/80 border border-white/10">
                 <button
                   type="button"
                   onClick={() => handlePosterModeSwitch('coming-soon')}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[42px] py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     posterMode === 'coming-soon'
                       ? 'bg-[#cfa7b8] text-[#16141d]'
                       : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -774,7 +774,7 @@ export function ReleaseSuccessView({
                 <button
                   type="button"
                   onClick={() => handlePosterModeSwitch('released-now')}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[42px] py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     posterMode === 'released-now'
                       ? 'bg-[#cfa7b8] text-[#16141d]'
                       : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -831,7 +831,7 @@ export function ReleaseSuccessView({
               />
             </label>
 
-            <label className="flex items-center justify-between gap-3 rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5 cursor-pointer">
+            <label className="flex items-center justify-between gap-3 rounded-xl bg-white/5 border border-white/10 px-3.5 min-h-[44px] py-2.5 cursor-pointer">
               <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#e4dfe9]">
                 <Calendar className="w-3.5 h-3.5 text-[#cfa7b8]" />
                 <span>Show release date on poster</span>
@@ -856,10 +856,10 @@ export function ReleaseSuccessView({
               <button
                 type="button"
                 onClick={() => posterInputRef.current?.click()}
-                className="w-full rounded-2xl border border-dashed border-[#cfa7b8]/40 bg-[#cfa7b8]/8 hover:bg-[#cfa7b8]/14 px-4 py-4 text-xs font-semibold text-[#e4dfe9] flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                className="w-full rounded-2xl border border-dashed border-[#cfa7b8]/40 bg-[#cfa7b8]/8 hover:bg-[#cfa7b8]/14 px-4 min-h-[48px] py-3.5 text-xs font-semibold text-[#e4dfe9] flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 <Upload className="w-4 h-4 text-[#cfa7b8]" />
-                <span>{customPosterArt ? 'Replace Custom Poster Artwork' : 'Upload Custom Poster Art (PNG/JPG/WEBP)'}</span>
+                <span>{customPosterArt ? 'Replace Custom Artwork' : 'Upload Custom Poster Art (PNG/JPG/WEBP)'}</span>
               </button>
 
               {customPosterArt && (
@@ -878,7 +878,7 @@ export function ReleaseSuccessView({
               type="button"
               onClick={() => void handleDownloadPosterPng()}
               disabled={downloadingPoster}
-              className="w-full yume-cta rounded-full py-3.5 px-6 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
+              className="w-full yume-cta rounded-full min-h-[48px] py-3.5 px-6 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-55"
             >
               <Download className="w-4 h-4" />
               <span>
@@ -895,15 +895,15 @@ export function ReleaseSuccessView({
               type="button"
               onClick={() => posterInputRef.current?.click()}
               title="Click to customize poster artwork"
-              className="w-full max-w-[390px] rounded-[24px] overflow-hidden border border-white/15 shadow-2xl bg-[#131118] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#cfa7b8]"
+              className="w-full max-w-[300px] sm:max-w-[390px] rounded-[24px] overflow-hidden border border-white/15 shadow-2xl bg-[#131118] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#cfa7b8]"
             >
               <canvas
                 ref={posterCanvasRef}
                 className="w-full aspect-[4/5] block"
               />
             </button>
-            <p className="text-[11px] text-[#a198ac]">
-              Click poster preview to swap artwork · Live 1080 × 1350 export
+            <p className="text-[11px] text-[#a198ac] text-center">
+              Tap poster preview to swap artwork · Live 1080 × 1350 export
             </p>
           </div>
         </div>
@@ -942,11 +942,11 @@ export function ReleaseSuccessView({
         </div>
       </section>
 
-      <div className="flex flex-wrap items-center justify-center sm:justify-between gap-3 pt-1">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-center sm:justify-between gap-3 pt-1">
         <button
           type="button"
           onClick={onSubmitAnother}
-          className="rounded-full px-6 py-3 text-sm font-semibold bg-white/8 hover:bg-white/15 border border-white/12 text-[#e4dfe9] inline-flex items-center gap-2 cursor-pointer"
+          className="rounded-full px-6 min-h-[48px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/15 border border-white/12 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
         >
           <Music2 className="w-4 h-4 text-[#cfa7b8]" />
           <span>Submit Another Release</span>
@@ -954,7 +954,7 @@ export function ReleaseSuccessView({
         <button
           type="button"
           onClick={onViewCatalogue}
-          className="yume-cta rounded-full px-6 py-3 text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+          className="yume-cta rounded-full px-6 min-h-[48px] py-3 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
         >
           <Barcode className="w-4 h-4" />
           <span>View in Catalogue</span>

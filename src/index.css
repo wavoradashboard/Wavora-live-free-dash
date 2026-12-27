@@ -23,17 +23,40 @@
     color: #e4dfe9;
     font-family: "Plus Jakarta Sans", system-ui, sans-serif;
     scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
-    min-height: 100vh;
+    min-height: 100dvh;
     background-color: #16141d;
     background-image:
       radial-gradient(ellipse 70% 50% at 75% 15%, rgba(93, 79, 115, 0.14) 0%, rgba(22, 20, 29, 0) 70%),
       radial-gradient(ellipse 55% 45% at 15% 88%, rgba(130, 102, 120, 0.08) 0%, rgba(22, 20, 29, 0) 70%);
-    background-attachment: fixed;
     color: #e4dfe9;
     overflow-x: hidden;
+  }
+
+  @media (min-width: 768px) {
+    body {
+      background-attachment: fixed;
+    }
+  }
+
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
+
+  button,
+  a,
+  label,
+  select,
+  [role="button"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -48,6 +71,15 @@
 @layer utilities {
   .font-tabular {
     font-variant-numeric: tabular-nums;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
   }
 
   .yume-panel {
