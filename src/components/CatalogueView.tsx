@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, ChevronDown, ChevronUp, Disc3, Image as ImageIcon, Search, Sparkles } from 'lucide-react';
-import { formatDate } from '../lib/format';
+import { ArrowLeft, ChevronDown, ChevronUp, Disc3, ExternalLink, Image as ImageIcon, Search, Share2, Sparkles } from 'lucide-react';
+import { OFFICIAL_SMARTLINK_URL, formatDate } from '../lib/format';
 import type { ReleaseRecord, ReleaseStatus, UserProfile } from '../types';
 import { ReleaseSuccessView } from './ReleaseSuccessView';
 import { CoverArt, EmptyState, StatusBadge } from './ui';
@@ -90,21 +90,33 @@ export function CatalogueView({
             className="w-full yume-input rounded-full pl-10 pr-4 py-2.5 text-sm"
           />
         </div>
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:pb-0">
-          {STATUS_FILTERS.map((status) => (
-            <button
-              key={status}
-              type="button"
-              onClick={() => setStatusFilter(status)}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-                statusFilter === status
-                  ? 'bg-[#cfa7b8] text-[#16141d]'
-                  : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]'
-              }`}
-            >
-              {status}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 lg:pb-0">
+            {STATUS_FILTERS.map((status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setStatusFilter(status)}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+                  statusFilter === status
+                    ? 'bg-[#cfa7b8] text-[#16141d]'
+                    : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]'
+                }`}
+              >
+                {status}
+              </button>
+            ))}
+          </div>
+          <a
+            href={OFFICIAL_SMARTLINK_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap bg-[#c4d1ca]/12 hover:bg-[#c4d1ca]/20 border border-[#c4d1ca]/30 text-[#c4d1ca] inline-flex items-center gap-1.5 shrink-0 transition-colors"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span>Smartlink Maker</span>
+            <ExternalLink className="w-3 h-3 opacity-80" />
+          </a>
         </div>
       </div>
 
@@ -159,11 +171,20 @@ export function CatalogueView({
                     <button
                       type="button"
                       onClick={() => setDeliveryRelease(rel)}
-                      className="col-span-2 sm:col-span-1 yume-cta rounded-full px-4 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="yume-cta rounded-full px-4 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>Delivery View</span>
                     </button>
+                    <a
+                      href={OFFICIAL_SMARTLINK_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-full px-3.5 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-semibold bg-[#c4d1ca]/12 hover:bg-[#c4d1ca]/20 border border-[#c4d1ca]/30 text-[#c4d1ca] inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Smartlink</span>
+                    </a>
                     <button
                       type="button"
                       onClick={() => onOpenPoster(rel)}

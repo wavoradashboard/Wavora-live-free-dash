@@ -1,5 +1,5 @@
-import { ArrowRight, Bell, Disc3, ShieldCheck, Timer, TrendingUp, UploadCloud } from 'lucide-react';
-import { formatCurrency, formatDate, formatMonth, severityClasses } from '../lib/format';
+import { ArrowRight, Bell, Disc3, ExternalLink, ShieldCheck, Timer, TrendingUp, UploadCloud } from 'lucide-react';
+import { OFFICIAL_SMARTLINK_URL, formatCurrency, formatDate, formatMonth, severityClasses } from '../lib/format';
 import type {
   ArtistViewId,
   BroadcastMessage,
@@ -87,6 +87,15 @@ export function HomeView({
             >
               View Full Catalogue
             </button>
+            <a
+              href={OFFICIAL_SMARTLINK_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-full px-5 min-h-[46px] py-3 text-sm font-semibold text-[#c4d1ca] bg-[#c4d1ca]/10 hover:bg-[#c4d1ca]/18 border border-[#c4d1ca]/25 transition-colors inline-flex items-center justify-center gap-2"
+            >
+              <span>Smartlink Maker</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
           </div>
         </div>
 

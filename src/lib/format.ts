@@ -8,6 +8,8 @@ import type {
   TicketStatus,
 } from '../types';
 
+export const OFFICIAL_SMARTLINK_URL = 'https://www.wavora.live/smartlink';
+
 export function formatCurrency(amount: number, currency: CurrencyCode): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   if (currency === 'INR') {

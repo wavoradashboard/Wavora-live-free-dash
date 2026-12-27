@@ -14,12 +14,14 @@ import {
   ClipboardCopy,
   Disc3,
   Download,
+  ExternalLink,
   FileText,
   Music2,
   Pause,
   Play,
   Printer,
   RotateCcw,
+  Share2,
   ShieldCheck,
   SkipBack,
   SkipForward,
@@ -29,7 +31,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { formatDate } from '../lib/format';
+import { OFFICIAL_SMARTLINK_URL, formatDate } from '../lib/format';
 import {
   getDefaultPosterMode,
   renderWavoraPoster,
@@ -887,6 +889,16 @@ export function ReleaseSuccessView({
                   : `Download ${posterMode === 'coming-soon' ? 'Coming Soon' : 'Released Now'} PNG`}
               </span>
             </button>
+            <a
+              href={OFFICIAL_SMARTLINK_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full rounded-full min-h-[46px] py-3 px-5 text-xs font-bold flex items-center justify-center gap-2 bg-[#c4d1ca]/12 hover:bg-[#c4d1ca]/20 border border-[#c4d1ca]/30 text-[#c4d1ca] transition-colors"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>Open Official Smartlink Maker</span>
+              <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+            </a>
           </div>
 
           {/* Right Live 4:5 Poster Preview (pixel-identical to PNG export) */}

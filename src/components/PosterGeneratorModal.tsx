@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Calendar, Download, RotateCcw, Upload } from 'lucide-react';
+import { Calendar, Download, ExternalLink, RotateCcw, Share2, Upload } from 'lucide-react';
+import { OFFICIAL_SMARTLINK_URL } from '../lib/format';
 import {
   getDefaultPosterMode,
   renderWavoraPoster,
@@ -290,6 +291,16 @@ export function PosterGeneratorModal({
                 : `Download ${mode === 'coming-soon' ? 'Coming Soon' : 'Released Now'} PNG`}
             </span>
           </button>
+          <a
+            href={OFFICIAL_SMARTLINK_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full rounded-full min-h-[46px] py-3 px-5 text-xs font-bold flex items-center justify-center gap-2 bg-[#c4d1ca]/12 hover:bg-[#c4d1ca]/20 border border-[#c4d1ca]/30 text-[#c4d1ca] transition-colors"
+          >
+            <Share2 className="w-4 h-4" />
+            <span>Open Official Smartlink Maker</span>
+            <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+          </a>
         </div>
       </div>
     </Modal>

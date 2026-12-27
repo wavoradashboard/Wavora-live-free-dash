@@ -6,6 +6,7 @@ import {
   Building2,
   Database,
   Disc3,
+  ExternalLink,
   Home,
   IndianRupee,
   LifeBuoy,
@@ -16,6 +17,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Share2,
   Shield,
   UploadCloud,
   UserCircle2,
@@ -45,7 +47,12 @@ import {
   setCachedUser,
   setStoredToken,
 } from './lib/api';
-import { DAILY_MUSIC_FACTS, formatDate, severityClasses } from './lib/format';
+import {
+  DAILY_MUSIC_FACTS,
+  OFFICIAL_SMARTLINK_URL,
+  formatDate,
+  severityClasses,
+} from './lib/format';
 import type {
   AppViewId,
   DashboardSnapshot,
@@ -402,6 +409,21 @@ export default function App() {
               </button>
             );
           })}
+
+          <a
+            href={OFFICIAL_SMARTLINK_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setMobileMenuOpen(false)}
+            title={collapsed ? 'Smartlink Maker' : 'Official Smartlink Maker (wavora.live/smartlink)'}
+            className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'justify-between px-4'} py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/6`}
+          >
+            <span className="flex items-center min-w-0">
+              <Share2 className={`w-4 h-4 shrink-0 text-[#c4d1ca] ${collapsed ? '' : 'mr-3'}`} />
+              {!collapsed && <span className="truncate">Smartlink Maker</span>}
+            </span>
+            {!collapsed && <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />}
+          </a>
 
           {showAdminLinks && (
             <div className="pt-5 space-y-1.5">
