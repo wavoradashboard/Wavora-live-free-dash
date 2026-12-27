@@ -130,6 +130,24 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  // Prevent background scrolling and handle Escape key when mobile menu drawer is open
+  useEffect(() => {
+    if (mobileMenuOpen) {
+      const originalOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          setMobileMenuOpen(false);
+        }
+      };
+      window.addEventListener('keydown', handleKeyDown);
+      return () => {
+        document.body.style.overflow = originalOverflow;
+        window.removeEventListener('keydown', handleKeyDown);
+      };
+    }
+  }, [mobileMenuOpen]);
+
   // Safe session check on boot (supports localStorage, sessionStorage, and HttpOnly cookie fallback)
   useEffect(() => {
     let active = true;
@@ -571,41 +589,154 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Mobile Swipeable Slide-Out Drawer */}
+      {/* Mobile Fixed Native Slide-Out Drawer (Rock-solid, no floating/dragging) */}
       <AnimatePresence>
         {mobileMenuOpen && (
           <div className="fixed inset-0 z-50 lg:hidden flex">
+            {/* Backdrop overlay */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
               onClick={() => setMobileMenuOpen(false)}
-              className="fixed inset-0 bg-[#0d0918]/75 backdrop-blur-sm"
+              className="fixed inset-0 bg-[#07050d]/80 backdrop-blur-md"
+              aria-hidden="true"
             />
+
+            {/* Mobile Sheet Panel */}
             <motion.aside
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
-              transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-              drag="x"
-              dragConstraints={{ left: -280, right: 0 }}
-              dragElastic={0.12}
-              onDragEnd={(_e, info) => {
-                if (info.offset.x < -75 || info.velocity.x < -300) {
-                  setMobileMenuOpen(false);
-                }
-              }}
-              className="relative z-10 w-[285px] max-w-[84vw] h-full yume-panel rounded-r-[32px] overflow-y-auto yume-scroll"
+              transition={{ type: 'spring', damping: 28, stiffness: 300 }}
+              className="relative z-10 w-[295px] max-w-[85vw] h-[100dvh] bg-[#14101e] border-r border-white/10 shadow-2xl flex flex-col justify-between"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Navigation drawer"
             >
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                aria-label="Close navigation menu"
-                className="absolute top-3.5 right-3.5 w-11 h-11 rounded-full bg-white/10 hover:bg-white/18 flex items-center justify-center text-[#e4dfe9] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-              {sidebarContent(false)}
+              {/* Header: Brand + Close button (Never scrolls away) */}
+              <div className="shrink-0 flex items-center justify-between px-4 py-3.5 border-b border-white/8 bg-[#171223]">
+                <div className="pl-1">
+                  <YumeWordmark />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="w-10 h-10 rounded-full bg-white/8 hover:bg-white/15 active:bg-white/20 flex items-center justify-center text-[#e4dfe9] cursor-pointer transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Scrollable Navigation Body */}
+              <div className="flex-1 overflow-y-auto overscroll-contain px-3 py-3 space-y-4 yume-scroll">
+                <nav className="space-y-1" aria-label="Mobile navigation">
+                  <p className="px-3 text-[10px] font-bold text-[#a198ac]/70 uppercase tracking-wider pb-1">
+                    Artist Studio
+                  </p>
+                  {artistNav.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeView === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => navigateTo(item.id)}
+                        className={`w-full flex items-center px-3.5 py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer min-h-[46px] ${
+                          active
+                            ? 'bg-[#cfa7b8] text-[#16141d] shadow-md shadow-[#cfa7b8]/20 font-bold'
+                            : 'text-[#c8c2d2] hover:text-[#e4dfe9] hover:bg-white/6 active:bg-white/10'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0 mr-3" />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+
+                  <a
+                    href={OFFICIAL_SMARTLINK_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/6 active:bg-white/10 min-h-[46px]"
+                  >
+                    <span className="flex items-center min-w-0">
+                      <Share2 className="w-4 h-4 shrink-0 text-[#c4d1ca] mr-3" />
+                      <span className="truncate">Smartlink Maker</span>
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                  </a>
+
+                  {showAdminLinks && (
+                    <div className="pt-3 space-y-1 border-t border-white/6 mt-3">
+                      <p className="px-3 text-[10px] font-bold text-[#c4d1ca]/80 uppercase tracking-wider pb-1">
+                        Administration
+                      </p>
+                      {adminNav.map((item) => {
+                        const Icon = item.icon;
+                        const active = activeView === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => navigateTo(item.id)}
+                            className={`w-full flex items-center px-3.5 py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer min-h-[46px] ${
+                              active
+                                ? 'bg-[#c4d1ca] text-[#16141d] shadow-md shadow-[#c4d1ca]/20 font-bold'
+                                : 'text-[#c8c2d2] hover:text-[#e4dfe9] hover:bg-white/6 active:bg-white/10'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4 shrink-0 mr-3" />
+                            <span className="truncate">{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </nav>
+              </div>
+
+              {/* Pinned Bottom Actions Bar with Safe Area Inset */}
+              <div className="shrink-0 p-3 pt-2.5 border-t border-white/8 space-y-1 bg-[#14101e] pb-[calc(1rem+env(safe-area-inset-bottom))]">
+                <PWAInstallButton
+                  variant="sidebar"
+                  collapsed={false}
+                  onAfterAction={() => setMobileMenuOpen(false)}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFactOpen(true);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center px-3.5 min-h-[42px] py-2 rounded-2xl text-xs font-semibold text-[#c4d1ca] hover:bg-white/6 active:bg-white/10 cursor-pointer"
+                >
+                  <Lightbulb className="w-4 h-4 shrink-0 mr-3" />
+                  <span>Daily Music Fact</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(true);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center px-3.5 min-h-[42px] py-2 rounded-2xl text-xs font-semibold text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/6 active:bg-white/10 cursor-pointer"
+                >
+                  <UserCircle2 className="w-4 h-4 shrink-0 mr-3" />
+                  <span>Profile & Payouts</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="w-full flex items-center px-3.5 min-h-[42px] py-2 rounded-2xl text-xs font-semibold text-[#a198ac] hover:text-[#dfb0b3] hover:bg-white/6 active:bg-white/10 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4 shrink-0 mr-3" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
             </motion.aside>
           </div>
         )}
