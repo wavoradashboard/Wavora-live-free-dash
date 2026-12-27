@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Check, KeyRound, Lock, Mail, RefreshCw, User } f
 import { apiRequest, setStoredToken } from '../lib/api';
 import type { UserProfile } from '../types';
 import { WavoraDrawnLogo, YumeWordmark } from './BrandMark';
+import { OfflineIndicator, PWAInstallButton } from './PWAControls';
 
 type AuthMode = 'login' | 'signup' | 'forgot';
 
@@ -281,10 +282,11 @@ export function AuthScreen({
       {/* Top pill header matching theme reference */}
       <header className="w-full max-w-[1360px] mx-auto yume-topbar rounded-[22px] sm:rounded-full px-4 sm:px-7 py-2.5 sm:py-3 flex items-center justify-between gap-3">
         <YumeWordmark />
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           <span className="hidden sm:inline text-xs font-medium text-[#a198ac]">
             Free Artist Distribution Studio
           </span>
+          <PWAInstallButton variant="auth" />
           <button
             type="button"
             onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}
@@ -603,6 +605,7 @@ export function AuthScreen({
         <span>WAVORA LIVE · Free Plan (₹0 / Forever) · 70% Royalties</span>
         <span>10-Day Release Time · wavora.live</span>
       </footer>
+      <OfflineIndicator />
     </div>
   );
 }

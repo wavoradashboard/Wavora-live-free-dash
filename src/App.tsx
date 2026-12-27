@@ -34,6 +34,7 @@ import { ManageArtistsView } from './components/ManageArtistsView';
 import { ManageLabelsView } from './components/ManageLabelsView';
 import { NewReleaseWizard } from './components/NewReleaseWizard';
 import { PosterGeneratorModal } from './components/PosterGeneratorModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { ProfileModal } from './components/ProfileModal';
 import { RevenueDetailsModal, RevenueView } from './components/RevenueView';
 import { SpotifyMappingView } from './components/SpotifyMappingView';
@@ -459,6 +460,11 @@ export default function App() {
 
       {/* Bottom Settings / Logout */}
       <div className="space-y-1.5 pt-4 border-t border-white/10 pb-[env(safe-area-inset-bottom)]">
+        <PWAInstallButton
+          variant="sidebar"
+          collapsed={collapsed}
+          onAfterAction={() => setMobileMenuOpen(false)}
+        />
         <button
           type="button"
           onClick={() => {
@@ -596,6 +602,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton variant="topbar" />
             <button
               type="button"
               disabled={loadingSnapshot}
@@ -896,6 +903,7 @@ export default function App() {
       </Modal>
 
       <ToastNotice notice={notice} onDismiss={() => setNotice(null)} />
+      <OfflineIndicator />
 
       {/* Mobile Thumb-Zone Bottom Navigation Bar */}
       <nav

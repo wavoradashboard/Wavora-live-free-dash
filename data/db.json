@@ -1,6 +1,29 @@
 {
   "users": [
     {
+      "id": "usr_82f54630ea5c",
+      "email": "distronses@gmail.com",
+      "name": "Distronses",
+      "stageName": "Distronses",
+      "role": "artist",
+      "plan": "Free",
+      "status": "approved",
+      "planStartDate": "2026-12-27",
+      "planEndDate": "2027-12-27",
+      "authorizedCLines": [],
+      "authorizedPLines": [],
+      "payoutDetails": {
+        "upiId": "",
+        "bankName": "",
+        "ifscCode": "",
+        "accountNumber": "",
+        "preferredMethod": "UPI",
+        "accountHolderName": "Distronses"
+      },
+      "passwordHash": "77bcdb050ef96a42a8ee3724daae2f16:dedceae8b59b3e39d68ca1f06a54e3d3ee9aeb9050c02da1baab5389e361baff736d3de24663a9239275f3720ad82353c6051422e0252b7996753973b57d1f33",
+      "createdAt": "2026-12-27T11:56:05.225+00:00"
+    },
+    {
       "id": "usr_623491b0c1ce",
       "email": "damndamndiv@gmail.com",
       "name": "Kash",
@@ -112,7 +135,7 @@
         "preferredMethod": "UPI",
         "accountHolderName": "Divyansh"
       },
-      "passwordHash": "5556eedd237a3e0938a3f54b672a8367:08cb180bf41429dd168fb34a1e4c50c37b237d9a46acec6774febe93fa8af9e017428e9c02fad1dbc12bdcfd792a8930d4b428b5a3185d452769f19ded0bfa7b",
+      "passwordHash": "daef3aab30d69372c89071821fc4c9e6:a8b3020c54c87332ebb2685b7b3bf5b478716f52451ea411f31cdbde5ae89d425a49b63ee7ab84170e59f4e0ab7145a9098b5a77078f13e5c18ba3d489eae1a8",
       "createdAt": "2026-12-24T21:05:59.091+00:00"
     },
     {
@@ -179,6 +202,17 @@
     }
   ],
   "artists": [
+    {
+      "id": "art_b0dcaad03f2e",
+      "userId": "usr_5802502ed729",
+      "name": "MAFIA",
+      "spotifyUrl": "",
+      "appleMusicUrl": "",
+      "instagramUrl": "https://www.instagram.com/mafia.music.01?hvrq=MXBibm02aHRsOHFibA==",
+      "defaultCLine": "",
+      "defaultPLine": "",
+      "createdAt": "2026-12-27T13:33:06.404+00:00"
+    },
     {
       "id": "art_a497b6dd6ecb",
       "userId": "usr_7fac87e65b5e",
@@ -248,6 +282,102 @@
   ],
   "releases": [
     {
+      "id": "rel_48a729e14df3",
+      "userId": "usr_5802502ed729",
+      "artistEmail": "mafia.music8506@gmail.com",
+      "releaseName": "OH MERI JANE JANA",
+      "releaseType": "Single",
+      "mainArtist": "MAFIA",
+      "featuredArtists": "",
+      "otherArtists": "YUVRAJ MUSIC",
+      "language": "Hindi",
+      "contentType": "Original",
+      "primaryGenre": "R&B",
+      "subGenre": "Bedroom R&B",
+      "labelName": "Damn Studios",
+      "upc": "",
+      "contentId": true,
+      "cLine": "© 2026 Damn Studios",
+      "pLine": "℗ 2026 Damn Studios",
+      "releaseDate": "2027-01-10",
+      "coverArtUrl": "/api/files/file_5bdbabc9c8ea",
+      "pitchingNote": "SUNTE RAHO...❤️",
+      "tracks": [
+        {
+          "id": "trk_652d52f5420f",
+          "isrc": "",
+          "genre": "Pop",
+          "lyrics": "",
+          "audioUrl": "/api/files/file_6f7bab233dcc",
+          "composer": "LALIT SOOD",
+          "explicit": false,
+          "language": "English",
+          "lyricist": "LALIT SOOD",
+          "producer": "YUVRAJ MUSIC",
+          "subGenre": "Bedroom R&B",
+          "contentId": true,
+          "driveLink": "",
+          "trackName": "OH MERI JANE JANA",
+          "mainArtist": "MAFIA",
+          "otherArtists": "",
+          "audioFileName": "MAFIA - O MERI JANE JANA _ PROD. YUVRAJ MUSIC _ HINDI RAP SONG _ 2026 [coj6-Ibhsyo].wav",
+          "featuredArtists": ""
+        }
+      ],
+      "status": "Rejected",
+      "reviewerFeedback": "Got match with a free for profit beat - https://youtu.be/DaDt8erN_dA?si=AA1fsxctuJVlduL8",
+      "submittedAt": "2026-12-27T13:44:19.995+00:00",
+      "updatedAt": "2026-12-27T15:39:35.573+00:00"
+    },
+    {
+      "id": "rel_865843a39770",
+      "userId": "usr_5802502ed729",
+      "artistEmail": "mafia.music8506@gmail.com",
+      "releaseName": "No safe zone",
+      "releaseType": "Single",
+      "mainArtist": "MAFIA",
+      "featuredArtists": "",
+      "otherArtists": "Mafia",
+      "language": "Hindi",
+      "contentType": "Original",
+      "primaryGenre": "Hip-Hop / Rap",
+      "subGenre": "Desi Hip-Hop",
+      "labelName": "Damn Studios",
+      "upc": "",
+      "contentId": true,
+      "cLine": "© 2026 Damn Studios",
+      "pLine": "℗ 2026 Damn Studios",
+      "releaseDate": "2027-01-10",
+      "coverArtUrl": "/api/files/file_a9ac854d9216",
+      "pitchingNote": "",
+      "tracks": [
+        {
+          "id": "trk_504af1b40bae",
+          "isrc": "",
+          "genre": "Hip-Hop / Rap",
+          "lyrics": "",
+          "audioUrl": "/api/files/file_24a1e31dbab4",
+          "composer": "Lalit sood",
+          "explicit": false,
+          "language": "Hindi",
+          "lyricist": "Lalit sood",
+          "producer": "Mafia",
+          "subGenre": "Desi Hip-Hop",
+          "contentId": true,
+          "driveLink": "",
+          "trackName": "No safe zone",
+          "mainArtist": "MAFIA",
+          "otherArtists": "",
+          "audioFileName": "1-The Mafias - NO SAFE ZONE 🎧 - 1797857017954 2026-12-21 18_13 2026-12-21 18_14.wav",
+          "featuredArtists": ""
+        }
+      ],
+      "status": "Rejected",
+      "reviewerFeedback": "High match with - https://open.spotify.com/track/0lmqGM1OPxe0tQ55QRYwj7?si=e67f151b050748ac",
+      "submittedAt": "2026-12-27T13:39:26.668+00:00",
+      "updatedAt": "2026-12-27T15:39:02.186+00:00"
+    },
+    {
       "id": "rel_ec0f3d69cba8",
       "userId": "usr_7fac87e65b5e",
       "artistEmail": "akashdady768@gmail.com",
@@ -294,54 +424,6 @@
       "reviewerFeedback": "",
       "submittedAt": "2026-12-25T20:43:23.294+00:00",
       "updatedAt": "2026-12-25T21:06:22.673+00:00"
-    },
-    {
-      "id": "rel_93253a3d62a2",
-      "userId": "usr_707e76a16f38",
-      "artistEmail": "demisedamn@gmail.com",
-      "releaseName": "Haal kya hain",
-      "releaseType": "Single",
-      "mainArtist": "Demise",
-      "featuredArtists": "",
-      "otherArtists": "",
-      "language": "English",
-      "contentType": "Original",
-      "primaryGenre": "Hip-Hop / Rap",
-      "subGenre": "Boom Bap",
-      "labelName": "Damn Studios",
-      "upc": "",
-      "contentId": false,
-      "cLine": "© 2026 Damn Studios",
-      "pLine": "℗ 2026 Damn Studios",
-      "releaseDate": "2027-01-08",
-      "coverArtUrl": "/api/files/file_6110b3c08dd6",
-      "pitchingNote": "",
-      "tracks": [
-        {
-          "id": "trk_0c97026bbab3",
-          "isrc": "",
-          "genre": "Hip-Hop / Rap",
-          "lyrics": "",
-          "audioUrl": "/api/files/file_5b5dd88d201c",
-          "composer": "Divyansh Singh",
-          "explicit": false,
-          "language": "English",
-          "lyricist": "Divyansh Singh",
-          "producer": "DAMN",
-          "subGenre": "Boom Bap",
-          "contentId": false,
-          "driveLink": "",
-          "trackName": "Haal kya hain",
-          "mainArtist": "Demise",
-          "otherArtists": "",
-          "audioFileName": "AAKASH ksks (1).wav",
-          "featuredArtists": "Damn"
-        }
-      ],
-      "status": "Rejected",
-      "reviewerFeedback": "okhai",
-      "submittedAt": "2026-12-25T16:04:09.683+00:00",
-      "updatedAt": "2026-12-25T16:18:08.607+00:00"
     }
   ],
   "statements": [],
@@ -351,6 +433,66 @@
   "spotifyMappings": [],
   "broadcasts": [],
   "files": [
+    {
+      "id": "file_6f7bab233dcc",
+      "originalName": "MAFIA - O MERI JANE JANA _ PROD. YUVRAJ MUSIC _ HINDI RAP SONG _ 2026 [coj6-Ibhsyo].wav",
+      "mimeType": "audio/wav",
+      "diskName": "uploads/mafia/oh-meri-jane-jana.wav",
+      "size": 30089322,
+      "uploadedBy": "usr_5802502ed729",
+      "createdAt": "2026-12-27T13:43:34.632+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_24a1e31dbab4",
+      "originalName": "1-The Mafias - NO SAFE ZONE 🎧 - 1797857017954 2026-12-21 18_13 2026-12-21 18_14.wav",
+      "mimeType": "audio/wav",
+      "diskName": "uploads/mafia/no-safe-zone.wav",
+      "size": 32501800,
+      "uploadedBy": "usr_5802502ed729",
+      "createdAt": "2026-12-27T13:38:25.297+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_5bdbabc9c8ea",
+      "originalName": "imresizer-resize-file_00000000efa092a78e6904cec677b61c.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/mafia/imresizer-resize-file-00000000efa092a78e6904cec677b61c-cover.jpg",
+      "size": 1330475,
+      "uploadedBy": "usr_5802502ed729",
+      "createdAt": "2026-12-27T13:36:55.959+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_a9ac854d9216",
+      "originalName": "1000014758.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/mafia/1000014758-cover.jpg",
+      "size": 2256290,
+      "uploadedBy": "usr_5802502ed729",
+      "createdAt": "2026-12-27T13:19:41.625+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_9a6c64dda554",
+      "originalName": "Triple Damage.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/div/triple-damage-cover.jpg",
+      "size": 2405359,
+      "uploadedBy": "usr_93c365e14b6f",
+      "createdAt": "2026-12-27T12:23:22.266+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_86037e604af2",
+      "originalName": "Triple Damage.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/div/triple-damage-cover-2.jpg",
+      "size": 2405359,
+      "uploadedBy": "usr_93c365e14b6f",
+      "createdAt": "2026-12-27T12:22:24.666+00:00",
+      "provider": "supabase"
+    },
     {
       "id": "file_5f04ff4b2191",
       "originalName": "TRIPLE DAMAGE BY SHARWANAASH - 320kbps 44.1kHz.wav",
@@ -372,16 +514,6 @@
       "provider": "r2"
     },
     {
-      "id": "file_5b5dd88d201c",
-      "originalName": "AAKASH ksks (1).wav",
-      "mimeType": "audio/wav",
-      "diskName": "uploads/demise/haal-kya-hain.wav",
-      "size": 37838216,
-      "uploadedBy": "usr_707e76a16f38",
-      "createdAt": "2026-12-25T16:04:02.302+00:00",
-      "provider": "r2"
-    },
-    {
       "id": "file_e9e0aa9d184c",
       "originalName": "imresizer-resize-1797429028893(1).jpg",
       "mimeType": "image/jpeg",
@@ -389,16 +521,6 @@
       "size": 835678,
       "uploadedBy": "usr_707e76a16f38",
       "createdAt": "2026-12-25T16:01:58.208+00:00",
-      "provider": "r2"
-    },
-    {
-      "id": "file_6110b3c08dd6",
-      "originalName": "Baddie kehti Daddy..jpg",
-      "mimeType": "image/jpeg",
-      "diskName": "uploads/demise/baddie-kehti-daddy-cover.jpg",
-      "size": 857077,
-      "uploadedBy": "usr_707e76a16f38",
-      "createdAt": "2026-12-25T16:01:09.859+00:00",
       "provider": "r2"
     },
     {
