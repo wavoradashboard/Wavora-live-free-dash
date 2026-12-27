@@ -19,6 +19,7 @@ import type {
   PayoutRequest,
   ReleaseRecord,
   RoyaltyStatement,
+  SpotifyMappingRequest,
   SupportTicket,
 } from '../src/types.ts';
 
@@ -89,6 +90,20 @@ export async function pingSupabase(): Promise<{
   }
 }
 
+const SPOTIFY_MAPPING_CARRIER_CATEGORY = '__SPOTIFY_MAPPING__';
+
+function isMissingRelationError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    msg.includes('wavora_spotify_mappings') &&
+      (msg.includes('does not exist') || msg.includes('schema cache') || msg.includes('could not find'))
+  );
+}
+
 export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> {
   const sb = getSupabase();
   if (!sb) return null;
@@ -102,6 +117,7 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     payoutsRes,
     ticketsRes,
     oacRes,
+    spotifyMappingsRes,
     broadcastsRes,
     filesRes,
   ] = await Promise.all([
@@ -113,9 +129,12 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     sb.from('wavora_payouts').select('*').order('created_at', { ascending: false }),
     sb.from('wavora_tickets').select('*').order('created_at', { ascending: false }),
     sb.from('wavora_oac_requests').select('*').order('created_at', { ascending: false }),
+    sb.from('wavora_spotify_mappings').select('*').order('created_at', { ascending: false }),
     sb.from('wavora_broadcasts').select('*').order('created_at', { ascending: false }),
     sb.from('wavora_files').select('*').order('created_at', { ascending: false }),
   ]);
+
+  const spotifyMissing = isMissingRelationError(spotifyMappingsRes.error);
 
   const firstError =
     usersRes.error ||
@@ -126,6 +145,7 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     payoutsRes.error ||
     ticketsRes.error ||
     oacRes.error ||
+    (!spotifyMissing ? spotifyMappingsRes.error : null) ||
     broadcastsRes.error ||
     filesRes.error;
 
@@ -234,19 +254,35 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     updatedAt: String(r.updated_at),
   }));
 
-  const tickets: SupportTicket[] = (ticketsRes.data || []).map((r: Record<string, unknown>) => ({
-    id: String(r.id),
-    userId: String(r.user_id),
-    artistName: String(r.artist_name),
-    artistEmail: String(r.artist_email),
-    subject: String(r.subject),
-    category: String(r.category),
-    message: String(r.message),
-    status: r.status === 'Resolved' ? 'Resolved' : 'Pending',
-    adminReply: String(r.admin_reply || ''),
-    createdAt: String(r.created_at),
-    updatedAt: String(r.updated_at),
-  }));
+  const carrierMappings: SpotifyMappingRequest[] = [];
+  const tickets: SupportTicket[] = [];
+  for (const r of ticketsRes.data || []) {
+    const category = String((r as Record<string, unknown>).category || '');
+    if (category === SPOTIFY_MAPPING_CARRIER_CATEGORY) {
+      try {
+        const parsed = JSON.parse(String((r as Record<string, unknown>).message || '{}')) as SpotifyMappingRequest;
+        if (parsed && parsed.id) {
+          carrierMappings.push(parsed);
+          continue;
+        }
+      } catch {
+        // Ignore malformed carrier row
+      }
+    }
+    tickets.push({
+      id: String((r as Record<string, unknown>).id),
+      userId: String((r as Record<string, unknown>).user_id),
+      artistName: String((r as Record<string, unknown>).artist_name),
+      artistEmail: String((r as Record<string, unknown>).artist_email),
+      subject: String((r as Record<string, unknown>).subject),
+      category,
+      message: String((r as Record<string, unknown>).message),
+      status: (r as Record<string, unknown>).status === 'Resolved' ? 'Resolved' : 'Pending',
+      adminReply: String((r as Record<string, unknown>).admin_reply || ''),
+      createdAt: String((r as Record<string, unknown>).created_at),
+      updatedAt: String((r as Record<string, unknown>).updated_at),
+    });
+  }
 
   const oacRequests: OACRequest[] = (oacRes.data || []).map((r: Record<string, unknown>) => ({
     id: String(r.id),
@@ -260,6 +296,31 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   }));
+
+  const tableMappings: SpotifyMappingRequest[] = spotifyMissing
+    ? []
+    : (spotifyMappingsRes.data || []).map((r: Record<string, unknown>) => ({
+        id: String(r.id),
+        userId: String(r.user_id),
+        registeredEmail: String(r.registered_email),
+        songName: String(r.song_name),
+        songUrl: String(r.song_url),
+        isrc: String(r.isrc),
+        spotifyArtistUrl: String(r.spotify_artist_url),
+        artistName: String(r.artist_name),
+        termsAccepted: r.terms_accepted !== false,
+        status: (r.status as SpotifyMappingRequest['status']) || 'Pending',
+        adminNote: String(r.admin_note || ''),
+        createdAt: String(r.created_at),
+        updatedAt: String(r.updated_at),
+      }));
+
+  const spotifyMappingMap = new Map<string, SpotifyMappingRequest>();
+  for (const m of carrierMappings) spotifyMappingMap.set(m.id, m);
+  for (const m of tableMappings) spotifyMappingMap.set(m.id, m);
+  const spotifyMappings = Array.from(spotifyMappingMap.values()).sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
 
   const broadcasts: BroadcastMessage[] = (broadcastsRes.data || []).map((r: Record<string, unknown>) => ({
     id: String(r.id),
@@ -292,6 +353,7 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     payouts,
     tickets,
     oacRequests,
+    spotifyMappings,
     broadcasts,
     files,
   };
@@ -334,6 +396,7 @@ export type DbCollectionKey =
   | 'payouts'
   | 'tickets'
   | 'oacRequests'
+  | 'spotifyMappings'
   | 'broadcasts'
   | 'files';
 
@@ -455,6 +518,40 @@ function toSupabaseOacRow(o: OACRequest) {
   };
 }
 
+function toSupabaseSpotifyMappingRow(m: SpotifyMappingRequest) {
+  return {
+    id: m.id,
+    user_id: m.userId,
+    registered_email: m.registeredEmail,
+    song_name: m.songName,
+    song_url: m.songUrl,
+    isrc: m.isrc,
+    spotify_artist_url: m.spotifyArtistUrl,
+    artist_name: m.artistName,
+    terms_accepted: m.termsAccepted,
+    status: m.status,
+    admin_note: m.adminNote,
+    created_at: m.createdAt,
+    updated_at: m.updatedAt,
+  };
+}
+
+function toSupabaseSpotifyMappingCarrierTicketRow(m: SpotifyMappingRequest) {
+  return {
+    id: m.id,
+    user_id: m.userId,
+    artist_name: m.artistName,
+    artist_email: m.registeredEmail,
+    subject: `Spotify Mapping: ${m.songName}`,
+    category: SPOTIFY_MAPPING_CARRIER_CATEGORY,
+    message: JSON.stringify(m),
+    status: m.status === 'Pending' ? 'Pending' : 'Resolved',
+    admin_reply: m.adminNote,
+    created_at: m.createdAt,
+    updated_at: m.updatedAt,
+  };
+}
+
 function toSupabaseBroadcastRow(b: BroadcastMessage) {
   return {
     id: b.id,
@@ -527,6 +624,29 @@ export async function pushDatabaseToSupabase(
   if (want('oacRequests')) {
     tasks.push(upsertTableRows(sb, 'wavora_oac_requests', db.oacRequests.map(toSupabaseOacRow)));
   }
+  if (want('spotifyMappings')) {
+    const rows = db.spotifyMappings.map(toSupabaseSpotifyMappingRow);
+    if (rows.length > 0) {
+      tasks.push(
+        (async () => {
+          const { error } = await sb
+            .from('wavora_spotify_mappings')
+            .upsert(rows, { onConflict: 'id' });
+          if (error) {
+            if (isMissingRelationError(error)) {
+              const carrierRows = db.spotifyMappings.map(toSupabaseSpotifyMappingCarrierTicketRow);
+              const fallback = await sb.from('wavora_tickets').upsert(carrierRows, { onConflict: 'id' });
+              if (fallback.error) {
+                throw new Error(`Supabase upsert wavora_tickets fallback error: ${fallback.error.message}`);
+              }
+              return;
+            }
+            throw new Error(`Supabase upsert wavora_spotify_mappings error: ${error.message}`);
+          }
+        })(),
+      );
+    }
+  }
   if (want('broadcasts')) {
     tasks.push(upsertTableRows(sb, 'wavora_broadcasts', db.broadcasts.map(toSupabaseBroadcastRow)));
   }
@@ -554,7 +674,7 @@ export async function deleteRowsByColumnFromSupabase(
   const sb = getSupabase();
   if (!sb) return;
   const { error } = await sb.from(table).delete().eq(column, value);
-  if (error) {
+  if (error && !isMissingRelationError(error)) {
     throw new Error(`Supabase delete ${table}.${column} error: ${error.message}`);
   }
 }

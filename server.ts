@@ -54,6 +54,7 @@ import type {
   PayoutRequest,
   ReleaseRecord,
   RoyaltyStatement,
+  SpotifyMappingRequest,
   SupportTicket,
   TrackItem,
 } from './src/types.ts';
@@ -1074,6 +1075,9 @@ app.get(
         payouts: [...db.payouts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
         tickets: [...db.tickets].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
         oacRequests: [...db.oacRequests].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        spotifyMappings: [...(db.spotifyMappings || [])].sort((a, b) =>
+          b.createdAt.localeCompare(a.createdAt),
+        ),
         broadcasts: [...db.broadcasts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       });
       return;
@@ -1098,6 +1102,9 @@ app.get(
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       oacRequests: db.oacRequests
         .filter((o) => o.userId === targetUser.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      spotifyMappings: (db.spotifyMappings || [])
+        .filter((m) => m.userId === targetUser.id)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       broadcasts: db.broadcasts
         .filter((b) => b.targetUserId === null || b.targetUserId === targetUser.id)
@@ -1684,6 +1691,70 @@ app.post(
   }),
 );
 
+// Spotify Profile Mapping Requests
+const spotifyMappingSchema = z.object({
+  asUserId: z.string().optional(),
+  registeredEmail: flexibleEmail,
+  songName: z.string().trim().min(1, 'Song name is required.').max(200),
+  songUrl: z
+    .string()
+    .trim()
+    .url('Enter a valid Spotify Song URL (https://...).')
+    .max(400)
+    .refine((val) => /^https?:\/\//i.test(val), 'Song URL must start with https:// or http://.'),
+  isrc: z.string().trim().min(5, 'Valid ISRC is required.').max(32),
+  spotifyArtistUrl: z
+    .string()
+    .trim()
+    .min(2, 'Enter your Spotify Artist URL or "Create A New Artist Profile".')
+    .max(400)
+    .refine((val) => {
+      const lower = val.toLowerCase();
+      if (lower.includes('create a new artist profile')) return true;
+      return /^https?:\/\/[^\s]+$/i.test(val);
+    }, 'Enter a valid https:// Spotify Artist URL or write "Create A New Artist Profile".'),
+  artistName: z.string().trim().min(1, 'Artist name is required.').max(160),
+  termsAccepted: z.literal(true, {
+    message: 'You must accept the Terms & Conditions to submit.',
+  }),
+});
+
+app.post(
+  '/api/spotify-mappings',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = spotifyMappingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Check Spotify Profile Mapping fields.',
+      });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const actor = resolveEffectiveUser(req, db, parsed.data.asUserId);
+    const now = new Date().toISOString();
+    const record: SpotifyMappingRequest = {
+      id: makeId('spm'),
+      userId: actor.id,
+      registeredEmail: parsed.data.registeredEmail.trim().toLowerCase(),
+      songName: parsed.data.songName.trim(),
+      songUrl: parsed.data.songUrl.trim(),
+      isrc: parsed.data.isrc.trim().toUpperCase(),
+      spotifyArtistUrl: parsed.data.spotifyArtistUrl.trim(),
+      artistName: parsed.data.artistName.trim(),
+      termsAccepted: true,
+      status: 'Pending',
+      adminNote: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    if (!Array.isArray(db.spotifyMappings)) db.spotifyMappings = [];
+    db.spotifyMappings.unshift(record);
+    await commitDb(db, ['spotifyMappings']);
+    res.status(201).json({ spotifyMapping: record });
+  }),
+);
+
 // ------------------------------------------------------------
 // ADMIN ENDPOINTS
 // ------------------------------------------------------------
@@ -2086,6 +2157,7 @@ app.delete(
         deleteRowsByColumnFromSupabase('wavora_payouts', 'user_id', target.id),
         deleteRowsByColumnFromSupabase('wavora_tickets', 'user_id', target.id),
         deleteRowsByColumnFromSupabase('wavora_oac_requests', 'user_id', target.id),
+        deleteRowsByColumnFromSupabase('wavora_spotify_mappings', 'user_id', target.id),
         deleteRowsByColumnFromSupabase('wavora_broadcasts', 'target_user_id', target.id),
         ...Array.from(labelIdsToRemove).map((lid) => deleteRowFromSupabase('wavora_labels', lid)),
         ...Array.from(fileIdsToRemove).map((fid) => deleteRowFromSupabase('wavora_files', fid)),
@@ -2099,6 +2171,7 @@ app.delete(
     db.payouts = db.payouts.filter((p) => p.userId !== target.id);
     db.tickets = db.tickets.filter((t) => t.userId !== target.id);
     db.oacRequests = db.oacRequests.filter((o) => o.userId !== target.id);
+    db.spotifyMappings = (db.spotifyMappings || []).filter((m) => m.userId !== target.id);
     db.broadcasts = db.broadcasts.filter((b) => b.targetUserId !== target.id);
     db.labels = db.labels.filter((l) => !labelIdsToRemove.has(l.id));
     db.files = db.files.filter((f) => !fileIdsToRemove.has(f.id));
@@ -2139,6 +2212,36 @@ app.patch(
     db.oacRequests[idx].updatedAt = new Date().toISOString();
     await commitDb(db, ['oacRequests']);
     res.json({ oacRequest: db.oacRequests[idx] });
+  }),
+);
+
+// Admin: Spotify Profile Mapping decision
+app.patch(
+  '/api/admin/spotify-mappings/:id',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = z
+      .object({
+        status: z.enum(['Pending', 'Approved', 'Rejected']),
+        adminNote: z.string().max(1000).default(''),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid Spotify mapping update.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    if (!Array.isArray(db.spotifyMappings)) db.spotifyMappings = [];
+    const idx = db.spotifyMappings.findIndex((m) => m.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Spotify mapping request not found.' });
+      return;
+    }
+    db.spotifyMappings[idx].status = parsed.data.status;
+    db.spotifyMappings[idx].adminNote = parsed.data.adminNote.trim();
+    db.spotifyMappings[idx].updatedAt = new Date().toISOString();
+    await commitDb(db, ['spotifyMappings']);
+    res.json({ spotifyMapping: db.spotifyMappings[idx] });
   }),
 );
 

@@ -122,6 +122,22 @@ create table if not exists public.wavora_oac_requests (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.wavora_spotify_mappings (
+  id text primary key,
+  user_id text not null references public.wavora_users(id) on delete cascade,
+  registered_email text not null,
+  song_name text not null,
+  song_url text not null,
+  isrc text not null,
+  spotify_artist_url text not null,
+  artist_name text not null,
+  terms_accepted boolean not null default true,
+  status text not null default 'Pending' check (status in ('Pending', 'Approved', 'Rejected')),
+  admin_note text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists public.wavora_broadcasts (
   id text primary key,
   title text not null,
@@ -153,6 +169,7 @@ alter table public.wavora_statements enable row level security;
 alter table public.wavora_payouts enable row level security;
 alter table public.wavora_tickets enable row level security;
 alter table public.wavora_oac_requests enable row level security;
+alter table public.wavora_spotify_mappings enable row level security;
 alter table public.wavora_broadcasts enable row level security;
 alter table public.wavora_files enable row level security;
 

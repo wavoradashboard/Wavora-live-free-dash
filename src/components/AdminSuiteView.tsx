@@ -11,6 +11,7 @@ import {
   FileText,
   IndianRupee,
   LifeBuoy,
+  Link2,
   LogIn,
   Plus,
   RefreshCw,
@@ -77,8 +78,11 @@ export function AdminSuiteView({
     status: 'approved' as UserProfile['status'],
   });
 
-  // Support replies
+  // Support replies & Spotify mapping notes
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [spotifyNoteDrafts, setSpotifyNoteDrafts] = useState<Record<string, string>>({});
+  const [spotifyFilter, setSpotifyFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All');
+  const [spotifySearch, setSpotifySearch] = useState('');
 
   // Payout ledger
   const [payoutFilter, setPayoutFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All');
@@ -120,6 +124,8 @@ export function AdminSuiteView({
   const pendingTickets = snapshot.tickets.filter((t) => t.status === 'Pending').length;
   const pendingUsers = snapshot.users.filter((u) => u.status === 'pending').length;
   const pendingOac = snapshot.oacRequests.filter((o) => o.status === 'Pending').length;
+  const spotifyMappings = snapshot.spotifyMappings || [];
+  const pendingSpotifyMappings = spotifyMappings.filter((m) => m.status === 'Pending').length;
 
   async function handleSync() {
     setSyncing(true);
@@ -315,6 +321,27 @@ export function AdminSuiteView({
     }
   }
 
+  async function decideSpotifyMapping(id: string, status: 'Approved' | 'Rejected') {
+    const customNote = (spotifyNoteDrafts[id] ?? '').trim();
+    const defaultNote =
+      status === 'Approved'
+        ? 'Spotify profile mapping submitted. Changes reflect within 24–48 hours (up to 6–7 working days).'
+        : 'Details could not be verified for Spotify mapping. Check ISRC, Song URL, or release status.';
+    try {
+      await apiRequest(`/api/admin/spotify-mappings/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status,
+          adminNote: customNote || defaultNote,
+        }),
+      });
+      onNotify('success', `Spotify mapping request marked ${status.toLowerCase()}.`);
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Update failed.');
+    }
+  }
+
   async function resolveTicket(id: string, status: 'Pending' | 'Resolved') {
     const adminReply = replyDrafts[id] ?? '';
     try {
@@ -463,6 +490,7 @@ export function AdminSuiteView({
         { id: 'releases', title: 'Release Queue', count: pendingReleases, icon: Disc3 },
         { id: 'members', title: 'Members & Access', count: pendingUsers, icon: Users },
         { id: 'oac', title: 'OAC Requests', count: pendingOac, icon: BadgeCheck },
+        { id: 'spotify-mapping', title: 'Spotify Mapping', count: pendingSpotifyMappings, icon: Link2 },
         { id: 'support', title: 'Support Desk', count: pendingTickets, icon: LifeBuoy },
       ],
     },
@@ -533,6 +561,13 @@ export function AdminSuiteView({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('spotify-mapping')}
+            className="min-h-[40px] rounded-full px-3 py-2 text-xs font-semibold bg-[#b9b2e6]/15 hover:bg-[#b9b2e6]/25 text-[#d4cff6] border border-[#b9b2e6]/30 cursor-pointer font-tabular text-center"
+          >
+            {pendingSpotifyMappings} Spotify Mappings
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('support')}
             className="min-h-[40px] rounded-full px-3 py-2 text-xs font-semibold bg-[#4b3f5e]/40 hover:bg-[#4b3f5e]/60 text-[#e4dfe9] border border-white/15 cursor-pointer font-tabular text-center"
           >
@@ -542,7 +577,7 @@ export function AdminSuiteView({
             type="button"
             onClick={handleSync}
             disabled={syncing}
-            className="min-h-[40px] yume-cta rounded-full px-4 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="col-span-2 sm:col-span-1 min-h-[40px] yume-cta rounded-full px-4 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
             <span>Sync Database</span>
@@ -1046,6 +1081,191 @@ export function AdminSuiteView({
               )}
             </div>
           )}
+
+          {/* 3B. SPOTIFY PROFILE MAPPING REQUESTS */}
+          {activeTab === 'spotify-mapping' && (() => {
+            const q = spotifySearch.trim().toLowerCase();
+            const filteredMappings = spotifyMappings.filter((m) => {
+              if (spotifyFilter !== 'All' && m.status !== spotifyFilter) return false;
+              if (!q) return true;
+              return (
+                m.songName.toLowerCase().includes(q) ||
+                m.artistName.toLowerCase().includes(q) ||
+                m.isrc.toLowerCase().includes(q) ||
+                m.registeredEmail.toLowerCase().includes(q)
+              );
+            });
+            return (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0">
+                  {(['All', 'Pending', 'Approved', 'Rejected'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setSpotifyFilter(st)}
+                      className={`shrink-0 min-h-[40px] px-4 py-2 rounded-full text-xs font-semibold cursor-pointer ${
+                        spotifyFilter === st ? 'bg-[#cfa7b8] text-[#16141d]' : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]'
+                      }`}
+                    >
+                      {st === 'Approved' ? 'Mapped' : st}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative sm:w-64">
+                  <Search className="w-4 h-4 text-[#a198ac]/60 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={spotifySearch}
+                    onChange={(e) => setSpotifySearch(e.target.value)}
+                    placeholder="Search song, artist, ISRC..."
+                    className="w-full yume-input rounded-full pl-10 pr-4 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              {filteredMappings.length === 0 ? (
+                <div className="yume-card rounded-[26px] p-10 text-center text-sm text-[#a198ac]">
+                  {spotifyMappings.length === 0
+                    ? 'No Spotify Profile Mapping requests submitted yet.'
+                    : 'No Spotify Profile Mapping requests match this filter.'}
+                </div>
+              ) : (
+                filteredMappings.map((m) => {
+                  const isSafeSongUrl = /^https?:\/\/[^\s]+$/i.test(m.songUrl.trim());
+                  const isSafeArtistUrl = /^https?:\/\/[^\s]+$/i.test(m.spotifyArtistUrl.trim());
+                  return (
+                    <div key={m.id} className="yume-panel rounded-[26px] p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-display text-lg font-bold text-[#e4dfe9]">{m.songName}</h3>
+                            <StatusBadge status={m.status} />
+                          </div>
+                          <p className="text-xs text-[#cfa7b8] mt-0.5">
+                            {m.artistName} · {m.registeredEmail} · {formatDate(m.createdAt)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyText(
+                              [
+                                `Song Name: ${m.songName}`,
+                                `Artist Name: ${m.artistName}`,
+                                `Registered Email: ${m.registeredEmail}`,
+                                `ISRC: ${m.isrc}`,
+                                `Song URL: ${m.songUrl}`,
+                                `Spotify Artist URL: ${m.spotifyArtistUrl}`,
+                              ].join('\n'),
+                              `${m.songName} mapping details`,
+                            )
+                          }
+                          className="min-h-[38px] rounded-full px-3.5 py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy All</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                        <div className="rounded-xl bg-[#14121b]/60 border border-white/8 p-3 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">ISRC</p>
+                            <p className="font-mono text-[#c4d1ca] font-bold mt-0.5">{m.isrc}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyText(m.isrc, 'ISRC')}
+                            className="w-9 h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer shrink-0"
+                            aria-label="Copy ISRC"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="rounded-xl bg-[#14121b]/60 border border-white/8 p-3 flex items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">Song URL (Spotify)</p>
+                            <p className="text-[#e4dfe9] truncate mt-0.5">{m.songUrl}</p>
+                          </div>
+                          {isSafeSongUrl && (
+                            <a
+                              href={m.songUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="w-9 h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca] shrink-0"
+                              aria-label="Open Spotify Song URL"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+                        </div>
+
+                        <div className="rounded-xl bg-[#14121b]/60 border border-white/8 p-3 flex items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">Spotify Artist Profile</p>
+                            <p className="text-[#cfa7b8] truncate mt-0.5">{m.spotifyArtistUrl}</p>
+                          </div>
+                          {isSafeArtistUrl ? (
+                            <a
+                              href={m.spotifyArtistUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="w-9 h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#cfa7b8] shrink-0"
+                              aria-label="Open Spotify Artist URL"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => copyText(m.spotifyArtistUrl, 'Artist Profile instruction')}
+                              className="w-9 h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer shrink-0"
+                              aria-label="Copy instruction"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <input
+                          type="text"
+                          value={spotifyNoteDrafts[m.id] ?? m.adminNote}
+                          onChange={(e) =>
+                            setSpotifyNoteDrafts((d) => ({ ...d, [m.id]: e.target.value }))
+                          }
+                          placeholder="Optional admin note for artist..."
+                          className="flex-1 yume-input rounded-full px-4 py-2.5 text-sm"
+                        />
+                        <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => decideSpotifyMapping(m.id, 'Approved')}
+                            className="min-h-[44px] rounded-full px-4 py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Mark Mapped</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => decideSpotifyMapping(m.id, 'Rejected')}
+                            className="min-h-[44px] rounded-full px-4 py-2 text-xs font-bold bg-[#d49a9e]/25 border border-[#d49a9e]/40 text-[#dfb0b3] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Reject</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            );
+          })()}
 
           {/* 4. SUPPORT DESK */}
           {activeTab === 'support' && (

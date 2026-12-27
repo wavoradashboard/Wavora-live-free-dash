@@ -10,6 +10,7 @@ import type {
   PayoutRequest,
   ReleaseRecord,
   RoyaltyStatement,
+  SpotifyMappingRequest,
   SupportTicket,
   UserProfile,
 } from '../src/types.ts';
@@ -44,6 +45,7 @@ export interface DatabaseState {
   payouts: PayoutRequest[];
   tickets: SupportTicket[];
   oacRequests: OACRequest[];
+  spotifyMappings: SpotifyMappingRequest[];
   broadcasts: BroadcastMessage[];
   files: StoredFileMeta[];
 }
@@ -656,6 +658,8 @@ function createSeedDatabase(): DatabaseState {
     },
   ];
 
+  const spotifyMappings: SpotifyMappingRequest[] = [];
+
   return {
     users,
     releases,
@@ -665,6 +669,7 @@ function createSeedDatabase(): DatabaseState {
     payouts,
     tickets,
     oacRequests,
+    spotifyMappings,
     broadcasts,
     files: [],
   };
@@ -712,6 +717,9 @@ export function readDb(): DatabaseState {
   }
   const raw = fs.readFileSync(DB_PATH, 'utf8');
   const parsed = JSON.parse(raw) as DatabaseState;
+  if (!Array.isArray(parsed.spotifyMappings)) {
+    parsed.spotifyMappings = [];
+  }
   if (ensureGlobalLabel(parsed)) {
     writeDb(parsed);
   }

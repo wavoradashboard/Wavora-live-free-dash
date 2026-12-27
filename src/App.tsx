@@ -10,6 +10,7 @@ import {
   IndianRupee,
   LifeBuoy,
   Lightbulb,
+  Link2,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -33,6 +34,7 @@ import { NewReleaseWizard } from './components/NewReleaseWizard';
 import { PosterGeneratorModal } from './components/PosterGeneratorModal';
 import { ProfileModal } from './components/ProfileModal';
 import { RevenueDetailsModal, RevenueView } from './components/RevenueView';
+import { SpotifyMappingView } from './components/SpotifyMappingView';
 import { SupportView } from './components/SupportView';
 import { Modal, ToastNotice } from './components/ui';
 import {
@@ -60,6 +62,7 @@ const EMPTY_SNAPSHOT: DashboardSnapshot = {
   payouts: [],
   tickets: [],
   oacRequests: [],
+  spotifyMappings: [],
   broadcasts: [],
 };
 
@@ -70,8 +73,10 @@ const VIEW_TITLES: Record<AppViewId, string> = {
   labels: 'Manage Labels',
   catalogue: 'Music Catalogue',
   revenue: 'Revenue Reports',
+  'spotify-mapping': 'Spotify Profile Mapping',
   support: 'Help & Support',
   'admin-suite': 'Administration Suite',
+  'admin-spotify-mapping': 'Spotify Mapping Queue',
   'member-pool': 'Member Pool',
   'artist-db': 'Artist DB',
   'label-db': 'Label DB',
@@ -113,6 +118,7 @@ export default function App() {
         if (saved && saved in VIEW_TITLES) {
           const isAdminView =
             saved === 'admin-suite' ||
+            saved === 'admin-spotify-mapping' ||
             saved === 'member-pool' ||
             saved === 'artist-db' ||
             saved === 'label-db';
@@ -261,6 +267,7 @@ export default function App() {
       { id: 'labels' as AppViewId, label: 'Manage Labels', icon: Building2 },
       { id: 'catalogue' as AppViewId, label: 'Music Catalogue', icon: Disc3 },
       { id: 'revenue' as AppViewId, label: 'Revenue Reports', icon: IndianRupee },
+      { id: 'spotify-mapping' as AppViewId, label: 'Spotify Mapping', icon: Link2 },
       { id: 'support' as AppViewId, label: 'Help & Support', icon: LifeBuoy },
     ],
     [],
@@ -269,6 +276,7 @@ export default function App() {
   const adminNav = useMemo(
     () => [
       { id: 'admin-suite' as AppViewId, label: 'Administration Suite', icon: Shield },
+      { id: 'admin-spotify-mapping' as AppViewId, label: 'Spotify Mappings', icon: Link2 },
       { id: 'member-pool' as AppViewId, label: 'Member Pool', icon: Users },
       { id: 'artist-db' as AppViewId, label: 'Artist DB', icon: Database },
       { id: 'label-db' as AppViewId, label: 'Label DB', icon: Building2 },
@@ -712,6 +720,17 @@ export default function App() {
                     onNotify={showNotice}
                   />
                 )}
+                {activeView === 'spotify-mapping' && (
+                  <SpotifyMappingView
+                    user={effectiveUser}
+                    releases={snapshot.releases}
+                    artists={snapshot.artists}
+                    mappings={snapshot.spotifyMappings || []}
+                    impersonatingUserId={impersonatedUser?.id || null}
+                    onChanged={() => void refreshSnapshot()}
+                    onNotify={showNotice}
+                  />
+                )}
                 {activeView === 'support' && (
                   <SupportView
                     user={effectiveUser}
@@ -724,7 +743,19 @@ export default function App() {
                 )}
                 {activeView === 'admin-suite' && showAdminLinks && (
                   <AdminSuiteView
+                    key="admin-suite"
                     snapshot={snapshot}
+                    initialTab="releases"
+                    onRefresh={refreshSnapshot}
+                    onImpersonate={handleImpersonate}
+                    onNotify={showNotice}
+                  />
+                )}
+                {activeView === 'admin-spotify-mapping' && showAdminLinks && (
+                  <AdminSuiteView
+                    key="admin-spotify-mapping"
+                    snapshot={snapshot}
+                    initialTab="spotify-mapping"
                     onRefresh={refreshSnapshot}
                     onImpersonate={handleImpersonate}
                     onNotify={showNotice}

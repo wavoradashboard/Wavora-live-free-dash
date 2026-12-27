@@ -164,6 +164,24 @@ export interface OACRequest {
   updatedAt: string;
 }
 
+export type SpotifyMappingStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export interface SpotifyMappingRequest {
+  id: string;
+  userId: string;
+  registeredEmail: string;
+  songName: string;
+  songUrl: string;
+  isrc: string;
+  spotifyArtistUrl: string;
+  artistName: string;
+  termsAccepted: boolean;
+  status: SpotifyMappingStatus;
+  adminNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type BroadcastSeverity = 'Info' | 'Success' | 'Warning' | 'Critical';
 
 export interface BroadcastMessage {
@@ -186,6 +204,7 @@ export interface DashboardSnapshot {
   payouts: PayoutRequest[];
   tickets: SupportTicket[];
   oacRequests: OACRequest[];
+  spotifyMappings: SpotifyMappingRequest[];
   broadcasts: BroadcastMessage[];
 }
 
@@ -196,10 +215,12 @@ export type ArtistViewId =
   | 'labels'
   | 'catalogue'
   | 'revenue'
+  | 'spotify-mapping'
   | 'support';
 
 export type AdminViewId =
   | 'admin-suite'
+  | 'admin-spotify-mapping'
   | 'member-pool'
   | 'artist-db'
   | 'label-db';
@@ -210,6 +231,7 @@ export type AdminTabId =
   | 'releases'
   | 'members'
   | 'oac'
+  | 'spotify-mapping'
   | 'support'
   | 'payouts'
   | 'royalties'
