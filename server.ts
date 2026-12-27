@@ -1237,6 +1237,73 @@ app.post(
   }),
 );
 
+app.post(
+  '/api/auth/google',
+  asyncRoute(async (req, res) => {
+    const { email, name } = req.body || {};
+    if (!email || typeof email !== 'string') {
+      res.status(400).json({ error: 'Valid Google email is required.' });
+      return;
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    const db = await readFreshDb();
+    let user = db.users.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (!user) {
+      const now = new Date().toISOString();
+      const safeName = typeof name === 'string' && name.trim() ? name.trim() : cleanEmail.split('@')[0];
+      const newStoredUser: StoredUser = {
+        id: makeId('usr'),
+        email: cleanEmail,
+        passwordHash: hashPassword(makeId('pwd')),
+        name: safeName,
+        stageName: safeName,
+        role: cleanEmail === 'wavoradashboard@gmail.com' ? 'admin' : 'artist',
+        plan: 'Free',
+        status: 'approved',
+        planStartDate: now,
+        planEndDate: new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString(),
+        authorizedCLines: [`© ${new Date().getFullYear()} ${safeName}`],
+        authorizedPLines: [`℗ ${new Date().getFullYear()} ${safeName}`],
+        payoutDetails: {
+          preferredMethod: 'UPI',
+          upiId: '',
+          bankName: '',
+          accountNumber: '',
+          ifscCode: '',
+          accountHolderName: safeName,
+        },
+        createdAt: now,
+      };
+      db.users.push(newStoredUser);
+      await commitDb(db, ['users']);
+      user = newStoredUser;
+    }
+
+    const targetUser = user;
+    if (!targetUser) {
+      res.status(400).json({ error: 'User initialization failed.' });
+      return;
+    }
+
+    if (targetUser.role !== 'admin' && targetUser.status === 'pending') {
+      res.status(403).json({
+        error: 'Your account is pending admin approval.',
+      });
+      return;
+    }
+    if (targetUser.role !== 'admin' && targetUser.status === 'rejected') {
+      res.status(403).json({
+        error: 'Your account has been rejected.',
+      });
+      return;
+    }
+
+    const token = signToken(targetUser.id);
+    setSessionCookie(req, res, token);
+    res.json({ token, user: sanitizeUser(targetUser) });
+  }),
+);
+
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Enter your full name.').max(120),
   stageName: z.string().trim().min(2, 'Enter your artist / stage name.').max(120),
@@ -1967,6 +2034,8 @@ const releaseSchema = z.object({
   pLine: z.string().trim().max(200).default(''),
   releaseDate: z.string().trim().min(4, 'Target release date is required.').max(30),
   coverArtUrl: z.string().trim().min(1, '3000 × 3000 JPG cover artwork is required.').max(500),
+  thumbnailUrl: z.string().trim().max(100000).optional().default(''),
+  driveFileId: z.string().trim().max(200).optional().default(''),
   pitchingNote: z.string().max(2000).default(''),
   tracks: z.array(trackSchema).min(1, 'Add at least one track.').max(30),
 });
@@ -2111,6 +2180,8 @@ app.post(
     pLine: lockedPLine,
     releaseDate: parsed.data.releaseDate,
     coverArtUrl: parsed.data.coverArtUrl || '',
+    thumbnailUrl: parsed.data.thumbnailUrl || '',
+    driveFileId: parsed.data.driveFileId || '',
     pitchingNote: parsed.data.pitchingNote,
     tracks,
     status: 'Submitted',
@@ -2122,6 +2193,40 @@ app.post(
     await commitDb(db, ['releases']);
     await notifyReleaseSubmitted(record, actor.stageName || actor.name);
     res.status(201).json({ release: record });
+  }),
+);
+
+app.patch(
+  '/api/releases/:id/thumbnail',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const id = req.params.id;
+    const { thumbnailUrl, driveFileId } = req.body || {};
+    if (typeof thumbnailUrl !== 'string') {
+      res.status(400).json({ error: 'thumbnailUrl must be a string.' });
+      return;
+    }
+    const db = await readFreshDb();
+    const release = db.releases.find((r) => r.id === id);
+    if (!release) {
+      res.status(404).json({ error: 'Release not found.' });
+      return;
+    }
+    if (!req.currentUser) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+    if (req.currentUser.role !== 'admin' && release.userId !== req.currentUser.id) {
+      res.status(403).json({ error: 'Not allowed to modify this release thumbnail.' });
+      return;
+    }
+    release.thumbnailUrl = thumbnailUrl;
+    if (typeof driveFileId === 'string') {
+      release.driveFileId = driveFileId;
+    }
+    release.updatedAt = new Date().toISOString();
+    await commitDb(db, ['releases']);
+    res.json({ success: true, release });
   }),
 );
 

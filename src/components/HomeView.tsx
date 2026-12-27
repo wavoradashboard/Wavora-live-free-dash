@@ -329,7 +329,12 @@ export function HomeView({
                 className="py-3.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-4"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <CoverArt src={rel.coverArtUrl} alt={rel.releaseName} className="w-12 h-12 rounded-xl" />
+                  <CoverArt
+                    src={rel.coverArtUrl}
+                    thumbnailUrl={rel.thumbnailUrl}
+                    alt={rel.releaseName}
+                    className="w-12 h-12 rounded-xl"
+                  />
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-[#e4dfe9] truncate">{rel.releaseName}</p>
                     <p className="text-xs text-[#a198ac] truncate">

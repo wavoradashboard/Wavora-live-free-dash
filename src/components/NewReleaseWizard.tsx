@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { apiRequest, uploadMediaFile } from '../lib/api';
+import { generateSmallThumbnail, uploadThumbnailToGoogleDrive, getCachedDriveToken } from '../lib/googleDrive';
 import { CONTENT_TYPES, GENRES, LANGUAGES, SUB_GENRES_BY_GENRE } from '../lib/format';
 import type {
   ArtistProfile,
@@ -64,6 +65,8 @@ interface ReleaseDraft {
   pLine: string;
   releaseDate: string;
   coverArtUrl: string;
+  thumbnailUrl?: string;
+  driveFileId?: string;
   pitchingNote: string;
   tracks: TrackItem[];
   savedAt: string;
@@ -192,6 +195,8 @@ export function NewReleaseWizard({
   const lockedPLine = `℗ ${currentYear} ${labelName || defaultLabel}`;
   const [releaseDate, setReleaseDate] = useState(createDefaultReleaseDate);
   const [coverArtUrl, setCoverArtUrl] = useState('');
+  const [thumbnailUrl, setThumbnailUrl] = useState('');
+  const [driveFileId, setDriveFileId] = useState('');
   const [pitchingNote, setPitchingNote] = useState('');
   const [tracks, setTracks] = useState<TrackItem[]>([
     createBlankTrack(firstRosterArtist, 'Pop', 'English'),
@@ -618,6 +623,8 @@ export function NewReleaseWizard({
     setContentId(true);
     setReleaseDate(createDefaultReleaseDate());
     setCoverArtUrl('');
+    setThumbnailUrl('');
+    setDriveFileId('');
     setPitchingNote('');
     setTracks([createBlankTrack(uniqueArtistNames[0] || '', 'Pop', 'English')]);
     setDraftSavedAt(null);
@@ -686,7 +693,28 @@ export function NewReleaseWizard({
         songTitle: releaseName.trim() || file.name.replace(/\.[^.]+$/, ''),
       });
       setCoverArtUrl(res.url);
-      onNotify('success', '3000 × 3000 JPG cover artwork uploaded.');
+
+      // Automatically generate low-px thumbnail and backup to Google Drive if token is available
+      try {
+        const thumbRes = await generateSmallThumbnail(file, 240);
+        const driveToken = getCachedDriveToken();
+        if (driveToken) {
+          const driveRes = await uploadThumbnailToGoogleDrive(
+            thumbRes.blob,
+            releaseName.trim() || file.name.replace(/\.[^.]+$/, ''),
+            driveToken,
+          );
+          setThumbnailUrl(driveRes.thumbnailLink);
+          setDriveFileId(driveRes.fileId);
+          onNotify('success', '3000×3000 cover uploaded + low-px Google Drive backup created.');
+        } else {
+          setThumbnailUrl(thumbRes.dataUrl);
+          onNotify('success', '3000 × 3000 JPG cover artwork uploaded.');
+        }
+      } catch (driveErr) {
+        console.warn('Google Drive thumbnail backup skipped:', driveErr);
+        onNotify('success', '3000 × 3000 JPG cover artwork uploaded.');
+      }
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Cover upload failed.');
     } finally {
@@ -861,6 +889,8 @@ export function NewReleaseWizard({
           pLine: lockedPLine,
           releaseDate,
           coverArtUrl,
+          thumbnailUrl,
+          driveFileId,
           pitchingNote,
           tracks,
         }),

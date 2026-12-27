@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, ArrowRight, Check, KeyRound, Lock, Mail, RefreshCw, User } from 'lucide-react';
 import { apiRequest, setStoredToken } from '../lib/api';
+import { signInWithGoogleDrive } from '../lib/googleDrive';
 import type { UserProfile } from '../types';
 import { WavoraDrawnLogo, YumeWordmark } from './BrandMark';
 import { OfflineIndicator, PWAInstallButton } from './PWAControls';
@@ -598,6 +599,40 @@ export function AuthScreen({
                 {!loading && <ArrowRight className="w-4 h-4" />}
               </button>
             </form>
+
+            <div className="mt-5 pt-5 border-t border-white/10 text-center">
+              <button
+                type="button"
+                onClick={async () => {
+                  setError('');
+                  setLoading(true);
+                  try {
+                    const result = await signInWithGoogleDrive();
+                    const googleEmail = result.user.email || 'artist@wavora.live';
+                    const googleName = result.user.displayName || googleEmail.split('@')[0];
+                    const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/google', {
+                      method: 'POST',
+                      body: JSON.stringify({ email: googleEmail, name: googleName }),
+                    });
+                    setStoredToken(res.token);
+                    onAuthenticated(res.user);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Google sign-in failed.');
+                  } finally {
+                    setLoading(false);
+                  }
+                }}
+                className="w-full min-h-[46px] rounded-full bg-white hover:bg-[#f2efe9] text-[#16141d] font-semibold text-xs sm:text-sm flex items-center justify-center gap-3 transition-all cursor-pointer shadow-md"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"/>
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.13 0-5.78-2.11-6.73-4.96H1.15v3.15C3.15 21.32 7.22 24 12 24z"/>
+                  <path fill="#FBBC05" d="M5.27 14.24c-.25-.72-.39-1.49-.39-2.24s.14-1.52.39-2.24V6.61H1.15C.42 8.09 0 9.77 0 12s.42 3.91 1.15 5.39l4.12-3.15z"/>
+                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.22 0 3.15 2.68 1.15 6.61l4.12 3.15c.95-2.85 3.6-4.96 6.73-4.96z"/>
+                </svg>
+                <span>Sign in with Google (Drive Cover Art Sync)</span>
+              </button>
+            </div>
           </div>
         </motion.div>
       </main>

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Disc3, X } from 'lucide-react';
 import { statusBadgeClasses } from '../lib/format';
@@ -37,14 +37,23 @@ export function StatusBadge({
 
 export function CoverArt({
   src,
+  thumbnailUrl,
   alt,
   className = 'w-14 h-14 rounded-2xl',
 }: {
   src?: string;
+  thumbnailUrl?: string;
   alt: string;
   className?: string;
 }) {
-  if (!src || src.startsWith('/api/art/')) {
+  const [loadError, setLoadError] = useState(false);
+
+  // If primary high-res art is missing, invalid, or failed (e.g. deleted from Cloudflare),
+  // instantly and seamlessly display the small Google Drive thumbnail so it always shows!
+  const hasValidSrc = src && !src.startsWith('/api/art/');
+  const currentSrc = (!loadError && hasValidSrc) ? src : (thumbnailUrl || src);
+
+  if (!currentSrc || currentSrc.startsWith('/api/art/')) {
     return (
       <div
         className={`flex items-center justify-center bg-[#201c2a] border border-white/10 text-[#a198ac] shrink-0 ${className}`}
@@ -54,11 +63,18 @@ export function CoverArt({
       </div>
     );
   }
+
   return (
     <img
-      src={src}
+      src={currentSrc}
       alt={alt}
+      loading="lazy"
       referrerPolicy="no-referrer"
+      onError={() => {
+        if (!loadError && thumbnailUrl && currentSrc !== thumbnailUrl) {
+          setLoadError(true);
+        }
+      }}
       className={`object-cover bg-[#201c2a] border border-white/10 shrink-0 ${className}`}
     />
   );

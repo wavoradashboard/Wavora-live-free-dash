@@ -743,7 +743,12 @@ export function AdminSuiteView({
                     {/* Left metadata & tracklist */}
                     <div className="xl:col-span-7 space-y-4 min-w-0">
                       <div className="flex items-start gap-3.5 sm:gap-4">
-                        <CoverArt src={rel.coverArtUrl} alt={rel.releaseName} className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl shrink-0" />
+                        <CoverArt
+                          src={rel.coverArtUrl}
+                          thumbnailUrl={rel.thumbnailUrl}
+                          alt={rel.releaseName}
+                          className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl shrink-0"
+                        />
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className="font-display text-lg sm:text-xl font-bold text-[#e4dfe9] leading-tight">{rel.releaseName}</h3>
@@ -2163,7 +2168,12 @@ export function AdminSuiteView({
               {/* Header bar with Cover + Copy All */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl bg-[#14121b]/60 border border-white/10 p-4">
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <CoverArt src={specsRelease.coverArtUrl} alt={specsRelease.releaseName} className="w-16 h-16 rounded-xl shrink-0" />
+                  <CoverArt
+                    src={specsRelease.coverArtUrl}
+                    thumbnailUrl={specsRelease.thumbnailUrl}
+                    alt={specsRelease.releaseName}
+                    className="w-16 h-16 rounded-xl shrink-0"
+                  />
                   <div className="min-w-0">
                     <p className="font-display text-base font-bold text-[#e4dfe9] truncate">
                       {specsRelease.releaseName}

@@ -149,7 +149,12 @@ export function CatalogueView({
               <article key={rel.id} className="yume-panel rounded-[24px] sm:rounded-[28px] overflow-hidden">
                 <div className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-                    <CoverArt src={rel.coverArtUrl} alt={rel.releaseName} className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl" />
+                    <CoverArt
+                      src={rel.coverArtUrl}
+                      thumbnailUrl={rel.thumbnailUrl}
+                      alt={rel.releaseName}
+                      className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl"
+                    />
                     <div className="min-w-0 space-y-1 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="font-display text-base sm:text-lg font-bold text-[#e4dfe9] truncate">
