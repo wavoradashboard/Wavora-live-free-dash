@@ -31,6 +31,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { YumeWordmark } from './components/BrandMark';
 import { CatalogueView } from './components/CatalogueView';
 import { HomeView } from './components/HomeView';
+import { LoginWelcomeAnimation } from './components/LoginWelcomeAnimation';
 import { ManageArtistsView } from './components/ManageArtistsView';
 import { ManageLabelsView } from './components/ManageLabelsView';
 import { NewReleaseWizard } from './components/NewReleaseWizard';
@@ -98,6 +99,7 @@ export default function App() {
   });
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [welcomeUser, setWelcomeUser] = useState<UserProfile | null>(null);
   const [impersonatedUser, setImpersonatedUser] = useState<UserProfile | null>(null);
   const [activeView, setActiveView] = useState<AppViewId>('home');
   const [snapshot, setSnapshot] = useState<DashboardSnapshot>(EMPTY_SNAPSHOT);
@@ -387,6 +389,7 @@ export default function App() {
         onAuthenticated={(user) => {
           setCachedUser(user);
           setCurrentUser(user);
+          setWelcomeUser(user);
           const nextView: AppViewId = user.role === 'admin' ? 'admin-suite' : 'home';
           setActiveView(nextView);
           try {
@@ -546,7 +549,17 @@ export default function App() {
       ];
 
   return (
-    <div className="min-h-[100dvh] w-full flex p-2.5 sm:p-5 lg:p-6 gap-4 sm:gap-5 lg:gap-6">
+    <>
+      <AnimatePresence>
+        {welcomeUser && (
+          <LoginWelcomeAnimation
+            user={welcomeUser}
+            onComplete={() => setWelcomeUser(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      <div className="min-h-[100dvh] w-full flex p-2.5 sm:p-5 lg:p-6 gap-4 sm:gap-5 lg:gap-6">
       {/* Desktop Floating Collapsible Sidebar (matches Main_3ce34f19.png) */}
       <aside
         className={`hidden lg:block shrink-0 transition-[width] duration-200 ease-out ${
@@ -979,5 +992,6 @@ export default function App() {
         </div>
       </nav>
     </div>
+    </>
   );
 }
