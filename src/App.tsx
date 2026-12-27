@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { AdminSuiteView } from './components/AdminSuiteView';
+import { AppDownloadView } from './components/AppDownloadView';
 import { ArtistDBView, LabelDBView, MemberPoolView } from './components/AdminDirectoryViews';
 import { AuthScreen } from './components/AuthScreen';
 import { YumeWordmark } from './components/BrandMark';
@@ -91,6 +92,10 @@ const VIEW_TITLES: Record<AppViewId, string> = {
 };
 
 export default function App() {
+  const [isAppDownloadRoute, setIsAppDownloadRoute] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.location.pathname.replace(/\/+$/, '') === '/app';
+  });
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [impersonatedUser, setImpersonatedUser] = useState<UserProfile | null>(null);
@@ -113,6 +118,14 @@ export default function App() {
     window.setTimeout(() => {
       setNotice((prev) => (prev?.message === message ? null : prev));
     }, 3600);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setIsAppDownloadRoute(window.location.pathname.replace(/\/+$/, '') === '/app');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   // Safe session check on boot (supports localStorage, sessionStorage, and HttpOnly cookie fallback)
@@ -338,6 +351,19 @@ export default function App() {
     setActiveView('home');
   }
 
+  if (isAppDownloadRoute) {
+    return (
+      <AppDownloadView
+        onOpenStudio={() => {
+          if (typeof window !== 'undefined') {
+            window.history.pushState({}, '', '/');
+          }
+          setIsAppDownloadRoute(false);
+        }}
+      />
+    );
+  }
+
   if (!authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
@@ -352,6 +378,12 @@ export default function App() {
   if (!currentUser || !effectiveUser) {
     return (
       <AuthScreen
+        onOpenAppDownload={() => {
+          if (typeof window !== 'undefined') {
+            window.history.pushState({}, '', '/app');
+          }
+          setIsAppDownloadRoute(true);
+        }}
         onAuthenticated={(user) => {
           setCachedUser(user);
           setCurrentUser(user);

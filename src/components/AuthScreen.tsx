@@ -16,8 +16,10 @@ interface OtpChallengeState {
 
 export function AuthScreen({
   onAuthenticated,
+  onOpenAppDownload,
 }: {
   onAuthenticated: (user: UserProfile) => void;
+  onOpenAppDownload?: () => void;
 }) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [name, setName] = useState('');
@@ -603,7 +605,22 @@ export function AuthScreen({
       {/* Palette footer nod */}
       <footer className="w-full max-w-[1360px] mx-auto text-center sm:text-left flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#a198ac]/75 py-2">
         <span>WAVORA LIVE · Free Plan (₹0 / Forever) · 70% Royalties</span>
-        <span>10-Day Release Time · wavora.live</span>
+        <div className="flex items-center gap-3">
+          <a
+            href="/app"
+            onClick={(e) => {
+              if (onOpenAppDownload) {
+                e.preventDefault();
+                onOpenAppDownload();
+              }
+            }}
+            className="text-[#c4d1ca] hover:underline font-semibold"
+          >
+            Download App (/app)
+          </a>
+          <span>·</span>
+          <span>10-Day Release Time · wavora.live</span>
+        </div>
       </footer>
       <OfflineIndicator />
     </div>
