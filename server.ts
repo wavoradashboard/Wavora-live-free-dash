@@ -45,6 +45,7 @@ import {
   notifyReleaseStatusChanged,
   notifyReleaseSubmitted,
   notifyUserAccountStatusChanged,
+  sendVerificationOtpEmail,
 } from './server/email.ts';
 import type {
   ArtistProfile,
@@ -889,6 +890,169 @@ const flexibleEmail = z
   .trim()
   .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Enter a valid email address.');
 
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+
+const otpChallengeTracker = new Map<string, { attempts: number; consumed: boolean; exp: number }>();
+const otpResendWindow = new Map<string, number>();
+
+function cleanupExpiredOtpTrackers() {
+  const now = Date.now();
+  for (const [cid, entry] of otpChallengeTracker.entries()) {
+    if (entry.exp < now) otpChallengeTracker.delete(cid);
+  }
+  for (const [key, nextAllowedAt] of otpResendWindow.entries()) {
+    if (nextAllowedAt < now) otpResendWindow.delete(key);
+  }
+}
+
+function maskEmailAddress(email: string): string {
+  const [local, domain] = email.split('@');
+  if (!local || !domain) return email;
+  const visible = local.slice(0, Math.min(2, local.length));
+  return `${visible}${'*'.repeat(Math.max(2, local.length - visible.length))}@${domain}`;
+}
+
+function hashOtp(purpose: 'register' | 'forgot-password', cid: string, email: string, otp: string): string {
+  return crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`otp:${purpose}:${cid}:${email.toLowerCase()}:${otp}`)
+    .digest('hex');
+}
+
+type OtpChallengePayload =
+  | {
+      cid: string;
+      purpose: 'register';
+      email: string;
+      name: string;
+      stageName: string;
+      passwordHash: string;
+      iat: number;
+      exp: number;
+      otpHash: string;
+    }
+  | {
+      cid: string;
+      purpose: 'forgot-password';
+      uid: string;
+      email: string;
+      iat: number;
+      exp: number;
+      otpHash: string;
+    };
+
+function createOtpChallenge(
+  data:
+    | {
+        purpose: 'register';
+        email: string;
+        name: string;
+        stageName: string;
+        passwordHash: string;
+      }
+    | {
+        purpose: 'forgot-password';
+        uid: string;
+        email: string;
+      },
+): {
+  cid: string;
+  otp: string;
+  challengeToken: string;
+  maskedEmail: string;
+  expiresInSeconds: number;
+  resendCooldownSeconds: number;
+} {
+  cleanupExpiredOtpTrackers();
+  const cid = makeId('otp');
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const iat = Date.now();
+  const exp = iat + OTP_TTL_MS;
+  const normalizedEmail = data.email.trim().toLowerCase();
+  const payloadObj: OtpChallengePayload =
+    data.purpose === 'register'
+      ? {
+          cid,
+          purpose: 'register',
+          email: normalizedEmail,
+          name: data.name,
+          stageName: data.stageName,
+          passwordHash: data.passwordHash,
+          iat,
+          exp,
+          otpHash: hashOtp('register', cid, normalizedEmail, otp),
+        }
+      : {
+          cid,
+          purpose: 'forgot-password',
+          uid: data.uid,
+          email: normalizedEmail,
+          iat,
+          exp,
+          otpHash: hashOtp('forgot-password', cid, normalizedEmail, otp),
+        };
+  const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`otp-v2:${payload}`)
+    .digest('base64url');
+  otpChallengeTracker.set(cid, { attempts: 0, consumed: false, exp });
+  otpResendWindow.set(`${data.purpose}:${normalizedEmail}`, iat + OTP_RESEND_COOLDOWN_MS);
+  return {
+    cid,
+    otp,
+    challengeToken: `${payload}.${sig}`,
+    maskedEmail: maskEmailAddress(normalizedEmail),
+    expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+    resendCooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+  };
+}
+
+function verifyOtpChallengeToken<P extends 'register' | 'forgot-password'>(
+  token: string,
+  expectedPurpose: P,
+): Extract<OtpChallengePayload, { purpose: P }> | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return null;
+  const expected = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`otp-v2:${payload}`)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payload, 'base64url').toString('utf8'),
+    ) as Partial<OtpChallengePayload>;
+    if (
+      !parsed.cid ||
+      parsed.purpose !== expectedPurpose ||
+      !parsed.email ||
+      !parsed.otpHash ||
+      !parsed.exp ||
+      !parsed.iat ||
+      parsed.exp < Date.now()
+    ) {
+      return null;
+    }
+    if (expectedPurpose === 'register') {
+      const reg = parsed as Partial<Extract<OtpChallengePayload, { purpose: 'register' }>>;
+      if (!reg.name || !reg.stageName || !reg.passwordHash) return null;
+    } else {
+      const fp = parsed as Partial<Extract<OtpChallengePayload, { purpose: 'forgot-password' }>>;
+      if (!fp.uid) return null;
+    }
+    return parsed as Extract<OtpChallengePayload, { purpose: P }>;
+  } catch {
+    return null;
+  }
+}
+
 const loginSchema = z.object({
   email: flexibleEmail,
   password: z.string().min(1, 'Enter your password.'),
@@ -948,14 +1112,132 @@ app.post(
       res.status(409).json({ error: 'An account with that email already exists.' });
       return;
     }
+    if (!isEmailConfigured()) {
+      res.status(503).json({
+        error: 'Email verification service is not configured on this server.',
+      });
+      return;
+    }
+    const resendKey = `register:${email}`;
+    const nextAllowed = otpResendWindow.get(resendKey) ?? 0;
+    if (Date.now() < nextAllowed) {
+      const waitSec = Math.ceil((nextAllowed - Date.now()) / 1000);
+      res.status(429).json({ error: `Please wait ${waitSec}s before requesting another OTP.` });
+      return;
+    }
+
+    const challenge = createOtpChallenge({
+      purpose: 'register',
+      email,
+      name: parsed.data.name,
+      stageName: parsed.data.stageName,
+      passwordHash: hashPassword(parsed.data.password),
+    });
+    const sent = await sendVerificationOtpEmail({
+      purpose: 'register',
+      to: email,
+      name: parsed.data.stageName || parsed.data.name,
+      otp: challenge.otp,
+      expiresMinutes: 10,
+    });
+    if (!sent) {
+      otpChallengeTracker.delete(challenge.cid);
+      otpResendWindow.delete(resendKey);
+      res.status(502).json({
+        error: `Could not send verification OTP to ${challenge.maskedEmail}. Check your email address and try again.`,
+      });
+      return;
+    }
+
+    res.json({
+      otpRequired: true,
+      challengeToken: challenge.challengeToken,
+      maskedEmail: challenge.maskedEmail,
+      expiresInSeconds: challenge.expiresInSeconds,
+      resendCooldownSeconds: challenge.resendCooldownSeconds,
+    });
+  }),
+);
+
+const registerVerifyOtpSchema = z.object({
+  challengeToken: z.string().min(20, 'Verification session expired. Please submit your details again.').max(2500),
+  otp: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter the 6-digit verification OTP sent to your email.'),
+});
+
+app.post(
+  '/api/auth/register/verify-otp',
+  asyncRoute(async (req, res) => {
+    const parsed = registerVerifyOtpSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid OTP input.' });
+      return;
+    }
+    const payload = verifyOtpChallengeToken(parsed.data.challengeToken, 'register');
+    if (!payload) {
+      res.status(401).json({
+        error: 'OTP expired or invalid. Please submit your application details again.',
+      });
+      return;
+    }
+    const tracker = otpChallengeTracker.get(payload.cid) ?? {
+      attempts: 0,
+      consumed: false,
+      exp: payload.exp,
+    };
+    if (tracker.consumed) {
+      res.status(401).json({ error: 'This OTP has already been used.' });
+      return;
+    }
+    if (tracker.attempts >= OTP_MAX_ATTEMPTS) {
+      res.status(429).json({
+        error: 'Too many incorrect OTP attempts. Please start your application again.',
+      });
+      return;
+    }
+
+    const expectedBuf = Buffer.from(payload.otpHash, 'hex');
+    const actualBuf = Buffer.from(
+      hashOtp('register', payload.cid, payload.email, parsed.data.otp),
+      'hex',
+    );
+    const isMatch =
+      expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+    if (!isMatch) {
+      tracker.attempts += 1;
+      otpChallengeTracker.set(payload.cid, tracker);
+      const remaining = Math.max(0, OTP_MAX_ATTEMPTS - tracker.attempts);
+      res.status(401).json({
+        error:
+          remaining > 0
+            ? `Incorrect OTP code. ${remaining} attempt${remaining === 1 ? '' : 's'} left.`
+            : 'Too many incorrect OTP attempts. Please start your application again.',
+      });
+      return;
+    }
+
+    const db = await readFreshDb();
+    if (db.users.some((u) => u.email.toLowerCase() === payload.email)) {
+      tracker.consumed = true;
+      otpChallengeTracker.set(payload.cid, tracker);
+      res.status(409).json({ error: 'An account with that email already exists.' });
+      return;
+    }
+
+    tracker.consumed = true;
+    otpChallengeTracker.set(payload.cid, tracker);
+
     const today = new Date();
     const nextYear = new Date(today);
     nextYear.setFullYear(today.getFullYear() + 1);
     const newUser: StoredUser = {
       id: makeId('usr'),
-      email,
-      name: parsed.data.name,
-      stageName: parsed.data.stageName,
+      email: payload.email,
+      name: payload.name,
+      stageName: payload.stageName,
       role: 'artist',
       plan: 'Free',
       status: 'pending',
@@ -969,10 +1251,10 @@ app.post(
         bankName: '',
         accountNumber: '',
         ifscCode: '',
-        accountHolderName: parsed.data.name,
+        accountHolderName: payload.name,
       },
       createdAt: today.toISOString(),
-      passwordHash: hashPassword(parsed.data.password),
+      passwordHash: payload.passwordHash,
     };
     db.users.push(newUser);
     await commitDb(db, ['users']);
@@ -988,7 +1270,307 @@ app.post(
     res.status(201).json({
       pendingApproval: true,
       message:
-        'Application submitted! Your account is pending admin approval. You will be able to sign in once approved.',
+        'Email verified & application submitted! Your account is pending admin approval. You can sign in once approved.',
+    });
+  }),
+);
+
+const resendChallengeSchema = z.object({
+  challengeToken: z.string().min(20, 'Verification session expired.').max(2500),
+});
+
+app.post(
+  '/api/auth/register/resend-otp',
+  asyncRoute(async (req, res) => {
+    const parsed = resendChallengeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Verification session expired.' });
+      return;
+    }
+    const payload = verifyOtpChallengeToken(parsed.data.challengeToken, 'register');
+    if (!payload) {
+      res.status(401).json({ error: 'Verification session expired. Please submit your application again.' });
+      return;
+    }
+    const existingTracker = otpChallengeTracker.get(payload.cid);
+    if (existingTracker?.consumed) {
+      res.status(401).json({ error: 'This verification session has expired.' });
+      return;
+    }
+    const resendKey = `register:${payload.email}`;
+    const now = Date.now();
+    const nextAllowed = Math.max(
+      payload.iat + OTP_RESEND_COOLDOWN_MS,
+      otpResendWindow.get(resendKey) ?? 0,
+    );
+    if (now < nextAllowed) {
+      const waitSec = Math.ceil((nextAllowed - now) / 1000);
+      res.status(429).json({ error: `Please wait ${waitSec}s before requesting a new OTP.` });
+      return;
+    }
+    if (!isEmailConfigured()) {
+      res.status(503).json({ error: 'Email verification service is not configured on this server.' });
+      return;
+    }
+
+    const nextChallenge = createOtpChallenge({
+      purpose: 'register',
+      email: payload.email,
+      name: payload.name,
+      stageName: payload.stageName,
+      passwordHash: payload.passwordHash,
+    });
+    const sent = await sendVerificationOtpEmail({
+      purpose: 'register',
+      to: payload.email,
+      name: payload.stageName || payload.name,
+      otp: nextChallenge.otp,
+      expiresMinutes: 10,
+    });
+    if (!sent) {
+      otpChallengeTracker.delete(nextChallenge.cid);
+      otpResendWindow.delete(resendKey);
+      res.status(502).json({
+        error: `Could not resend OTP to ${nextChallenge.maskedEmail}. Please try again.`,
+      });
+      return;
+    }
+
+    otpChallengeTracker.set(payload.cid, {
+      attempts: existingTracker?.attempts ?? 0,
+      consumed: true,
+      exp: payload.exp,
+    });
+
+    res.json({
+      otpRequired: true,
+      challengeToken: nextChallenge.challengeToken,
+      maskedEmail: nextChallenge.maskedEmail,
+      expiresInSeconds: nextChallenge.expiresInSeconds,
+      resendCooldownSeconds: nextChallenge.resendCooldownSeconds,
+    });
+  }),
+);
+
+const forgotPasswordSchema = z.object({
+  email: flexibleEmail,
+});
+
+app.post(
+  '/api/auth/forgot-password',
+  asyncRoute(async (req, res) => {
+    const parsed = forgotPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Enter a valid email address.' });
+      return;
+    }
+    const email = parsed.data.email.trim().toLowerCase();
+    if (!isEmailConfigured()) {
+      res.status(503).json({
+        error: 'Email verification service is not configured on this server.',
+      });
+      return;
+    }
+
+    const resendKey = `forgot-password:${email}`;
+    const nextAllowed = otpResendWindow.get(resendKey) ?? 0;
+    if (Date.now() < nextAllowed) {
+      const waitSec = Math.ceil((nextAllowed - Date.now()) / 1000);
+      res.status(429).json({ error: `Please wait ${waitSec}s before requesting another OTP.` });
+      return;
+    }
+
+    const db = await readFreshDb();
+    const user = db.users.find((u) => u.email.toLowerCase() === email);
+    if (!user) {
+      res.status(404).json({ error: 'No WAVORA LIVE account found with that email address.' });
+      return;
+    }
+
+    const challenge = createOtpChallenge({
+      purpose: 'forgot-password',
+      uid: user.id,
+      email: user.email,
+    });
+    const sent = await sendVerificationOtpEmail({
+      purpose: 'forgot-password',
+      to: user.email,
+      name: user.stageName || user.name,
+      otp: challenge.otp,
+      expiresMinutes: 10,
+    });
+    if (!sent) {
+      otpChallengeTracker.delete(challenge.cid);
+      otpResendWindow.delete(resendKey);
+      res.status(502).json({
+        error: `Could not send password reset OTP to ${challenge.maskedEmail}. Please try again.`,
+      });
+      return;
+    }
+
+    res.json({
+      otpRequired: true,
+      challengeToken: challenge.challengeToken,
+      maskedEmail: challenge.maskedEmail,
+      expiresInSeconds: challenge.expiresInSeconds,
+      resendCooldownSeconds: challenge.resendCooldownSeconds,
+    });
+  }),
+);
+
+app.post(
+  '/api/auth/forgot-password/resend-otp',
+  asyncRoute(async (req, res) => {
+    const parsed = resendChallengeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Verification session expired.' });
+      return;
+    }
+    const payload = verifyOtpChallengeToken(parsed.data.challengeToken, 'forgot-password');
+    if (!payload) {
+      res.status(401).json({ error: 'Reset session expired. Please request a new OTP.' });
+      return;
+    }
+    const existingTracker = otpChallengeTracker.get(payload.cid);
+    if (existingTracker?.consumed) {
+      res.status(401).json({ error: 'This reset session has expired.' });
+      return;
+    }
+    const resendKey = `forgot-password:${payload.email}`;
+    const now = Date.now();
+    const nextAllowed = Math.max(
+      payload.iat + OTP_RESEND_COOLDOWN_MS,
+      otpResendWindow.get(resendKey) ?? 0,
+    );
+    if (now < nextAllowed) {
+      const waitSec = Math.ceil((nextAllowed - now) / 1000);
+      res.status(429).json({ error: `Please wait ${waitSec}s before requesting a new OTP.` });
+      return;
+    }
+    if (!isEmailConfigured()) {
+      res.status(503).json({ error: 'Email verification service is not configured on this server.' });
+      return;
+    }
+
+    const db = await readFreshDb();
+    const user = db.users.find((u) => u.id === payload.uid);
+    if (!user) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+
+    const nextChallenge = createOtpChallenge({
+      purpose: 'forgot-password',
+      uid: user.id,
+      email: user.email,
+    });
+    const sent = await sendVerificationOtpEmail({
+      purpose: 'forgot-password',
+      to: user.email,
+      name: user.stageName || user.name,
+      otp: nextChallenge.otp,
+      expiresMinutes: 10,
+    });
+    if (!sent) {
+      otpChallengeTracker.delete(nextChallenge.cid);
+      otpResendWindow.delete(resendKey);
+      res.status(502).json({
+        error: `Could not resend OTP to ${nextChallenge.maskedEmail}. Please try again.`,
+      });
+      return;
+    }
+
+    otpChallengeTracker.set(payload.cid, {
+      attempts: existingTracker?.attempts ?? 0,
+      consumed: true,
+      exp: payload.exp,
+    });
+
+    res.json({
+      otpRequired: true,
+      challengeToken: nextChallenge.challengeToken,
+      maskedEmail: nextChallenge.maskedEmail,
+      expiresInSeconds: nextChallenge.expiresInSeconds,
+      resendCooldownSeconds: nextChallenge.resendCooldownSeconds,
+    });
+  }),
+);
+
+const forgotPasswordVerifySchema = z.object({
+  challengeToken: z.string().min(20, 'Reset session expired. Request a new OTP.').max(2500),
+  otp: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Enter the 6-digit reset OTP sent to your email.'),
+  newPassword: z.string().min(6, 'New password must be at least 6 characters.').max(128),
+});
+
+app.post(
+  '/api/auth/forgot-password/verify-reset',
+  asyncRoute(async (req, res) => {
+    const parsed = forgotPasswordVerifySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check your reset details.' });
+      return;
+    }
+    const payload = verifyOtpChallengeToken(parsed.data.challengeToken, 'forgot-password');
+    if (!payload) {
+      res.status(401).json({ error: 'OTP expired or invalid. Please request a new reset code.' });
+      return;
+    }
+
+    const tracker = otpChallengeTracker.get(payload.cid) ?? {
+      attempts: 0,
+      consumed: false,
+      exp: payload.exp,
+    };
+    if (tracker.consumed) {
+      res.status(401).json({ error: 'This OTP has already been used. Request a new reset code.' });
+      return;
+    }
+    if (tracker.attempts >= OTP_MAX_ATTEMPTS) {
+      res.status(429).json({ error: 'Too many incorrect OTP attempts. Please request a new reset code.' });
+      return;
+    }
+
+    const expectedBuf = Buffer.from(payload.otpHash, 'hex');
+    const actualBuf = Buffer.from(
+      hashOtp('forgot-password', payload.cid, payload.email, parsed.data.otp),
+      'hex',
+    );
+    const isMatch =
+      expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+    if (!isMatch) {
+      tracker.attempts += 1;
+      otpChallengeTracker.set(payload.cid, tracker);
+      const remaining = Math.max(0, OTP_MAX_ATTEMPTS - tracker.attempts);
+      res.status(401).json({
+        error:
+          remaining > 0
+            ? `Incorrect OTP code. ${remaining} attempt${remaining === 1 ? '' : 's'} left.`
+            : 'Too many incorrect OTP attempts. Please request a new reset code.',
+      });
+      return;
+    }
+
+    const db = await readFreshDb();
+    const user = db.users.find((u) => u.id === payload.uid);
+    if (!user) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+
+    tracker.consumed = true;
+    otpChallengeTracker.set(payload.cid, tracker);
+
+    user.passwordHash = hashPassword(parsed.data.newPassword);
+    await commitDb(db, ['users']);
+
+    clearSessionCookie(req, res);
+    res.json({
+      ok: true,
+      message: 'Password updated! You can now sign in with your new password.',
     });
   }),
 );

@@ -1,0 +1,465 @@
+{
+  "users": [
+    {
+      "id": "usr_623491b0c1ce",
+      "email": "damndamndiv@gmail.com",
+      "name": "Kash",
+      "stageName": "Kash",
+      "role": "artist",
+      "plan": "Free",
+      "status": "pending",
+      "planStartDate": "2026-12-27",
+      "planEndDate": "2027-12-27",
+      "authorizedCLines": [],
+      "authorizedPLines": [],
+      "payoutDetails": {
+        "upiId": "",
+        "bankName": "",
+        "ifscCode": "",
+        "accountNumber": "",
+        "preferredMethod": "UPI",
+        "accountHolderName": "Kash"
+      },
+      "passwordHash": "eab5016f8283b4eec350886047e15ca5:d68ebb211f45151a8d086b13f71fb42fcfb07e402e08f2c2933a55fec985ce9b3e95683949b8920891a3aca5252765bf24c3ba258d99f2c3a0f5c5ce0843dd18",
+      "createdAt": "2026-12-27T10:38:25.226+00:00"
+    },
+    {
+      "id": "usr_5802502ed729",
+      "email": "mafia.music8506@gmail.com",
+      "name": "Lalit sood",
+      "stageName": "MAFIA",
+      "role": "artist",
+      "plan": "Free",
+      "status": "approved",
+      "planStartDate": "2026-12-27",
+      "planEndDate": "2027-12-27",
+      "authorizedCLines": [],
+      "authorizedPLines": [],
+      "payoutDetails": {
+        "upiId": "",
+        "bankName": "",
+        "ifscCode": "",
+        "accountNumber": "",
+        "preferredMethod": "UPI",
+        "accountHolderName": "Lalit sood"
+      },
+      "passwordHash": "1c13653a9d9f0aed2922533f8e896f57:63332c71379d3a9c6987b5ce9a426e82388fb32c08ad5957f9643b8403beb367c8653a6a1039da52ff44679b8a263cd63e231eeaa609cd9fafc6c9a1e792b269",
+      "createdAt": "2026-12-27T08:38:40.167+00:00"
+    },
+    {
+      "id": "usr_7fac87e65b5e",
+      "email": "akashdady768@gmail.com",
+      "name": "AKASH BAITHA",
+      "stageName": "SHARWANAASH",
+      "role": "artist",
+      "plan": "Free",
+      "status": "approved",
+      "planStartDate": "2026-12-25",
+      "planEndDate": "2027-12-25",
+      "authorizedCLines": [],
+      "authorizedPLines": [],
+      "payoutDetails": {
+        "upiId": "",
+        "bankName": "",
+        "ifscCode": "",
+        "accountNumber": "",
+        "preferredMethod": "UPI",
+        "accountHolderName": "AKASH BAITHA"
+      },
+      "passwordHash": "66a5ff88d036983875a2b29700da7bab:5cde0fab7ef3f0a9190698584081376a29a65cbcd29829ef1e2c32c4df5d0afda0124db030b765443415e2f50939ee0f9d66364b7cd1680d27960003896042dc",
+      "createdAt": "2026-12-25T14:33:08.501+00:00"
+    },
+    {
+      "id": "usr_707e76a16f38",
+      "email": "demisedamn@gmail.com",
+      "name": "Divyansh Singh",
+      "stageName": "Demise",
+      "role": "artist",
+      "plan": "Free",
+      "status": "approved",
+      "planStartDate": "2026-12-25",
+      "planEndDate": "2027-12-25",
+      "authorizedCLines": [],
+      "authorizedPLines": [],
+      "payoutDetails": {
+        "upiId": "",
+        "bankName": "",
+        "ifscCode": "",
+        "accountNumber": "",
+        "preferredMethod": "UPI",
+        "accountHolderName": "Divyansh Singh"
+      },
+      "passwordHash": "121594e11b4b0f8cd69a0a4544e50e06:2a16bb96b3ee9a81c8255b7c3072b8474b162f36a6e07c0ae283f02b46ea0defd4dc26037034e3fca018cc5dd7ae5d37a06fa3d38cd6231c1a2755018ecb0db2",
+      "createdAt": "2026-12-25T12:31:14.722+00:00"
+    },
+    {
+      "id": "usr_93c365e14b6f",
+      "email": "divyanshdrace@gmail.com",
+      "name": "Divyansh",
+      "stageName": "Div",
+      "role": "artist",
+      "plan": "Free",
+      "status": "approved",
+      "planStartDate": "2026-12-24",
+      "planEndDate": "2027-12-24",
+      "authorizedCLines": [],
+      "authorizedPLines": [],
+      "payoutDetails": {
+        "upiId": "",
+        "bankName": "",
+        "ifscCode": "",
+        "accountNumber": "",
+        "preferredMethod": "UPI",
+        "accountHolderName": "Divyansh"
+      },
+      "passwordHash": "5556eedd237a3e0938a3f54b672a8367:08cb180bf41429dd168fb34a1e4c50c37b237d9a46acec6774febe93fa8af9e017428e9c02fad1dbc12bdcfd792a8930d4b428b5a3185d452769f19ded0bfa7b",
+      "createdAt": "2026-12-24T21:05:59.091+00:00"
+    },
+    {
+      "id": "usr_admin_yume",
+      "email": "admin@g.g",
+      "name": "WAVORA Admin",
+      "stageName": "WAVORA Admin",
+      "role": "admin",
+      "plan": "Free",
+      "status": "approved",
+      "planStartDate": "2026-12-24",
+      "planEndDate": "2031-12-23",
+      "authorizedCLines": [
+        "© 2026 WAVORA LIVE",
+        "© 2026 Damn Studios"
+      ],
+      "authorizedPLines": [
+        "℗ 2026 WAVORA LIVE",
+        "℗ 2026 Damn Studios"
+      ],
+      "payoutDetails": {
+        "upiId": "",
+        "bankName": "",
+        "ifscCode": "",
+        "accountNumber": "",
+        "preferredMethod": "UPI",
+        "accountHolderName": "WAVORA Admin"
+      },
+      "passwordHash": "3a03711602d6d6c3e9577d0b9511e8a8:1d25aeea1c43c7f88a8a0ea237bb3c22199bb56a82bddb9533a35826c948b85cf9094f202aa288bedee477432c257a82867534df3235ea25b867056c260213dc",
+      "createdAt": "2026-12-24T19:16:26.029+00:00"
+    },
+    {
+      "id": "usr_e1d24191d6fe",
+      "email": "artist@wavora.live",
+      "name": "Artist",
+      "stageName": "Artist",
+      "role": "artist",
+      "plan": "Free",
+      "status": "approved",
+      "planStartDate": "2026-12-24",
+      "planEndDate": "2027-12-24",
+      "authorizedCLines": [],
+      "authorizedPLines": [],
+      "payoutDetails": {
+        "upiId": "",
+        "bankName": "",
+        "ifscCode": "",
+        "accountNumber": "",
+        "preferredMethod": "UPI",
+        "accountHolderName": "Artist"
+      },
+      "passwordHash": "801f5d0747f800dc395ae55f5461a7a3:0d47bb70cc6ad589ab8582d3873874aff881e9b2e646c09b61183326fb84c6f9116f018fdfe9a3422f769f90688f0944300a8b82a43e4b2bfe1667587560067d",
+      "createdAt": "2026-12-24T18:56:52.576+00:00"
+    }
+  ],
+  "labels": [
+    {
+      "id": "lbl_global_damn_studios",
+      "userId": null,
+      "name": "Damn Studios",
+      "ownerName": "Damn Studios",
+      "isGlobal": true,
+      "createdAt": "2026-06-27T18:37:29.321+00:00"
+    }
+  ],
+  "artists": [
+    {
+      "id": "art_a497b6dd6ecb",
+      "userId": "usr_7fac87e65b5e",
+      "name": "PENDO X",
+      "spotifyUrl": "",
+      "appleMusicUrl": "",
+      "instagramUrl": "",
+      "defaultCLine": "",
+      "defaultPLine": "",
+      "createdAt": "2026-12-25T19:51:15.375+00:00"
+    },
+    {
+      "id": "art_9edd603e0b6a",
+      "userId": "usr_7fac87e65b5e",
+      "name": "SHARWANAASH",
+      "spotifyUrl": "https://open.spotify.com/artist/2eW7PBEFREew0xs5fq5SCQ?si=1MHCGyddSha-NmT5h7GCxA&utm_source=copy-link&sci=spotify%3Acard-config%3A7CFa1wzTbUl7Uakt6qxVSU",
+      "appleMusicUrl": "https://music.apple.com/in/artist/sharwanaash/6783263788?ls",
+      "instagramUrl": "https://www.instagram.com/sharwanaashmusic?knvt=MmwybjgxaWhqNTQ4",
+      "defaultCLine": "",
+      "defaultPLine": "",
+      "createdAt": "2026-12-25T19:43:46.877+00:00"
+    },
+    {
+      "id": "art_c5653c371f3a",
+      "userId": "usr_707e76a16f38",
+      "name": "Damn",
+      "spotifyUrl": "",
+      "appleMusicUrl": "",
+      "instagramUrl": "",
+      "defaultCLine": "",
+      "defaultPLine": "",
+      "createdAt": "2026-12-25T16:01:32.747+00:00"
+    },
+    {
+      "id": "art_53fe10280644",
+      "userId": "usr_707e76a16f38",
+      "name": "Demise",
+      "spotifyUrl": "",
+      "appleMusicUrl": "",
+      "instagramUrl": "",
+      "defaultCLine": "",
+      "defaultPLine": "",
+      "createdAt": "2026-12-25T14:52:26.371+00:00"
+    },
+    {
+      "id": "art_91c554218ad3",
+      "userId": "usr_93c365e14b6f",
+      "name": "Div",
+      "spotifyUrl": "",
+      "appleMusicUrl": "",
+      "instagramUrl": "https://free.wavora.live/",
+      "defaultCLine": "",
+      "defaultPLine": "",
+      "createdAt": "2026-12-24T21:11:18.88+00:00"
+    },
+    {
+      "id": "art_5bd8eb55a26f",
+      "userId": "usr_e1d24191d6fe",
+      "name": "Artist",
+      "spotifyUrl": "https://dashboard.wavora.live/",
+      "appleMusicUrl": "https://dashboard.wavora.live/",
+      "instagramUrl": "https://dashboard.wavora.live/",
+      "defaultCLine": "",
+      "defaultPLine": "",
+      "createdAt": "2026-12-24T19:12:46.439+00:00"
+    }
+  ],
+  "releases": [
+    {
+      "id": "rel_ec0f3d69cba8",
+      "userId": "usr_7fac87e65b5e",
+      "artistEmail": "akashdady768@gmail.com",
+      "releaseName": "TRIPLE DAMAGE",
+      "releaseType": "Single",
+      "mainArtist": "SHARWANAASH",
+      "featuredArtists": "",
+      "otherArtists": "PENDO X (KHAN SHAUKAT)",
+      "language": "Hindi",
+      "contentType": "Licensed",
+      "primaryGenre": "Hip-Hop / Rap",
+      "subGenre": "Drill",
+      "labelName": "Damn Studios",
+      "upc": "",
+      "contentId": true,
+      "cLine": "© 2026 Damn Studios",
+      "pLine": "℗ 2026 Damn Studios",
+      "releaseDate": "2027-01-01",
+      "coverArtUrl": "/api/files/file_8a0e47fd2a00",
+      "pitchingNote": "KYA BOLTI PUBLIC? 🥂",
+      "tracks": [
+        {
+          "id": "trk_345e514a4851",
+          "isrc": "INK542630296",
+          "genre": "Hip-Hop / Rap",
+          "lyrics": "HATH SE TU HATH BANDH LE FEEL KAR TAPMAN,\nSUNI MENE HAR BAAT,\nAPNO SE SAVDHAN,\nBHOT MILE CHALBAAZ,\nSAATH MEI DAGABAAZ,\nKARA MENE BHOT ZADA PASHCHATAAP,\nMILE SAAP BEHISAAB,\nGADDAAR MERE SAATH,\nBHOT DE CHUKA PYAAR,\nAB LUNGA HISAAB,\nGAM BEHISAAB KIYA FEEL JAB,\nPAKDA THA  APNO KO RANGE HAATH,\nWITHOUT DOCUMENTRY,\nBARS ON THE ENTRY,\nPOETRY YA  ANGRY ,\nBEAT PE MEI SANKI,\nINCREASE KARE MEMORY ,\nBARS KILL ENEMY,\nEMO KABHI CORE TABHI NAAM LAGE LEGACY,\nWORDS PLAYING NOT A WANNA BE ,\nMANUSHYA TU KHUDA TU,\nBHOT MIKE HAWAI ,\nBAN GAYE KHUD LUGAI ,\nABHI LEEKH RAHA MEI GEET ,\nKABHI BHULA NE STREET ,\nCHHOTE CALL ME IF YOU TRYNA ENTER THE BEEF,\nKAISE BHULEGA MONKEY TU MONDAY KI RAAT,\nTERE CONFIDENCE NE BHI THA CHHODA TERA SAATH,\nEK PUTLI KE CHAKKAR NEI BAAZI TU HAAR,\nWO SAMNE SE BOLI MUJHE WHAT'SAPP AKASH,\nTUNE BOLA THA RAPPER MAA BEHEN PE NA JA,\nAAYI APNO PE BAAT TERE HANDS HUYE UP,\nBOLA RAP BANAKE BADMASHI DIKHARA ,\nIS NA MARD KE PARVARISH MEI REH GAYI KASAR,\nJAA DHOLE PAAP JAAKE HARIDWAAR ,\nLE KARA TUJHE NANGA SHARMSAAR,\nAAYI BHIDNE KI BAAT BHAI BHAI BOLE AAP ,\nTERI MARDANGI PE AB UTHENGE SAWAL,\nKISSE DHAMKI DILARA TU ROZ ON THE PHONE CALL ,\nMENE DIYA FUCK JAB KIYA TUNE BLOCK KAR,\nKARKE DIKHA HARKAT MEI BATAUNGA TUJHE AKHIR KYA HOTI MARDANGI OR KYA HOTA HAI BLOWJOB,\nKARMA HITS BACK GIRL,\nTERE KARMO KA FAL,\nTABHI TEEKHA NI MEETHA HI KARE TUJHE NAST ,\nBAAP SOCHE DIN RAAT BETI KARRI HUSTLE,\nUNCLE BITIYA TO APKI HILARI KAMAR,\nLE KHOL DIYE POL ,\nTUJHE AA GAYI SHARAM,\nMILA CALL  AJAY BHAI KO WO HO GAYE NARAM,\nTERE SAATH SAATH OSE KARA KHATAM ,\nKYUKI DHARTI PE BOJ NI HO TUM AKAD,\nPURE SEEN KO BAS KARA MENE OBSESSION,\nFLOW PERFECT DILIVER YOUR OPRATION,\nCHAL FEEL KARTE CHHOTE MERA AGGRESSION,\nKAL MEET ON THE STREET AAJ IGNORANCE,\nNA SAMJHE YE ARTIST NA RAP PREFERENCE,\nISE CHAHIYE JO KARE ISKI ROZ PUSSY CRACK,\nKAAFI DALDAL MEI FAS GAYI TU BRUTAL NI RAP MERA DEKHTE JAA BACHI TU BAAKI RAP MATCH,\nCHALO KARO HAND'S UP ,\nHUYE KHATAM ANDHKAAR,\nJO JHOOKAADE SHARWANAASH ABHI DHARTI PE NA,\nCHALO KARO HAND'S UP ,\nHUYE KHATAM ANDHKAAR,\nJO BHI AAYE IDHAR CIRCLE MEI BAJE DIN RAAT,\nCHALO KARO HAND'S UP,\nCHALO KARO HAND'S UP,\nJO BHI DAKHAL DENE AAYE SAALE HO CHUKE RAAKH,\nJO BHI AA GAYE THE BHIDNE KO MILE SANSKAAR,\nMUJHE KISI PE BHAROSA NAHI SAATH BHOLENAATH,\nEK YAPPER AYA PANIPAT SE ,\nIZZAT TO SIKHAO ISE,\nCHAMIYA HAR REEL MEI AB STAGE PE NACHAO ISE ,\nRAPPER NI VLOGGER GOTE CHAL PENDO SE AKAR KE MAAFI MAANG AI KE POTE,\nLODU FALTU MEI DERA PRODUCER KO GAALI,\nUSNE IZZAT SE BAAT KI TU DERA KYU FUCK ,\nTABHI LE RAA MEI SHOT PE SHOT ,\nOO CHHAPRI BAWAL JAAKE SEEKH SANSKAAR,\nAPNE GAANO MEI FLEX KARE NOTO KI GADDI,\nOO DALAN DALAL ZARA HOSH MEI TO AA,\nWO HARAM KI KAMAI POWER SAARI KI SAARI OO SOFTY SAINI SANSKAAR MEI LAGA,\nLONDO KE  PEECHE SE CHHAMIYA YE CHHUP CHHUP KE BAAT KARE,\nNAUGTY LUGAAI ZARA SAAMNE TO,\nISE FAM PLUS MEI HYPE CHAHIYE ,\nKARE NAKLI DHUN KO PROMOTE,\nYE DISS TERE LIYE CHHOTE EKDUM JHAKKAS,\nPAISA KAMA RAA,\nYE KAISE KAMA RAA,\nBATA PUBLIC KO CHHOTE TU LOOTE SAMAJH,\nARTIFICIAL SE GAANE BANAKE ,\nGHUMA RAA TU PUBLIC KO KAISA KALAKAR,\nCHHOTE BANJA TU SHANA ,\nMAT BHUL YAHA KA RAKSHAK AKASH,\nAGLI BAAR NA BANNA TU SHANA BEN TEN DALAL,\nWARNA TIME TO TIME TERI BACK STEP PE LEGA SHARWANAASH!",
+          "audioUrl": "/api/files/file_5f04ff4b2191",
+          "composer": "AKASH BAITHA",
+          "explicit": true,
+          "language": "Hindi",
+          "lyricist": "AKASH BAITHA",
+          "producer": "PENDO X",
+          "subGenre": "Drill",
+          "contentId": true,
+          "driveLink": "",
+          "trackName": "TRIPLE DAMAGE",
+          "mainArtist": "SHARWANAASH",
+          "otherArtists": "",
+          "audioFileName": "TRIPLE DAMAGE BY SHARWANAASH - 320kbps 44.1kHz.wav",
+          "featuredArtists": ""
+        }
+      ],
+      "status": "Submitted",
+      "reviewerFeedback": "",
+      "submittedAt": "2026-12-25T20:43:23.294+00:00",
+      "updatedAt": "2026-12-25T21:06:22.673+00:00"
+    },
+    {
+      "id": "rel_93253a3d62a2",
+      "userId": "usr_707e76a16f38",
+      "artistEmail": "demisedamn@gmail.com",
+      "releaseName": "Haal kya hain",
+      "releaseType": "Single",
+      "mainArtist": "Demise",
+      "featuredArtists": "",
+      "otherArtists": "",
+      "language": "English",
+      "contentType": "Original",
+      "primaryGenre": "Hip-Hop / Rap",
+      "subGenre": "Boom Bap",
+      "labelName": "Damn Studios",
+      "upc": "",
+      "contentId": false,
+      "cLine": "© 2026 Damn Studios",
+      "pLine": "℗ 2026 Damn Studios",
+      "releaseDate": "2027-01-08",
+      "coverArtUrl": "/api/files/file_6110b3c08dd6",
+      "pitchingNote": "",
+      "tracks": [
+        {
+          "id": "trk_0c97026bbab3",
+          "isrc": "",
+          "genre": "Hip-Hop / Rap",
+          "lyrics": "",
+          "audioUrl": "/api/files/file_5b5dd88d201c",
+          "composer": "Divyansh Singh",
+          "explicit": false,
+          "language": "English",
+          "lyricist": "Divyansh Singh",
+          "producer": "DAMN",
+          "subGenre": "Boom Bap",
+          "contentId": false,
+          "driveLink": "",
+          "trackName": "Haal kya hain",
+          "mainArtist": "Demise",
+          "otherArtists": "",
+          "audioFileName": "AAKASH ksks (1).wav",
+          "featuredArtists": "Damn"
+        }
+      ],
+      "status": "Rejected",
+      "reviewerFeedback": "okhai",
+      "submittedAt": "2026-12-25T16:04:09.683+00:00",
+      "updatedAt": "2026-12-25T16:18:08.607+00:00"
+    }
+  ],
+  "statements": [],
+  "payouts": [],
+  "tickets": [],
+  "oacRequests": [],
+  "spotifyMappings": [],
+  "broadcasts": [],
+  "files": [
+    {
+      "id": "file_5f04ff4b2191",
+      "originalName": "TRIPLE DAMAGE BY SHARWANAASH - 320kbps 44.1kHz.wav",
+      "mimeType": "audio/wav",
+      "diskName": "uploads/sharwanaash/triple-damage.wav",
+      "size": 26934534,
+      "uploadedBy": "usr_7fac87e65b5e",
+      "createdAt": "2026-12-25T19:58:09.105+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_8a0e47fd2a00",
+      "originalName": "TRIPLE_DAMAGE_album_art_3000x3000.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/sharwanaash/triple-damage-album-art-3000x3000-cover.jpg",
+      "size": 2405359,
+      "uploadedBy": "usr_7fac87e65b5e",
+      "createdAt": "2026-12-25T19:44:49.617+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_5b5dd88d201c",
+      "originalName": "AAKASH ksks (1).wav",
+      "mimeType": "audio/wav",
+      "diskName": "uploads/demise/haal-kya-hain.wav",
+      "size": 37838216,
+      "uploadedBy": "usr_707e76a16f38",
+      "createdAt": "2026-12-25T16:04:02.302+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_e9e0aa9d184c",
+      "originalName": "imresizer-resize-1797429028893(1).jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/demise/imresizer-resize-1797429028893-1-cover.jpg",
+      "size": 835678,
+      "uploadedBy": "usr_707e76a16f38",
+      "createdAt": "2026-12-25T16:01:58.208+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_6110b3c08dd6",
+      "originalName": "Baddie kehti Daddy..jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/demise/baddie-kehti-daddy-cover.jpg",
+      "size": 857077,
+      "uploadedBy": "usr_707e76a16f38",
+      "createdAt": "2026-12-25T16:01:09.859+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_44844f61b817",
+      "originalName": "Mard Jaat_INHA92601591 (1).wav",
+      "mimeType": "audio/wav",
+      "diskName": "uploads/demise/haar-maan.wav",
+      "size": 40501544,
+      "uploadedBy": "usr_707e76a16f38",
+      "createdAt": "2026-12-25T15:25:45.675+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_648aea4483a9",
+      "originalName": "132128.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/demise/132128-cover.jpg",
+      "size": 628195,
+      "uploadedBy": "usr_707e76a16f38",
+      "createdAt": "2026-12-25T15:25:08.479+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_57d1fe0078e2",
+      "originalName": "Welcome Me (1).wav",
+      "mimeType": "audio/wav",
+      "diskName": "uploads/usr_707e76a16f38/file_57d1fe0078e2.wav",
+      "size": 44267450,
+      "uploadedBy": "usr_707e76a16f38",
+      "createdAt": "2026-12-25T15:02:11.881+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_6b2749b0b5bf",
+      "originalName": "WELCOME ME.wav",
+      "mimeType": "audio/wav",
+      "diskName": "uploads/usr_707e76a16f38/file_6b2749b0b5bf.wav",
+      "size": 27113828,
+      "uploadedBy": "usr_707e76a16f38",
+      "createdAt": "2026-12-25T15:00:16.678+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_b7453394fe84",
+      "originalName": "Baddie kehti Daddy..jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/usr_707e76a16f38/file_b7453394fe84.jpg",
+      "size": 857077,
+      "uploadedBy": "usr_707e76a16f38",
+      "createdAt": "2026-12-25T14:58:46.402+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_db595ca6a395",
+      "originalName": "imresizer-resize-clean_by_devriq_tools_Generated_Image_3965f719658b1925.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/usr_e1d24191d6fe/file_db595ca6a395.jpg",
+      "size": 857077,
+      "uploadedBy": "usr_e1d24191d6fe",
+      "createdAt": "2026-12-24T19:06:06.492+00:00",
+      "provider": "r2"
+    }
+  ]
+}

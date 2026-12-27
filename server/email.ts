@@ -369,4 +369,74 @@ export async function notifyNewArtistApplication(user: {
   await Promise.allSettled([adminTask, applicantTask]);
 }
 
+export async function sendVerificationOtpEmail({
+  purpose,
+  to,
+  name,
+  otp,
+  expiresMinutes = 10,
+}: {
+  purpose: 'register' | 'forgot-password';
+  to: string;
+  name?: string;
+  otp: string;
+  expiresMinutes?: number;
+}): Promise<boolean> {
+  if (!isEmailConfigured()) return false;
+  const displayName = (name || 'Artist').trim();
+  const isReset = purpose === 'forgot-password';
+
+  const badge = isReset ? 'Password Reset OTP' : 'Email Verification OTP';
+  const heading = isReset
+    ? `Reset your password, ${displayName}`
+    : `Verify your email, ${displayName}`;
+  const intro = isReset
+    ? `Use the 6-digit code below to reset your ${BRAND_NAME} account password. This code expires in ${expiresMinutes} minutes.`
+    : `Use the 6-digit code below to verify your email address and submit your ${BRAND_NAME} Free Plan application. This code expires in ${expiresMinutes} minutes.`;
+  const securityNote = isReset
+    ? 'For your security, do not share this code with anyone. If you did not request a password reset, you can safely ignore this email.'
+    : 'For your security, do not share this code with anyone. After verifying your email, our admin team will review your application.';
+  const subject = isReset
+    ? `${otp} is your ${BRAND_NAME} password reset OTP`
+    : `${otp} is your ${BRAND_NAME} application OTP`;
+
+  const html = `
+  <div style="margin:0;padding:24px;background:#16141d;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#e4dfe9;">
+    <div style="max-width:520px;margin:0 auto;background:#1e1b27;border:1px solid #2f2a3d;border-radius:20px;padding:28px;">
+      <div style="margin-bottom:18px;">
+        <span style="font-size:16px;font-weight:800;letter-spacing:0.02em;color:#e4dfe9;">${BRAND_NAME}</span>
+      </div>
+      <div style="display:inline-block;padding:5px 12px;border-radius:999px;background:#cfa7b8;color:#16141d;font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;">
+        ${escapeHtml(badge)}
+      </div>
+      <h1 style="margin:14px 0 8px;font-size:22px;line-height:1.25;color:#e4dfe9;">${escapeHtml(heading)}</h1>
+      <p style="margin:0 0 18px;font-size:14px;line-height:1.55;color:#a198ac;">
+        ${escapeHtml(intro)}
+      </p>
+      <div style="margin:18px 0;padding:18px 20px;border-radius:16px;background:#14121b;border:1px solid #3c334b;text-align:center;">
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#a198ac;margin-bottom:6px;">Your 6-Digit Code</div>
+        <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:34px;font-weight:800;letter-spacing:0.28em;color:#cfa7b8;padding-left:0.28em;">
+          ${escapeHtml(otp)}
+        </div>
+      </div>
+      <p style="margin:18px 0 0;font-size:12px;color:#a198ac;line-height:1.55;">
+        ${escapeHtml(securityNote)}
+      </p>
+      <p style="margin:18px 0 0;font-size:11px;color:#7d7489;line-height:1.5;">
+        Sent automatically by ${BRAND_NAME}.
+      </p>
+    </div>
+  </div>`;
+
+  const text = `Hi ${displayName},\n\n${intro}\n\nYour 6-Digit OTP: ${otp}\n\n${securityNote}`;
+
+  return sendResendEmail({
+    to,
+    subject,
+    html,
+    text,
+  });
+}
+
+
 
