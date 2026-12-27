@@ -440,7 +440,29 @@ app.get(
       res.status(404).json({ error: 'File not found.' });
       return;
     }
-  const cleanName = meta.originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const rawBaseName = path.basename(meta.originalName || meta.diskName || 'download');
+  const existingExt = path.extname(rawBaseName).replace(/[^a-zA-Z0-9.]/g, '').toLowerCase();
+  const diskExt = path.extname(meta.diskName || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase();
+  const mimeFallbackExt =
+    meta.mimeType === 'audio/wav'
+      ? '.wav'
+      : meta.mimeType === 'audio/mpeg'
+        ? '.mp3'
+        : meta.mimeType === 'audio/flac'
+          ? '.flac'
+          : meta.mimeType === 'image/png'
+            ? '.png'
+            : meta.mimeType === 'image/webp'
+              ? '.webp'
+              : meta.mimeType === 'image/jpeg'
+                ? '.jpg'
+                : '';
+  const finalExt = existingExt || diskExt || mimeFallbackExt;
+  const baseWithoutExt = (existingExt ? rawBaseName.slice(0, -existingExt.length) : rawBaseName)
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 140) || 'wavora-file';
+  const cleanName = `${baseWithoutExt}${finalExt}`;
   if (meta.provider === 'r2' && isR2Configured()) {
     try {
       const signed = await getR2SignedDownloadUrl(

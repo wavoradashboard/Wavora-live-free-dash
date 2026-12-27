@@ -224,12 +224,88 @@ export function AdminSuiteView({
     }
   }
 
+  function extractSafeFileExtension(value: string): string {
+    const clean = (value || '').split('?')[0].split('#')[0];
+    const match = clean.match(/\.(mp3|wav|wave|flac|jpg|jpeg|png|webp)$/i);
+    return match ? match[0].toLowerCase().replace(/^\.wave$/, '.wav') : '';
+  }
+
+  function resolveDownloadFilename(
+    rawUrl: string,
+    preferredName?: string,
+    fallbackBase = 'wavora-file',
+  ): string {
+    let urlBasename = '';
+    try {
+      const parsed = new URL(rawUrl, window.location.origin);
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      if (segments.length > 0) {
+        urlBasename = decodeURIComponent(segments[segments.length - 1]);
+      }
+    } catch {
+      const stripped = rawUrl.split('?')[0].split('#')[0];
+      const segments = stripped.split('/').filter(Boolean);
+      if (segments.length > 0) {
+        urlBasename = segments[segments.length - 1];
+      }
+    }
+
+    const ext =
+      extractSafeFileExtension(preferredName || '') ||
+      extractSafeFileExtension(urlBasename) ||
+      '';
+
+    const rawBase = (preferredName || '').trim() || urlBasename || fallbackBase;
+    const withoutExt = ext && rawBase.toLowerCase().endsWith(ext)
+      ? rawBase.slice(0, -ext.length)
+      : rawBase.replace(/\.[a-z0-9]{1,8}$/i, '');
+    const safeBase =
+      withoutExt
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9._-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 120) || fallbackBase;
+
+    return `${safeBase}${ext}`;
+  }
+
+  function buildAssetDownloadUrl(
+    rawUrl: string,
+    preferredName?: string,
+    fallbackBase = 'wavora-file',
+  ): { href: string; fileName: string } {
+    const fileName = resolveDownloadFilename(rawUrl, preferredName, fallbackBase);
+    try {
+      const isRelative = rawUrl.startsWith('/');
+      const parsed = new URL(rawUrl, window.location.origin);
+      const isSupabaseStorage =
+        /\/storage\/v1\/object\/(?:public|sign)\//.test(parsed.pathname);
+      if (isSupabaseStorage) {
+        parsed.searchParams.set('download', fileName);
+        return { href: parsed.toString(), fileName };
+      }
+      if (isRelative && parsed.pathname.startsWith('/api/files/')) {
+        parsed.searchParams.set('download', '1');
+        return { href: `${parsed.pathname}${parsed.search}`, fileName };
+      }
+      return { href: isRelative ? `${parsed.pathname}${parsed.search}` : parsed.toString(), fileName };
+    } catch {
+      return { href: rawUrl, fileName };
+    }
+  }
+
   function downloadCover(rel: ReleaseRecord) {
     if (!rel.coverArtUrl) return;
+    const fallbackSlug = `${rel.releaseName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'release'}-cover`;
+    const { href, fileName } = buildAssetDownloadUrl(rel.coverArtUrl, undefined, fallbackSlug);
     const a = document.createElement('a');
-    a.href = rel.coverArtUrl;
-    a.download = `${rel.releaseName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-cover`;
+    a.href = href;
+    a.download = fileName;
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
     a.click();
+    a.remove();
   }
 
   async function handleProvisionUser(e: FormEvent) {
@@ -694,15 +770,24 @@ export function AdminSuiteView({
                               </span>
                             </div>
                             <div className="flex items-center gap-2">
-                              {t.audioUrl && (
-                                <a
-                                  href={`${t.audioUrl}?download=1`}
-                                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 bg-white/10 hover:bg-white/16 text-[#e4dfe9]"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                  <span>Audio</span>
-                                </a>
-                              )}
+                              {t.audioUrl && (() => {
+                                const audioDl = buildAssetDownloadUrl(
+                                  t.audioUrl,
+                                  t.audioFileName,
+                                  t.trackName || 'audio-master',
+                                );
+                                return (
+                                  <a
+                                    href={audioDl.href}
+                                    download={audioDl.fileName}
+                                    rel="noopener noreferrer"
+                                    className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 bg-white/10 hover:bg-white/16 text-[#e4dfe9]"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>Audio</span>
+                                  </a>
+                                );
+                              })()}
                               {t.driveLink && (
                                 <a
                                   href={t.driveLink}
