@@ -66,6 +66,21 @@ export async function connectGoogleDrive(): Promise<{ user: User; accessToken: s
     cachedAccessToken = credential.accessToken;
     cachedFolderId = null;
     return { user: result.user, accessToken: credential.accessToken };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      throw new Error(
+        `Domain "${host}" is not authorized in Firebase Auth. Open Firebase Console → Authentication → Settings → Authorized domains and add "${host}".`,
+      );
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('Google sign-in popup was closed before finishing.');
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Pop-up was blocked by the browser. Allow pop-ups for this site and try again.');
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }
