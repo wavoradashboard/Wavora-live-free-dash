@@ -241,8 +241,8 @@ export function HomeView({
       </section>
 
       {/* Authorized C-Line & P-Line + Bulletin row */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-5 yume-card rounded-[28px] p-6 space-y-4">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+        <div className="lg:col-span-5 yume-card rounded-[24px] sm:rounded-[28px] p-4 sm:p-6 space-y-4">
           <h2 className="font-display text-lg font-bold text-[#e4dfe9]">Authorized Rights Lines</h2>
           <div className="space-y-3">
             <div className="rounded-2xl bg-[#14121b]/55 border border-white/10 p-4">
@@ -276,7 +276,7 @@ export function HomeView({
           </div>
         </div>
 
-        <div className="lg:col-span-7 yume-card rounded-[28px] p-6 space-y-4">
+        <div className="lg:col-span-7 yume-card rounded-[24px] sm:rounded-[28px] p-4 sm:p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-lg font-bold text-[#e4dfe9] inline-flex items-center gap-2">
               <Bell className="w-4 h-4 text-[#cfa7b8]" />
@@ -311,13 +311,13 @@ export function HomeView({
       </section>
 
       {/* Recent Releases Preview */}
-      <section className="yume-card rounded-[28px] p-6 space-y-4">
+      <section className="yume-card rounded-[24px] sm:rounded-[28px] p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-display text-lg font-bold text-[#e4dfe9]">Recent Releases</h2>
           <button
             type="button"
             onClick={() => onNavigate('catalogue')}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#cfa7b8] hover:text-[#c4d1ca] transition-colors cursor-pointer"
+            className="min-h-[40px] sm:min-h-0 px-2 -mr-2 inline-flex items-center gap-1.5 text-xs font-semibold text-[#cfa7b8] hover:text-[#c4d1ca] transition-colors cursor-pointer"
           >
             <span>Full Catalogue</span>
             <ArrowRight className="w-3.5 h-3.5" />

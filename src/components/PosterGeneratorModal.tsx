@@ -162,7 +162,7 @@ export function PosterGeneratorModal({
               <button
                 type="button"
                 onClick={() => handleModeChange('coming-soon')}
-                className={`min-h-[42px] py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[44px] sm:min-h-[42px] py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   mode === 'coming-soon'
                     ? 'bg-[#cfa7b8] text-[#16141d]'
                     : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -173,7 +173,7 @@ export function PosterGeneratorModal({
               <button
                 type="button"
                 onClick={() => handleModeChange('released-now')}
-                className={`min-h-[42px] py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[44px] sm:min-h-[42px] py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   mode === 'released-now'
                     ? 'bg-[#cfa7b8] text-[#16141d]'
                     : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -231,7 +231,7 @@ export function PosterGeneratorModal({
             />
           </label>
 
-          <label className="flex items-center justify-between gap-3 rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5 cursor-pointer">
+          <label className="min-h-[46px] flex items-center justify-between gap-3 rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5 cursor-pointer">
             <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#e4dfe9]">
               <Calendar className="w-3.5 h-3.5 text-[#cfa7b8]" />
               <span>Show release date on poster</span>
@@ -256,7 +256,7 @@ export function PosterGeneratorModal({
             <button
               type="button"
               onClick={() => artInputRef.current?.click()}
-              className="flex items-center justify-center gap-2 w-full rounded-2xl border border-dashed border-[#cfa7b8]/40 bg-[#cfa7b8]/8 hover:bg-[#cfa7b8]/14 px-4 py-3.5 text-xs font-semibold text-[#e4dfe9] cursor-pointer transition-colors"
+              className="min-h-[48px] flex items-center justify-center gap-2 w-full rounded-2xl border border-dashed border-[#cfa7b8]/40 bg-[#cfa7b8]/8 hover:bg-[#cfa7b8]/14 px-4 py-3.5 text-xs font-semibold text-[#e4dfe9] cursor-pointer transition-colors"
             >
               <Upload className="w-4 h-4 text-[#cfa7b8]" />
               <span>{customArtUrl ? 'Replace Custom Artwork' : 'Upload Custom Cover Art'}</span>

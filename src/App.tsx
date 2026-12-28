@@ -782,12 +782,12 @@ export default function App() {
         {impersonatedUser && (
           <div className="rounded-2xl sm:rounded-full bg-[#c4d1ca] text-[#16141d] px-4 sm:px-5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs font-bold shadow-lg">
             <span className="leading-snug">
-              Impersonation Mode — Viewing Free Artist workspace for {impersonatedUser.stageName} ({impersonatedUser.email})
+              Impersonation Mode — Viewing {impersonatedUser.plan === 'Pro' ? 'Pro' : 'Free'} Artist workspace for {impersonatedUser.stageName} ({impersonatedUser.email})
             </span>
             <button
               type="button"
               onClick={handleBackToAdmin}
-              className="rounded-full bg-[#16141d] text-[#e4dfe9] px-4 min-h-[40px] sm:min-h-0 sm:py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              className="rounded-full bg-[#16141d] text-[#e4dfe9] px-4 min-h-[44px] sm:min-h-0 sm:py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to Admin</span>
@@ -796,8 +796,8 @@ export default function App() {
         )}
 
         {/* Pill-shaped frosted Top Bar matching reference image */}
-        <header className="yume-topbar rounded-[22px] sm:rounded-full px-3 sm:px-6 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <header className="yume-topbar rounded-[22px] sm:rounded-full px-3 sm:px-6 py-2 sm:py-2.5 flex items-center justify-between gap-1.5 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}

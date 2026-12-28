@@ -991,28 +991,28 @@ export function AdminSuiteView({
           <button
             type="button"
             onClick={() => setActiveTab('releases')}
-            className="min-h-[40px] rounded-full px-3 py-2 text-xs font-semibold bg-[#cfa7b8]/15 hover:bg-[#cfa7b8]/25 text-[#cfa7b8] border border-[#cfa7b8]/30 cursor-pointer font-tabular text-center"
+            className="min-h-[44px] sm:min-h-[38px] rounded-full px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold bg-[#cfa7b8]/15 hover:bg-[#cfa7b8]/25 text-[#cfa7b8] border border-[#cfa7b8]/30 cursor-pointer font-tabular text-center"
           >
             {pendingReleases} Pending Releases
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('payouts')}
-            className="min-h-[40px] rounded-full px-3 py-2 text-xs font-semibold bg-[#c4d1ca]/15 hover:bg-[#c4d1ca]/25 text-[#c4d1ca] border border-[#c4d1ca]/30 cursor-pointer font-tabular text-center"
+            className="min-h-[44px] sm:min-h-[38px] rounded-full px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold bg-[#c4d1ca]/15 hover:bg-[#c4d1ca]/25 text-[#c4d1ca] border border-[#c4d1ca]/30 cursor-pointer font-tabular text-center"
           >
             {pendingPayouts} Pending Payouts
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('spotify-mapping')}
-            className="min-h-[40px] rounded-full px-3 py-2 text-xs font-semibold bg-[#b9b2e6]/15 hover:bg-[#b9b2e6]/25 text-[#d4cff6] border border-[#b9b2e6]/30 cursor-pointer font-tabular text-center"
+            className="min-h-[44px] sm:min-h-[38px] rounded-full px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold bg-[#b9b2e6]/15 hover:bg-[#b9b2e6]/25 text-[#d4cff6] border border-[#b9b2e6]/30 cursor-pointer font-tabular text-center"
           >
             {pendingSpotifyMappings} Spotify Mappings
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('support')}
-            className="min-h-[40px] rounded-full px-3 py-2 text-xs font-semibold bg-[#4b3f5e]/40 hover:bg-[#4b3f5e]/60 text-[#e4dfe9] border border-white/15 cursor-pointer font-tabular text-center"
+            className="min-h-[44px] sm:min-h-[38px] rounded-full px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs font-semibold bg-[#4b3f5e]/40 hover:bg-[#4b3f5e]/60 text-[#e4dfe9] border border-white/15 cursor-pointer font-tabular text-center"
           >
             {pendingTickets} Open Tickets
           </button>
@@ -1020,7 +1020,7 @@ export function AdminSuiteView({
             type="button"
             onClick={handleSync}
             disabled={syncing}
-            className="col-span-2 sm:col-span-1 min-h-[40px] yume-cta rounded-full px-4 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            className="col-span-2 sm:col-span-1 min-h-[44px] sm:min-h-[38px] yume-cta rounded-full px-4 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
             <span>Sync Database</span>
@@ -1031,7 +1031,7 @@ export function AdminSuiteView({
       {/* 2-Column Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left grouped vertical navigation rail (horizontal scrollable on mobile) */}
-        <aside className="lg:col-span-3 yume-card rounded-[26px] p-2.5 sm:p-3 lg:p-4 lg:sticky lg:top-6">
+        <aside className="lg:col-span-3 yume-card rounded-[24px] sm:rounded-[26px] p-2.5 sm:p-3 lg:p-4 lg:sticky lg:top-6">
           <div className="flex lg:flex-col gap-3 lg:gap-4 overflow-x-auto lg:overflow-visible no-scrollbar pb-0.5 lg:pb-0">
             {navGroups.map((group) => (
               <div key={group.label} className="flex lg:flex-col gap-1.5 lg:gap-1 shrink-0">
@@ -1046,7 +1046,7 @@ export function AdminSuiteView({
                       key={item.id}
                       type="button"
                       onClick={() => setActiveTab(item.id)}
-                      className={`min-h-[42px] flex items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                      className={`min-h-[44px] flex items-center justify-between gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                         active
                           ? 'bg-[#cfa7b8] text-[#16141d] shadow-md'
                           : 'text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/6'
@@ -1269,7 +1269,7 @@ export function AdminSuiteView({
                             <button
                               type="button"
                               onClick={() => downloadCover(rel)}
-                              className="min-h-[38px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1.5 cursor-pointer"
+                              className="min-h-[42px] sm:min-h-[38px] rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5" />
                               <span>Cover</span>
@@ -1278,7 +1278,7 @@ export function AdminSuiteView({
                           <button
                             type="button"
                             onClick={() => openSpecs(rel)}
-                            className="min-h-[38px] rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-[#4b3f5e]/45 hover:bg-[#4b3f5e]/65 text-[#e4dfe9] cursor-pointer"
+                            className="min-h-[42px] sm:min-h-[38px] rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-[#4b3f5e]/45 hover:bg-[#4b3f5e]/65 text-[#e4dfe9] cursor-pointer"
                           >
                             Full Specs
                           </button>
@@ -1443,7 +1443,7 @@ export function AdminSuiteView({
                               {planCfg.label}: {u.planStartDate} → {u.planEndDate}
                             </p>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
                             {u.role !== 'admin' && (
                               <div className="inline-flex items-center rounded-full bg-[#14121b]/75 border border-white/10 p-0.5">
                                 {(['Free', 'Pro'] as PlanTier[]).map((tier) => (
@@ -1452,7 +1452,7 @@ export function AdminSuiteView({
                                     type="button"
                                     onClick={() => void updateMemberPlan(u, tier)}
                                     title={tier === 'Pro' ? 'Pro: 7-day release · 90% royalty' : 'Free: 10-day release · 70% royalty'}
-                                    className={`min-h-[34px] rounded-full px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                                    className={`min-h-[42px] sm:min-h-[34px] rounded-full px-3.5 sm:px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
                                       planCfg.tier === tier
                                         ? tier === 'Pro'
                                           ? 'bg-[#c4d1ca] text-[#16141d]'
@@ -1470,14 +1470,14 @@ export function AdminSuiteView({
                                 <button
                                   type="button"
                                   onClick={() => updateMemberStatus(u, 'approved')}
-                                  className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] cursor-pointer"
+                                  className="min-h-[44px] sm:min-h-[38px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] cursor-pointer"
                                 >
                                   Approve
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => updateMemberStatus(u, 'rejected')}
-                                  className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#d49a9e]/25 text-[#dfb0b3] cursor-pointer"
+                                  className="min-h-[44px] sm:min-h-[38px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#d49a9e]/25 text-[#dfb0b3] cursor-pointer"
                                 >
                                   Reject
                                 </button>
@@ -1495,7 +1495,7 @@ export function AdminSuiteView({
                                   newPassword: '',
                                 });
                               }}
-                              className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+                              className="min-h-[44px] sm:min-h-[38px] rounded-full px-3.5 py-2 text-xs font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
                             >
                               Edit
                             </button>
@@ -1504,7 +1504,7 @@ export function AdminSuiteView({
                                 <button
                                   type="button"
                                   onClick={() => onImpersonate(u)}
-                                  className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
+                                  className="min-h-[44px] sm:min-h-[38px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <LogIn className="w-3.5 h-3.5" />
                                   <span>Access</span>
@@ -1515,7 +1515,7 @@ export function AdminSuiteView({
                                       type="button"
                                       disabled={deletingMemberId === u.id}
                                       onClick={() => void deleteMember(u)}
-                                      className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#d49a9e] text-[#16141d] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                      className="min-h-[44px] sm:min-h-[38px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#d49a9e] text-[#16141d] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
                                       <span>{deletingMemberId === u.id ? 'Removing…' : 'Confirm'}</span>
@@ -1523,7 +1523,7 @@ export function AdminSuiteView({
                                     <button
                                       type="button"
                                       onClick={() => setConfirmDeleteMemberId(null)}
-                                      className="min-h-[40px] rounded-full px-3 py-2 text-xs font-semibold bg-white/8 text-[#a198ac] cursor-pointer"
+                                      className="min-h-[44px] sm:min-h-[38px] rounded-full px-3 py-2 text-xs font-semibold bg-white/8 text-[#a198ac] cursor-pointer"
                                     >
                                       Cancel
                                     </button>
@@ -1533,7 +1533,7 @@ export function AdminSuiteView({
                                     type="button"
                                     onClick={() => setConfirmDeleteMemberId(u.id)}
                                     title={`Remove ${u.stageName} from database`}
-                                    className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-semibold bg-[#d49a9e]/14 hover:bg-[#d49a9e]/25 border border-[#d49a9e]/25 text-[#dfb0b3] inline-flex items-center gap-1 cursor-pointer"
+                                    className="min-h-[44px] sm:min-h-[38px] rounded-full px-3.5 py-2 text-xs font-semibold bg-[#d49a9e]/14 hover:bg-[#d49a9e]/25 border border-[#d49a9e]/25 text-[#dfb0b3] inline-flex items-center gap-1 cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                     <span>Remove</span>
@@ -1613,19 +1613,25 @@ export function AdminSuiteView({
                   onChange={(e) => setNewUserForm((f) => ({ ...f, password: e.target.value }))}
                   className="w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
                 />
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="date"
-                    value={newUserForm.planStartDate}
-                    onChange={(e) => setNewUserForm((f) => ({ ...f, planStartDate: e.target.value }))}
-                    className="w-full yume-input rounded-xl px-2.5 py-2.5 text-xs font-tabular"
-                  />
-                  <input
-                    type="date"
-                    value={newUserForm.planEndDate}
-                    onChange={(e) => setNewUserForm((f) => ({ ...f, planEndDate: e.target.value }))}
-                    className="w-full yume-input rounded-xl px-2.5 py-2.5 text-xs font-tabular"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-[#a198ac]">Plan Start</span>
+                    <input
+                      type="date"
+                      value={newUserForm.planStartDate}
+                      onChange={(e) => setNewUserForm((f) => ({ ...f, planStartDate: e.target.value }))}
+                      className="mt-1 w-full yume-input rounded-xl px-2.5 py-2.5 text-xs font-tabular"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-[#a198ac]">Plan End</span>
+                    <input
+                      type="date"
+                      value={newUserForm.planEndDate}
+                      onChange={(e) => setNewUserForm((f) => ({ ...f, planEndDate: e.target.value }))}
+                      className="mt-1 w-full yume-input rounded-xl px-2.5 py-2.5 text-xs font-tabular"
+                    />
+                  </label>
                 </div>
                 <button type="submit" className="w-full min-h-[46px] yume-cta rounded-full py-2.5 text-sm font-bold cursor-pointer">
                   Create Pre-Approved Account
@@ -1762,7 +1768,7 @@ export function AdminSuiteView({
                               `${m.songName} mapping details`,
                             )
                           }
-                          className="min-h-[38px] rounded-full px-3.5 py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                          className="min-h-[42px] sm:min-h-[38px] rounded-full px-3.5 py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                         >
                           <Copy className="w-3.5 h-3.5" />
                           <span>Copy All</span>
@@ -1778,7 +1784,7 @@ export function AdminSuiteView({
                           <button
                             type="button"
                             onClick={() => copyText(m.isrc, 'ISRC')}
-                            className="w-9 h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer shrink-0"
+                            className="w-11 h-11 sm:w-9 sm:h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer shrink-0"
                             aria-label="Copy ISRC"
                           >
                             <Copy className="w-3.5 h-3.5" />
@@ -1795,7 +1801,7 @@ export function AdminSuiteView({
                               href={m.songUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="w-9 h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca] shrink-0"
+                              className="w-11 h-11 sm:w-9 sm:h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca] shrink-0"
                               aria-label="Open Spotify Song URL"
                             >
                               <ExternalLink className="w-3.5 h-3.5" />
@@ -1813,7 +1819,7 @@ export function AdminSuiteView({
                               href={m.spotifyArtistUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="w-9 h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#cfa7b8] shrink-0"
+                              className="w-11 h-11 sm:w-9 sm:h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#cfa7b8] shrink-0"
                               aria-label="Open Spotify Artist URL"
                             >
                               <ExternalLink className="w-3.5 h-3.5" />
@@ -1822,7 +1828,7 @@ export function AdminSuiteView({
                             <button
                               type="button"
                               onClick={() => copyText(m.spotifyArtistUrl, 'Artist Profile instruction')}
-                              className="w-9 h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer shrink-0"
+                              className="w-11 h-11 sm:w-9 sm:h-9 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer shrink-0"
                               aria-label="Copy instruction"
                             >
                               <Copy className="w-3.5 h-3.5" />
@@ -2219,7 +2225,7 @@ export function AdminSuiteView({
               </form>
 
               {/* Live preview card */}
-              <div className="xl:col-span-5 yume-card rounded-[28px] p-6 space-y-4">
+              <div className="xl:col-span-5 yume-card rounded-[24px] sm:rounded-[28px] p-4 sm:p-6 space-y-4">
                 <p className="text-xs font-semibold text-[#cfa7b8]">Live Statement Entry Preview</p>
                 <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-5 space-y-2">
                   <p className="text-xs text-[#a198ac]">{formatMonth(royaltyMonth)}</p>
@@ -2524,7 +2530,7 @@ export function AdminSuiteView({
                             <button
                               type="button"
                               onClick={() => copyText(artistAllText, `${a.name} details`)}
-                              className="min-h-[38px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
+                              className="min-h-[42px] sm:min-h-[38px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Copy className="w-3 h-3" />
                               <span>Copy All</span>
@@ -2533,7 +2539,7 @@ export function AdminSuiteView({
                               <button
                                 type="button"
                                 onClick={() => onImpersonate(owner)}
-                                className="min-h-[38px] rounded-full px-3.5 py-1.5 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
+                                className="min-h-[42px] sm:min-h-[38px] rounded-full px-3.5 py-1.5 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <LogIn className="w-3 h-3" />
                                 <span>Access</span>
@@ -2559,7 +2565,7 @@ export function AdminSuiteView({
                                       target="_blank"
                                       rel="noreferrer"
                                       aria-label={`Open ${row.label}`}
-                                      className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca]"
+                                      className="w-11 h-11 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca]"
                                     >
                                       <ExternalLink className="w-3.5 h-3.5" />
                                     </a>
@@ -2568,7 +2574,7 @@ export function AdminSuiteView({
                                     type="button"
                                     onClick={() => copyText(row.value, `${a.name} ${row.label}`)}
                                     aria-label={`Copy ${row.label}`}
-                                    className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+                                    className="w-11 h-11 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
                                   >
                                     <Copy className="w-3.5 h-3.5" />
                                   </button>
@@ -2709,7 +2715,7 @@ export function AdminSuiteView({
                           <button
                             type="button"
                             onClick={() => downloadCover(specsRelease)}
-                            className="min-h-[36px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
+                            className="min-h-[40px] sm:min-h-[36px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Download className="w-3 h-3" />
                             <span>Cover</span>
@@ -2717,7 +2723,7 @@ export function AdminSuiteView({
                           <button
                             type="button"
                             onClick={() => copyText(specsRelease.coverArtUrl, 'Cover Art URL')}
-                            className="min-h-[36px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
+                            className="min-h-[40px] sm:min-h-[36px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Copy className="w-3 h-3" />
                             <span>Cover URL</span>
@@ -2727,7 +2733,7 @@ export function AdminSuiteView({
                               href={`https://drive.google.com/file/d/${specsRelease.driveFileId}/view`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="min-h-[36px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-[#c4d1ca]/18 hover:bg-[#c4d1ca]/28 text-[#c4d1ca] inline-flex items-center gap-1"
+                              className="min-h-[40px] sm:min-h-[36px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-[#c4d1ca]/18 hover:bg-[#c4d1ca]/28 text-[#c4d1ca] inline-flex items-center gap-1"
                             >
                               <ExternalLink className="w-3 h-3" />
                               <span>Drive Thumb</span>
@@ -2737,7 +2743,7 @@ export function AdminSuiteView({
                               type="button"
                               disabled={driveBusy}
                               onClick={() => void handleBackupOneRelease(specsRelease)}
-                              className="min-h-[36px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-[#c4d1ca]/18 hover:bg-[#c4d1ca]/28 text-[#c4d1ca] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                              className="min-h-[40px] sm:min-h-[36px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-[#c4d1ca]/18 hover:bg-[#c4d1ca]/28 text-[#c4d1ca] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                             >
                               <CloudUpload className="w-3 h-3" />
                               <span>{driveBusy ? 'Backing up…' : 'Backup to Drive'}</span>
@@ -2772,7 +2778,7 @@ export function AdminSuiteView({
                     <button
                       type="button"
                       onClick={() => copyText(specsUpc, 'UPC')}
-                      className="w-9 h-9 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/18 text-[#e4dfe9] cursor-pointer shrink-0"
+                      className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/18 text-[#e4dfe9] cursor-pointer shrink-0"
                       aria-label="Copy UPC"
                     >
                       <Copy className="w-3.5 h-3.5" />
@@ -2796,7 +2802,7 @@ export function AdminSuiteView({
                         type="button"
                         onClick={() => copyText(field.value, field.label)}
                         aria-label={`Copy ${field.label}`}
-                        className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] shrink-0 cursor-pointer"
+                        className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] shrink-0 cursor-pointer"
                       >
                         <Copy className="w-3 h-3" />
                       </button>
@@ -2818,7 +2824,7 @@ export function AdminSuiteView({
                     <button
                       type="button"
                       onClick={() => copyText(specsRelease.pitchingNote, 'Pitching Note')}
-                      className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] shrink-0 cursor-pointer"
+                      className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] shrink-0 cursor-pointer"
                       aria-label="Copy Pitching Note"
                     >
                       <Copy className="w-3 h-3" />
@@ -2836,7 +2842,7 @@ export function AdminSuiteView({
                     <button
                       type="button"
                       onClick={() => copyText(specsRelease.reviewerFeedback, 'Reviewer Feedback')}
-                      className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] shrink-0 cursor-pointer"
+                      className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] shrink-0 cursor-pointer"
                       aria-label="Copy Reviewer Feedback"
                     >
                       <Copy className="w-3 h-3" />
@@ -2875,7 +2881,7 @@ export function AdminSuiteView({
                                     href={row.value}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca]"
+                                    className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca]"
                                     aria-label={`Open ${row.label}`}
                                   >
                                     <ExternalLink className="w-3 h-3" />
@@ -2884,7 +2890,7 @@ export function AdminSuiteView({
                                 <button
                                   type="button"
                                   onClick={() => copyText(row.value, `${a.name} ${row.label}`)}
-                                  className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+                                  className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
                                   aria-label={`Copy ${row.label}`}
                                 >
                                   <Copy className="w-3 h-3" />
@@ -2951,7 +2957,7 @@ export function AdminSuiteView({
                             <button
                               type="button"
                               onClick={() => copyText(trackIsrc, `Track ${i + 1} ISRC`)}
-                              className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/18 text-[#e4dfe9] cursor-pointer shrink-0"
+                              className="w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/18 text-[#e4dfe9] cursor-pointer shrink-0"
                               aria-label="Copy ISRC"
                             >
                               <Copy className="w-3.5 h-3.5" />
@@ -2960,7 +2966,7 @@ export function AdminSuiteView({
                           <button
                             type="button"
                             onClick={() => copyText(trackAllText, `Track ${i + 1} details`)}
-                            className="min-h-[36px] rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-[#c4d1ca]/18 hover:bg-[#c4d1ca]/28 text-[#c4d1ca] inline-flex items-center gap-1.5 cursor-pointer"
+                            className="min-h-[40px] sm:min-h-[36px] rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-[#c4d1ca]/18 hover:bg-[#c4d1ca]/28 text-[#c4d1ca] inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             <Copy className="w-3 h-3" />
                             <span>Copy Track</span>
@@ -2987,7 +2993,7 @@ export function AdminSuiteView({
                                     href={field.value}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="p-1 rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca]"
+                                    className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#c4d1ca]"
                                     aria-label={`Open ${field.label}`}
                                   >
                                     <ExternalLink className="w-3 h-3" />
@@ -2996,7 +3002,7 @@ export function AdminSuiteView({
                                 <button
                                   type="button"
                                   onClick={() => copyText(field.value, `Track ${i + 1} ${field.label}`)}
-                                  className="p-1 rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+                                  className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-white/8 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
                                   aria-label={`Copy ${field.label}`}
                                 >
                                   <Copy className="w-3 h-3" />
@@ -3103,7 +3109,7 @@ export function AdminSuiteView({
                 <option value="rejected">Rejected</option>
               </select>
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block">
                 <span className="text-xs font-medium text-[#a198ac]">Plan Start</span>
                 <input

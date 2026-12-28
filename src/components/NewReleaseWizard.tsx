@@ -965,17 +965,17 @@ export function NewReleaseWizard({
     <div className="space-y-4 sm:space-y-6">
       {/* Stepper */}
       <div className="yume-card rounded-[22px] sm:rounded-[26px] p-3.5 sm:p-5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 sm:gap-4">
-        <div className="flex items-center gap-2 sm:gap-3 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+        <div className="grid grid-cols-3 sm:flex sm:items-center gap-1.5 sm:gap-3 w-full sm:w-auto">
           {[
-            { num: 1 as const, label: 'Release Details' },
-            { num: 2 as const, label: 'Tracklist & Masters' },
-            { num: 3 as const, label: 'Review & Submit' },
+            { num: 1 as const, shortLabel: 'Details', label: 'Release Details' },
+            { num: 2 as const, shortLabel: 'Tracks', label: 'Tracklist & Masters' },
+            { num: 3 as const, shortLabel: 'Review', label: 'Review & Submit' },
           ].map((s) => (
             <button
               key={s.num}
               type="button"
               onClick={() => s.num < step && setStep(s.num)}
-              className={`min-h-[42px] px-3.5 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[44px] sm:min-h-[40px] px-2 sm:px-3.5 py-2 rounded-xl sm:rounded-full text-xs font-semibold transition-all whitespace-nowrap cursor-pointer text-center ${
                 step === s.num
                   ? 'bg-[#cfa7b8] text-[#16141d]'
                   : step > s.num
@@ -983,11 +983,12 @@ export function NewReleaseWizard({
                     : 'bg-white/6 text-[#a198ac]'
               }`}
             >
-              {s.num}. {s.label}
+              <span className="sm:hidden">{s.num}. {s.shortLabel}</span>
+              <span className="hidden sm:inline">{s.num}. {s.label}</span>
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 sm:gap-3 text-xs text-[#a198ac]">
+        <div className="flex flex-col xs:flex-row sm:flex-row sm:flex-wrap items-start xs:items-center justify-between sm:justify-end gap-2 sm:gap-3 text-xs text-[#a198ac]">
           {draftSavedAt && (
             <span className="inline-flex items-center gap-1.5 text-[#c4d1ca] font-medium">
               <Save className="w-3.5 h-3.5 shrink-0" />
@@ -998,7 +999,7 @@ export function NewReleaseWizard({
             </span>
           )}
           {!draftSavedAt && (
-            <span className="text-[11px] sm:text-xs">
+            <span className="text-[11px] sm:text-xs leading-snug">
               {planConfig.badgeLabel} · {planConfig.releaseTimeText} · {planConfig.royaltyText}
             </span>
           )}
@@ -1006,7 +1007,7 @@ export function NewReleaseWizard({
             <button
               type="button"
               onClick={startNewRelease}
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 min-h-[38px] py-1.5 text-[11px] font-semibold bg-[#cfa7b8]/15 hover:bg-[#cfa7b8]/25 border border-[#cfa7b8]/30 text-[#e4dfe9] cursor-pointer whitespace-nowrap"
+              className="w-full xs:w-auto inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 min-h-[44px] sm:min-h-[36px] py-1.5 text-xs sm:text-[11px] font-semibold bg-[#cfa7b8]/15 hover:bg-[#cfa7b8]/25 border border-[#cfa7b8]/30 text-[#e4dfe9] cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Start New Release</span>
@@ -1017,10 +1018,10 @@ export function NewReleaseWizard({
 
       {/* Active Draft Editing Banner */}
       {restoredFromDraft && activeDraftId && (
-        <div className="rounded-2xl bg-[#c4d1ca]/10 border border-[#c4d1ca]/25 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs text-[#e4dfe9]">
-            <Save className="w-4 h-4 text-[#c4d1ca] shrink-0" />
-            <span>
+        <div className="rounded-2xl bg-[#c4d1ca]/10 border border-[#c4d1ca]/25 p-3.5 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-2.5 text-xs text-[#e4dfe9] min-w-0">
+            <Save className="w-4 h-4 text-[#c4d1ca] shrink-0 mt-0.5 sm:mt-0" />
+            <span className="leading-relaxed">
               Editing saved draft:{' '}
               <strong>{releaseName.trim() || 'Untitled Draft'}</strong>
               {draftSavedAt
@@ -1034,22 +1035,22 @@ export function NewReleaseWizard({
               . Other drafts remain safe.
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={startNewRelease}
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-[#16141d] bg-[#c4d1ca] hover:opacity-90 cursor-pointer"
+              className="min-h-[44px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-[11px] font-semibold text-[#16141d] bg-[#c4d1ca] hover:opacity-90 cursor-pointer whitespace-nowrap"
             >
-              <Plus className="w-3 h-3" />
+              <Plus className="w-3.5 h-3.5" />
               <span>New Release</span>
             </button>
             <button
               type="button"
               onClick={() => deleteDraftById(activeDraftId, true)}
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-[#dfb0b3] bg-[#d49a9e]/12 hover:bg-[#d49a9e]/22 border border-[#d49a9e]/25 cursor-pointer"
+              className="min-h-[44px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-[11px] font-semibold text-[#dfb0b3] bg-[#d49a9e]/12 hover:bg-[#d49a9e]/22 border border-[#d49a9e]/25 cursor-pointer whitespace-nowrap"
             >
-              <RotateCcw className="w-3 h-3" />
-              <span>Delete This Draft</span>
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Delete Draft</span>
             </button>
           </div>
         </div>
@@ -1075,7 +1076,7 @@ export function NewReleaseWizard({
               return (
                 <div
                   key={d.id}
-                  className={`rounded-2xl p-3 flex items-center justify-between gap-3 border transition-colors ${
+                  className={`rounded-2xl p-3 flex flex-col xs:flex-row xs:items-center justify-between gap-3 border transition-colors ${
                     isEditing
                       ? 'bg-[#c4d1ca]/10 border-[#c4d1ca]/35'
                       : 'bg-white/[0.03] border-white/10 hover:border-white/20'
@@ -1095,7 +1096,7 @@ export function NewReleaseWizard({
                         <Music2 className="w-4 h-4 text-[#a198ac]" />
                       </div>
                     )}
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <p className="text-xs font-semibold text-[#e4dfe9] truncate">
                           {d.releaseName.trim() || 'Untitled Draft'}
@@ -1120,12 +1121,12 @@ export function NewReleaseWizard({
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center justify-end gap-2 shrink-0">
                     {!isEditing && (
                       <button
                         type="button"
                         onClick={() => loadDraftIntoForm(d)}
-                        className="rounded-full px-3 py-1.5 text-[11px] font-semibold bg-[#cfa7b8]/18 hover:bg-[#cfa7b8]/30 text-[#e4dfe9] cursor-pointer"
+                        className="flex-1 xs:flex-initial min-h-[44px] sm:min-h-[34px] rounded-full px-4 sm:px-3 py-1.5 text-xs sm:text-[11px] font-semibold bg-[#cfa7b8]/18 hover:bg-[#cfa7b8]/30 text-[#e4dfe9] cursor-pointer"
                       >
                         Resume
                       </button>
@@ -1135,9 +1136,9 @@ export function NewReleaseWizard({
                       onClick={() => deleteDraftById(d.id, true)}
                       title="Delete draft"
                       aria-label={`Delete draft ${d.releaseName.trim() || 'Untitled Draft'}`}
-                      className="w-8 h-8 rounded-full inline-flex items-center justify-center text-[#dfb0b3] bg-[#d49a9e]/10 hover:bg-[#d49a9e]/22 border border-[#d49a9e]/20 cursor-pointer"
+                      className="w-11 h-11 sm:w-8 sm:h-8 rounded-full inline-flex items-center justify-center text-[#dfb0b3] bg-[#d49a9e]/10 hover:bg-[#d49a9e]/22 border border-[#d49a9e]/20 cursor-pointer shrink-0"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     </button>
                   </div>
                 </div>
@@ -1149,18 +1150,18 @@ export function NewReleaseWizard({
 
       {/* Empty Manage Artists Roster Notice */}
       {uniqueArtistNames.length === 0 && (
-        <div className="rounded-2xl bg-[#d49a9e]/10 border border-[#d49a9e]/30 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs text-[#e4dfe9]">
-            <Users className="w-4 h-4 text-[#dfb0b3] shrink-0" />
-            <span>
+        <div className="rounded-2xl bg-[#d49a9e]/10 border border-[#d49a9e]/30 p-3.5 sm:px-4 sm:py-3.5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-2.5 text-xs text-[#e4dfe9]">
+            <Users className="w-4 h-4 text-[#dfb0b3] shrink-0 mt-0.5 sm:mt-0" />
+            <span className="leading-relaxed">
               Add artists first — only artists from your <strong>Manage Artists</strong> roster can be used as Main or Featured Artist.
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => openAddArtistModal({ scope: 'release-main' })}
-              className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold bg-[#cfa7b8] text-[#16141d] cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold bg-[#cfa7b8] text-[#16141d] cursor-pointer whitespace-nowrap"
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>Add Artist</span>
@@ -1171,7 +1172,7 @@ export function NewReleaseWizard({
                 if (hasDraftContent) persistDraftNow(false);
                 onGoArtists();
               }}
-              className="rounded-full px-3.5 py-1.5 text-xs font-semibold bg-white/8 hover:bg-white/14 border border-white/12 text-[#e4dfe9] cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] sm:min-h-[34px] rounded-full px-3.5 py-1.5 text-xs font-semibold bg-white/8 hover:bg-white/14 border border-white/12 text-[#e4dfe9] cursor-pointer whitespace-nowrap"
             >
               Manage Artists
             </button>
@@ -1196,7 +1197,7 @@ export function NewReleaseWizard({
                   key={type}
                   type="button"
                   onClick={() => handleSelectType(type)}
-                  className={`flex-1 sm:flex-initial min-h-[40px] sm:min-h-0 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  className={`flex-1 sm:flex-initial min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                     releaseType === type
                       ? 'bg-[#cfa7b8] text-[#16141d]'
                       : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -1210,15 +1211,15 @@ export function NewReleaseWizard({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
             {/* Cover Art Upload */}
-            <div className="lg:col-span-4 space-y-3">
+            <div className="lg:col-span-4 space-y-2.5">
               <p className="text-xs font-medium text-[#a198ac]">Cover Artwork (3000 × 3000 JPG) *</p>
-              <div className="yume-card rounded-3xl p-4 space-y-3 max-w-[290px] mx-auto lg:max-w-none">
+              <div className="yume-card rounded-3xl p-4 space-y-3 w-full">
                 <CoverArt
                   src={coverArtUrl}
                   thumbnailUrl={thumbnailUrl}
                   fallbackUrl={thumbnailFallbackUrl}
                   alt="Release cover preview"
-                  className="w-full aspect-square rounded-2xl"
+                  className="w-full max-w-[220px] sm:max-w-[250px] lg:max-w-none mx-auto aspect-square rounded-2xl"
                 />
                 <label className="flex items-center justify-center gap-2 w-full rounded-full min-h-[46px] py-2.5 px-4 bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-[#e4dfe9] cursor-pointer transition-colors">
                   <Upload className="w-4 h-4 text-[#cfa7b8]" />
@@ -1259,7 +1260,7 @@ export function NewReleaseWizard({
                       setDriveFileId('');
                       setThumbnailFallbackUrl('');
                     }}
-                    className="w-full rounded-full py-2 px-4 text-xs font-semibold text-[#dfb0b3] bg-[#d49a9e]/10 hover:bg-[#d49a9e]/20 border border-[#d49a9e]/25 transition-colors cursor-pointer"
+                    className="w-full min-h-[42px] sm:min-h-[36px] rounded-full py-2 px-4 text-xs font-semibold text-[#dfb0b3] bg-[#d49a9e]/10 hover:bg-[#d49a9e]/20 border border-[#d49a9e]/25 transition-colors cursor-pointer"
                   >
                     Remove Artwork
                   </button>
@@ -1272,7 +1273,7 @@ export function NewReleaseWizard({
                   href="https://imresizer.com/resize-image-to-3000x3000"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center justify-center gap-1.5 w-full rounded-xl bg-[#14121b]/65 hover:bg-[#14121b] border border-[#c4d1ca]/25 px-3 py-2 text-[11px] font-semibold text-[#c4d1ca] transition-colors"
+                  className="flex items-center justify-center gap-1.5 w-full min-h-[42px] sm:min-h-[36px] rounded-xl bg-[#14121b]/65 hover:bg-[#14121b] border border-[#c4d1ca]/25 px-3 py-2 text-[11px] font-semibold text-[#c4d1ca] transition-colors"
                 >
                   <span>Resize / Convert to 3000×3000 JPG</span>
                   <ExternalLink className="w-3 h-3 shrink-0" />
@@ -1299,7 +1300,7 @@ export function NewReleaseWizard({
                   <button
                     type="button"
                     onClick={() => openAddArtistModal({ scope: 'release-main' })}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-full bg-white/6 hover:bg-white/12 px-2.5 py-1 min-h-[34px] sm:min-h-0 sm:bg-transparent sm:px-1 sm:py-0 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
                   >
                     <Plus className="w-3 h-3" />
                     <span>Add Artist</span>
@@ -1331,11 +1332,11 @@ export function NewReleaseWizard({
               <div className="block">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[#a198ac]">Featured Artists (Optional)</span>
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-1.5 sm:gap-2.5">
                     <button
                       type="button"
                       onClick={() => openAddArtistModal({ scope: 'release-featured' })}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-full bg-white/6 hover:bg-white/12 px-2.5 py-1 min-h-[34px] sm:min-h-0 sm:bg-transparent sm:px-1 sm:py-0 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
                     >
                       <Plus className="w-3 h-3" />
                       <span>Add Artist</span>
@@ -1346,7 +1347,7 @@ export function NewReleaseWizard({
                         if (hasDraftContent) persistDraftNow(false);
                         onGoArtists();
                       }}
-                      className="text-[11px] font-semibold text-[#cfa7b8] hover:underline cursor-pointer"
+                      className="rounded-full bg-white/6 hover:bg-white/12 px-2.5 py-1 min-h-[34px] sm:min-h-0 sm:bg-transparent sm:px-1 sm:py-0 text-[11px] font-semibold text-[#cfa7b8] hover:underline cursor-pointer"
                     >
                       Manage
                     </button>
@@ -1369,7 +1370,7 @@ export function NewReleaseWizard({
                     );
                   }
                   return (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5 rounded-xl bg-[#14121b]/45 border border-white/10 p-2 min-h-[42px]">
+                    <div className="mt-1.5 flex flex-wrap gap-2 sm:gap-1.5 rounded-xl bg-[#14121b]/45 border border-white/10 p-2.5 sm:p-2 min-h-[44px]">
                       {featCandidates.map((name) => {
                         const active = selectedSet.has(name.toLowerCase());
                         return (
@@ -1377,7 +1378,7 @@ export function NewReleaseWizard({
                             key={name}
                             type="button"
                             onClick={() => setFeaturedArtists((prev) => toggleArtistInCsv(prev, name))}
-                            className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                            className={`inline-flex items-center gap-1 rounded-full min-h-[38px] sm:min-h-[30px] px-3.5 sm:px-3 py-1.5 sm:py-1 text-xs font-semibold transition-colors cursor-pointer ${
                               active
                                 ? 'bg-[#c4d1ca] text-[#16141d]'
                                 : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/14'
@@ -1550,17 +1551,17 @@ export function NewReleaseWizard({
                 />
               </label>
 
-              <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[#14121b]/55 border border-white/10 px-4 py-3">
+              <div className="sm:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 rounded-2xl bg-[#14121b]/55 border border-white/10 px-4 py-3.5 sm:py-3">
                 <div>
                   <p className="text-sm font-semibold text-[#e4dfe9]">Content ID Protection</p>
                   <p className="text-xs text-[#a198ac]">Enable automated audio fingerprinting on eligible original tracks.</p>
                 </div>
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-[#1a1723] border border-white/10 p-1">
+                <div className="grid grid-cols-2 sm:inline-flex items-center gap-1.5 rounded-full bg-[#1a1723] border border-white/10 p-1 w-full sm:w-auto shrink-0">
                   <button
                     type="button"
                     aria-pressed={contentId}
                     onClick={() => setContentId(true)}
-                    className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                    className={`min-h-[40px] sm:min-h-0 rounded-full px-4 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                       contentId
                         ? 'bg-[#c4d1ca] text-[#16141d]'
                         : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -1572,7 +1573,7 @@ export function NewReleaseWizard({
                     type="button"
                     aria-pressed={!contentId}
                     onClick={() => setContentId(false)}
-                    className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                    className={`min-h-[40px] sm:min-h-0 rounded-full px-4 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                       !contentId
                         ? 'bg-[#cfa7b8] text-[#16141d]'
                         : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -1681,7 +1682,7 @@ export function NewReleaseWizard({
                     <button
                       type="button"
                       onClick={() => openAddArtistModal({ scope: 'track-main', trackIdx: idx })}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-full bg-white/6 hover:bg-white/12 px-2.5 py-1 min-h-[34px] sm:min-h-0 sm:bg-transparent sm:px-1 sm:py-0 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
                     >
                       <Plus className="w-3 h-3" />
                       <span>Add Artist</span>
@@ -1717,7 +1718,7 @@ export function NewReleaseWizard({
                     <button
                       type="button"
                       onClick={() => openAddArtistModal({ scope: 'track-featured', trackIdx: idx })}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-full bg-white/6 hover:bg-white/12 px-2.5 py-1 min-h-[34px] sm:min-h-0 sm:bg-transparent sm:px-1 sm:py-0 text-[11px] font-semibold text-[#c4d1ca] hover:text-[#e4dfe9] cursor-pointer"
                     >
                       <Plus className="w-3 h-3" />
                       <span>Add Artist</span>
@@ -1738,7 +1739,7 @@ export function NewReleaseWizard({
                       );
                     }
                     return (
-                      <div className="mt-1.5 flex flex-wrap gap-1.5 rounded-xl bg-[#14121b]/45 border border-white/10 p-2 min-h-[42px]">
+                      <div className="mt-1.5 flex flex-wrap gap-2 sm:gap-1.5 rounded-xl bg-[#14121b]/45 border border-white/10 p-2.5 sm:p-2 min-h-[44px]">
                         {featCandidates.map((name) => {
                           const active = selectedSet.has(name.toLowerCase());
                           return (
@@ -1750,7 +1751,7 @@ export function NewReleaseWizard({
                                   featuredArtists: toggleArtistInCsv(track.featuredArtists, name),
                                 })
                               }
-                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                              className={`inline-flex items-center gap-1 rounded-full min-h-[38px] sm:min-h-[30px] px-3 sm:px-2.5 py-1.5 sm:py-1 text-xs sm:text-[11px] font-semibold transition-colors cursor-pointer ${
                                 active
                                   ? 'bg-[#c4d1ca] text-[#16141d]'
                                   : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9] hover:bg-white/14'
@@ -1975,7 +1976,7 @@ export function NewReleaseWizard({
                       type="button"
                       aria-pressed={track.explicit}
                       onClick={() => updateTrack(idx, { explicit: true })}
-                      className={`rounded-full px-3.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                      className={`min-h-[38px] sm:min-h-0 rounded-full px-4 sm:px-3.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
                         track.explicit
                           ? 'bg-[#d49a9e] text-[#16141d]'
                           : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -1987,7 +1988,7 @@ export function NewReleaseWizard({
                       type="button"
                       aria-pressed={!track.explicit}
                       onClick={() => updateTrack(idx, { explicit: false })}
-                      className={`rounded-full px-3.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                      className={`min-h-[38px] sm:min-h-0 rounded-full px-4 sm:px-3.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
                         !track.explicit
                           ? 'bg-[#cfa7b8] text-[#16141d]'
                           : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -2005,7 +2006,7 @@ export function NewReleaseWizard({
                       type="button"
                       aria-pressed={track.contentId}
                       onClick={() => updateTrack(idx, { contentId: true })}
-                      className={`rounded-full px-3.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                      className={`min-h-[38px] sm:min-h-0 rounded-full px-4 sm:px-3.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
                         track.contentId
                           ? 'bg-[#c4d1ca] text-[#16141d]'
                           : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -2017,7 +2018,7 @@ export function NewReleaseWizard({
                       type="button"
                       aria-pressed={!track.contentId}
                       onClick={() => updateTrack(idx, { contentId: false })}
-                      className={`rounded-full px-3.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                      className={`min-h-[38px] sm:min-h-0 rounded-full px-4 sm:px-3.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
                         !track.contentId
                           ? 'bg-[#cfa7b8] text-[#16141d]'
                           : 'text-[#a198ac] hover:text-[#e4dfe9]'
@@ -2042,12 +2043,12 @@ export function NewReleaseWizard({
             </div>
           ))}
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 pt-1">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setStep(1)}
-                className="rounded-full px-5 py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 text-[#e4dfe9] inline-flex items-center gap-2 cursor-pointer"
+                className="rounded-full px-4 sm:px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Back</span>
@@ -2055,7 +2056,7 @@ export function NewReleaseWizard({
               <button
                 type="button"
                 onClick={() => persistDraftNow(true)}
-                className="rounded-full px-5 py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 border border-white/10 text-[#e4dfe9] inline-flex items-center gap-2 cursor-pointer"
+                className="rounded-full px-4 sm:px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 border border-white/10 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Save className="w-4 h-4 text-[#c4d1ca]" />
                 <span>Save Draft</span>
@@ -2064,7 +2065,7 @@ export function NewReleaseWizard({
             <button
               type="button"
               onClick={nextFromStep2}
-              className="yume-cta rounded-full px-6 py-3 text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              className="w-full sm:w-auto yume-cta rounded-full px-6 min-h-[48px] py-3 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <span>Review Submission</span>
               <ArrowRight className="w-4 h-4" />
@@ -2075,53 +2076,53 @@ export function NewReleaseWizard({
 
       {/* Step 3: Review */}
       {step === 3 && (
-        <div className="yume-panel rounded-[30px] p-6 sm:p-8 space-y-6">
-          <h2 className="font-display text-2xl font-bold text-[#e4dfe9]">Confirm & Submit Release</h2>
-          <div className="flex flex-col sm:flex-row gap-6 items-start">
+        <div className="yume-panel rounded-[24px] sm:rounded-[30px] p-4 sm:p-8 space-y-5 sm:space-y-6">
+          <h2 className="font-display text-xl sm:text-2xl font-bold text-[#e4dfe9]">Confirm & Submit Release</h2>
+          <div className="flex flex-col sm:flex-row gap-5 sm:gap-6 items-start">
             <CoverArt
               src={coverArtUrl}
               thumbnailUrl={thumbnailUrl}
               fallbackUrl={thumbnailFallbackUrl}
               alt={releaseName}
-              className="w-36 h-36 rounded-2xl"
+              className="w-32 h-32 sm:w-36 sm:h-36 rounded-2xl mx-auto sm:mx-0 shrink-0"
             />
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-8 gap-y-4 text-sm flex-1">
-              <div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 sm:gap-x-8 gap-y-3.5 sm:gap-y-4 text-sm w-full flex-1">
+              <div className="min-w-0">
                 <p className="text-[11px] text-[#a198ac]">Release</p>
-                <p className="font-bold text-[#e4dfe9]">{releaseName}</p>
+                <p className="font-bold text-[#e4dfe9] break-words">{releaseName}</p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-[11px] text-[#a198ac]">Main Artist</p>
-                <p className="font-semibold text-[#cfa7b8]">{mainArtist}</p>
+                <p className="font-semibold text-[#cfa7b8] break-words">{mainArtist}</p>
                 {featuredArtists && (
-                  <p className="text-[11px] text-[#a198ac] mt-0.5">feat. {featuredArtists}</p>
+                  <p className="text-[11px] text-[#a198ac] mt-0.5 break-words">feat. {featuredArtists}</p>
                 )}
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-[11px] text-[#a198ac]">Format</p>
                 <p className="font-semibold text-[#e4dfe9]">{releaseType}</p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-[11px] text-[#a198ac]">Label</p>
-                <p className="font-semibold text-[#e4dfe9]">{labelName}</p>
+                <p className="font-semibold text-[#e4dfe9] break-words">{labelName}</p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-[11px] text-[#a198ac]">Genre / Language</p>
-                <p className="font-semibold text-[#e4dfe9]">{primaryGenre} · {language}</p>
+                <p className="font-semibold text-[#e4dfe9] break-words">{primaryGenre} · {language}</p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-[11px] text-[#a198ac]">Release Date</p>
                 <p className="font-semibold text-[#c4d1ca] font-tabular">{releaseDate}</p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-[11px] text-[#a198ac]">C-Line</p>
-                <p className="text-xs text-[#e4dfe9]">{lockedCLine}</p>
+                <p className="text-xs text-[#e4dfe9] break-words">{lockedCLine}</p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-[11px] text-[#a198ac]">P-Line</p>
-                <p className="text-xs text-[#e4dfe9]">{lockedPLine}</p>
+                <p className="text-xs text-[#e4dfe9] break-words">{lockedPLine}</p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-[11px] text-[#a198ac]">Content Type</p>
                 <p className="text-xs text-[#e4dfe9]">{contentType}</p>
               </div>
@@ -2130,15 +2131,22 @@ export function NewReleaseWizard({
 
           <div className="divide-y divide-white/8 border-y border-white/10">
             {tracks.map((t, i) => (
-              <div key={t.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <div className="flex items-center gap-3">
-                  <span className="text-xs text-[#a198ac] font-tabular">{i + 1}.</span>
-                  <span className="font-semibold text-[#e4dfe9]">{t.trackName}</span>
-                  <span className="text-xs text-[#a198ac]">{t.audioFileName || (t.driveLink ? 'Drive link attached' : 'No file yet')}</span>
+              <div key={t.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 text-sm">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <span className="text-xs text-[#a198ac] font-tabular shrink-0">{i + 1}.</span>
+                  <span className="font-semibold text-[#e4dfe9] truncate">{t.trackName}</span>
+                  <span className="text-xs text-[#a198ac] truncate hidden sm:inline">
+                    {t.audioFileName || (t.driveLink ? 'Drive link attached' : 'No file yet')}
+                  </span>
                 </div>
-                <span className="text-xs text-[#a198ac] font-tabular">
-                  {t.isrc.trim() ? `ISRC: ${t.isrc.trim().toUpperCase()}` : 'ISRC: Assigned by Admin'}
-                </span>
+                <div className="flex items-center justify-between sm:justify-end gap-2 pl-5 sm:pl-0">
+                  <span className="text-[11px] text-[#a198ac] truncate sm:hidden">
+                    {t.audioFileName || (t.driveLink ? 'Drive link attached' : 'No file yet')}
+                  </span>
+                  <span className="text-xs text-[#a198ac] font-tabular shrink-0">
+                    {t.isrc.trim() ? `ISRC: ${t.isrc.trim().toUpperCase()}` : 'ISRC: Assigned by Admin'}
+                  </span>
+                </div>
               </div>
             ))}
           </div>

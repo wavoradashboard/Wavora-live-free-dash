@@ -196,7 +196,7 @@ export function RevenueView({
                   key={code}
                   type="button"
                   onClick={() => setCurrencyFilter(code)}
-                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                  className={`min-h-[42px] sm:min-h-[36px] px-3.5 sm:px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                     currencyFilter === code
                       ? 'bg-[#cfa7b8] text-[#16141d]'
                       : 'text-[#a198ac] hover:text-[#e4dfe9]'

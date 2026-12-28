@@ -239,11 +239,11 @@ export function SpotifyMappingView({
                 />
               </label>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setSpotifyArtistUrl(CREATE_NEW_PROFILE_TEXT)}
-                  className="min-h-[36px] rounded-full px-3.5 py-1.5 text-xs font-semibold bg-[#cfa7b8]/18 hover:bg-[#cfa7b8]/28 text-[#cfa7b8] border border-[#cfa7b8]/35 cursor-pointer"
+                  className="min-h-[44px] sm:min-h-[36px] rounded-full px-3.5 py-2 sm:py-1.5 text-xs font-semibold bg-[#cfa7b8]/18 hover:bg-[#cfa7b8]/28 text-[#cfa7b8] border border-[#cfa7b8]/35 cursor-pointer text-center sm:text-left"
                 >
                   Use &quot;{CREATE_NEW_PROFILE_TEXT}&quot;
                 </button>
@@ -255,7 +255,7 @@ export function SpotifyMappingView({
                       setSpotifyArtistUrl(a.spotifyUrl);
                       if (!artistName.trim()) setArtistName(a.name);
                     }}
-                    className="min-h-[36px] rounded-full px-3.5 py-1.5 text-xs font-semibold bg-white/8 hover:bg-white/14 text-[#c4d1ca] border border-white/10 cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[36px] rounded-full px-3.5 py-2 sm:py-1.5 text-xs font-semibold bg-white/8 hover:bg-white/14 text-[#c4d1ca] border border-white/10 cursor-pointer text-center sm:text-left"
                   >
                     Use {a.name}&apos;s Spotify URL
                   </button>
@@ -362,7 +362,7 @@ export function SpotifyMappingView({
                         href={m.songUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="min-h-[34px] inline-flex items-center gap-1 rounded-full px-3 py-1 bg-white/8 hover:bg-white/15 text-[#c4d1ca]"
+                        className="min-h-[42px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 bg-white/8 hover:bg-white/15 text-[#c4d1ca]"
                       >
                         <span>Song Link</span>
                         <ExternalLink className="w-3 h-3" />
@@ -373,13 +373,13 @@ export function SpotifyMappingView({
                         href={m.spotifyArtistUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="min-h-[34px] inline-flex items-center gap-1 rounded-full px-3 py-1 bg-white/8 hover:bg-white/15 text-[#cfa7b8]"
+                        className="min-h-[42px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 bg-white/8 hover:bg-white/15 text-[#cfa7b8]"
                       >
                         <span>Artist Profile</span>
                         <ExternalLink className="w-3 h-3" />
                       </a>
                     ) : (
-                      <span className="rounded-full px-3 py-1 bg-[#cfa7b8]/15 text-[#cfa7b8] text-[11px] font-semibold">
+                      <span className="rounded-full px-3 py-1.5 bg-[#cfa7b8]/15 text-[#cfa7b8] text-[11px] font-semibold">
                         {m.spotifyArtistUrl}
                       </span>
                     )}
