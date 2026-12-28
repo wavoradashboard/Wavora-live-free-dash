@@ -30,7 +30,7 @@ import {
   disconnectGoogleDrive,
   generateSmallThumbnail,
   getCachedDriveToken,
-  getConnectedDriveUser,
+  getLinkedDriveEmail,
   initGoogleDriveAuth,
   uploadThumbnailToGoogleDrive,
 } from '../lib/googleDrive';
@@ -63,9 +63,9 @@ export function AdminSuiteView({
   const [activeTab, setActiveTab] = useState<AdminTabId>(initialTab);
   const [syncing, setSyncing] = useState(false);
 
-  // Google Drive tiny cover-art backup state (in-memory token only)
-  const [driveConnectedEmail, setDriveConnectedEmail] = useState<string | null>(
-    () => getConnectedDriveUser()?.email || null,
+  // Google Drive tiny cover-art backup state (linked account persisted; OAuth token in memory only)
+  const [driveConnectedEmail, setDriveConnectedEmail] = useState<string | null>(() =>
+    getLinkedDriveEmail(),
   );
   const [driveTokenReady, setDriveTokenReady] = useState<boolean>(() =>
     Boolean(getCachedDriveToken()),
@@ -75,10 +75,11 @@ export function AdminSuiteView({
   const [driveLastError, setDriveLastError] = useState<string | null>(null);
   const driveSyncingRef = useRef(false);
   const driveAttemptedIdsRef = useRef<Set<string>>(new Set());
+  const fallbackAttemptedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    return initGoogleDriveAuth((gUser, token) => {
-      setDriveConnectedEmail(gUser?.email || null);
+    return initGoogleDriveAuth((gUser, token, linkedEmail) => {
+      setDriveConnectedEmail(gUser?.email || linkedEmail || null);
       setDriveTokenReady(Boolean(token));
     });
   }, []);
@@ -518,6 +519,47 @@ export function AdminSuiteView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driveTokenReady, snapshot.releases]);
 
+  // Even after browser reload/restart before a fresh Drive OAuth popup, keep every cover protected with a 160x160 fallback preview
+  useEffect(() => {
+    if (driveTokenReady || driveSyncingRef.current) return;
+    const missingFallback = snapshot.releases.filter(
+      (r) =>
+        Boolean(r.coverArtUrl && !r.thumbnailFallbackUrl && !r.coverArtUrl.startsWith('/api/art/')) &&
+        !fallbackAttemptedIdsRef.current.has(r.id),
+    );
+    if (missingFallback.length === 0) return;
+
+    let cancelled = false;
+    void (async () => {
+      let savedAny = false;
+      for (const rel of missingFallback) {
+        if (cancelled) break;
+        fallbackAttemptedIdsRef.current.add(rel.id);
+        try {
+          const sourceBlob = await fetchCoverBlobForThumbnail(rel.coverArtUrl);
+          const tiny = await generateSmallThumbnail(sourceBlob, 160, 0.62);
+          await apiRequest(`/api/releases/${rel.id}/thumbnail`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              thumbnailFallbackUrl: tiny.dataUrl,
+              thumbnailUrl: rel.thumbnailUrl || tiny.dataUrl,
+            }),
+          });
+          savedAny = true;
+        } catch {
+          // Non-fatal background safety backup
+        }
+      }
+      if (!cancelled && savedAny) {
+        await onRefresh();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [driveTokenReady, snapshot.releases]);
+
   async function handleBackupOneRelease(rel: ReleaseRecord) {
     let token = getCachedDriveToken();
     if (!token) {
@@ -565,14 +607,27 @@ export function AdminSuiteView({
 
   async function handleSyncAllCoversToDrive() {
     let token = getCachedDriveToken();
+    const hasMissing = snapshot.releases.some((r) =>
+      Boolean(r.coverArtUrl && !r.driveFileId && !r.coverArtUrl.startsWith('/api/art/')),
+    );
+    if (!token && !hasMissing) {
+      setDriveLastError(null);
+      onNotify('success', 'All releases are already synced and backed up to Google Drive.');
+      return;
+    }
     if (!token) {
       try {
-        const res = await connectGoogleDrive();
+        const res = await connectGoogleDrive({
+          forceConsent: Boolean(driveLastError?.toLowerCase().includes('permission')),
+        });
         token = res.accessToken;
         setDriveConnectedEmail(res.user.email || 'Connected');
         setDriveTokenReady(true);
+        setDriveLastError(null);
       } catch (err) {
-        onNotify('error', err instanceof Error ? err.message : 'Connect Google Drive first.');
+        const msg = err instanceof Error ? err.message : 'Connect Google Drive first.';
+        setDriveLastError(msg);
+        onNotify('error', msg);
         return;
       }
     }
@@ -1027,6 +1082,7 @@ export function AdminSuiteView({
                 ).length;
                 const driveBackedCount = snapshot.releases.filter((r) => Boolean(r.driveFileId)).length;
                 const missingCount = Math.max(0, totalWithCover - driveBackedCount);
+                const isDriveLinked = Boolean(driveConnectedEmail || driveTokenReady);
                 return (
                   <div className="yume-card rounded-2xl p-3.5 sm:p-4 space-y-2.5">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1038,13 +1094,13 @@ export function AdminSuiteView({
                         <p className="text-[11px] text-[#a198ac]">
                           {driveBusy && driveProgressText
                             ? driveProgressText
-                            : driveTokenReady
-                              ? `Connected as ${driveConnectedEmail} · ${driveBackedCount}/${totalWithCover} covers backed up`
+                            : isDriveLinked
+                              ? `Connected as ${driveConnectedEmail || 'Google Drive'} · ${driveBackedCount}/${totalWithCover} covers backed up`
                               : `${driveBackedCount}/${totalWithCover} covers backed up to Drive · Keeps tiny previews visible even after Cloudflare cleanup.`}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {!driveTokenReady ? (
+                        {!isDriveLinked ? (
                           <button
                             type="button"
                             disabled={driveBusy}

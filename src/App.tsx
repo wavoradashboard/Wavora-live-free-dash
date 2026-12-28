@@ -45,8 +45,11 @@ import { Modal, ToastNotice } from './components/ui';
 import {
   ApiError,
   apiRequest,
+  clearCachedSnapshots,
+  getCachedSnapshot,
   getCachedUser,
   getStoredToken,
+  setCachedSnapshot,
   setCachedUser,
   setStoredToken,
 } from './lib/api';
@@ -103,6 +106,8 @@ export default function App() {
   const [impersonatedUser, setImpersonatedUser] = useState<UserProfile | null>(null);
   const [activeView, setActiveView] = useState<AppViewId>('home');
   const [snapshot, setSnapshot] = useState<DashboardSnapshot>(EMPTY_SNAPSHOT);
+  const [hasSnapshotData, setHasSnapshotData] = useState(false);
+  const [snapshotError, setSnapshotError] = useState<string | null>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -227,11 +232,18 @@ export default function App() {
   const snapshotReqIdRef = useRef(0);
   const lastSyncAtRef = useRef(0);
 
+  const snapshotScopeKey = currentUser
+    ? impersonatedUser
+      ? `${currentUser.id}:as:${impersonatedUser.id}`
+      : `${currentUser.id}:${currentUser.role}`
+    : '';
+
   const refreshSnapshot = useCallback(
     async (opts?: { silent?: boolean }) => {
       if (!currentUser) return;
       const reqId = ++snapshotReqIdRef.current;
       const silent = Boolean(opts?.silent);
+      setSnapshotError(null);
       if (!silent) {
         setLoadingSnapshot(true);
       }
@@ -243,6 +255,9 @@ export default function App() {
         if (reqId !== snapshotReqIdRef.current) return;
         lastSyncAtRef.current = Date.now();
         setSnapshot(data);
+        setHasSnapshotData(true);
+        setSnapshotError(null);
+        setCachedSnapshot(snapshotScopeKey, data);
         // Keep active profile in sync
         if (impersonatedUser) {
           const refreshedTarget = data.users.find((u) => u.id === impersonatedUser.id);
@@ -258,12 +273,15 @@ export default function App() {
         if (reqId !== snapshotReqIdRef.current) return;
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
           setStoredToken(null);
+          clearCachedSnapshots();
           setCurrentUser(null);
           setImpersonatedUser(null);
           return;
         }
+        const msg = err instanceof Error ? err.message : 'Unable to sync studio data.';
+        setSnapshotError(msg);
         if (!silent) {
-          showNotice('error', err instanceof Error ? err.message : 'Unable to sync studio data.');
+          showNotice('error', msg);
         }
       } finally {
         if (!silent && reqId === snapshotReqIdRef.current) {
@@ -271,14 +289,27 @@ export default function App() {
         }
       }
     },
-    [currentUser?.id, impersonatedUser?.id, showNotice],
+    [currentUser?.id, impersonatedUser?.id, snapshotScopeKey, showNotice],
   );
 
   useEffect(() => {
-    if (currentUser) {
+    if (!currentUser) {
+      setHasSnapshotData(false);
+      setSnapshotError(null);
+      return;
+    }
+    const cachedSnap = getCachedSnapshot(snapshotScopeKey);
+    if (cachedSnap) {
+      setSnapshot(cachedSnap);
+      setHasSnapshotData(true);
+      setLoadingSnapshot(false);
+      void refreshSnapshot({ silent: true });
+    } else {
+      setSnapshot(EMPTY_SNAPSHOT);
+      setHasSnapshotData(false);
       void refreshSnapshot();
     }
-  }, [currentUser?.id, impersonatedUser?.id, refreshSnapshot]);
+  }, [currentUser?.id, impersonatedUser?.id, snapshotScopeKey, refreshSnapshot]);
 
   // Keep user & admin data automatically synced when returning to tab or reconnecting online
   useEffect(() => {
@@ -360,6 +391,7 @@ export default function App() {
     void apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
     setStoredToken(null);
     setCachedUser(null);
+    clearCachedSnapshots();
     try {
       sessionStorage.removeItem('wavora_active_view');
     } catch {
@@ -368,6 +400,8 @@ export default function App() {
     setCurrentUser(null);
     setImpersonatedUser(null);
     setSnapshot(EMPTY_SNAPSHOT);
+    setHasSnapshotData(false);
+    setSnapshotError(null);
     setActiveView('home');
   }
 
@@ -836,9 +870,24 @@ export default function App() {
 
         {/* Active View Surface */}
         <main className="flex-1 min-w-0 pb-24 lg:pb-10">
-          {loadingSnapshot && snapshot.releases.length === 0 ? (
-            <div className="yume-card rounded-[28px] p-12 text-center text-sm text-[#a198ac]">
-              Syncing your studio...
+          {!hasSnapshotData && snapshotError && !loadingSnapshot ? (
+            <div className="yume-card rounded-[28px] p-10 text-center space-y-4">
+              <p className="text-sm text-[#dfb0b3]">{snapshotError}</p>
+              <button
+                type="button"
+                onClick={() => void refreshSnapshot()}
+                className="yume-cta rounded-full px-5 py-2.5 text-xs font-bold cursor-pointer inline-flex items-center gap-2"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry Sync</span>
+              </button>
+            </div>
+          ) : !hasSnapshotData ? (
+            <div className="yume-card rounded-[28px] p-12 text-center space-y-2 text-sm text-[#a198ac]">
+              <div className="inline-flex items-center gap-2">
+                <RefreshCw className="w-4 h-4 animate-spin text-[#cfa7b8]" />
+                <span>Syncing your studio...</span>
+              </div>
             </div>
           ) : (
             <AnimatePresence mode="wait">

@@ -49,7 +49,14 @@ export function getSupabase(): SupabaseClient | null {
     supabaseClient = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
       global: {
-        fetch: (input, init) => fetch(input, { ...init, cache: 'no-store' }),
+        fetch: (input, init) => {
+          const signal =
+            init?.signal ??
+            (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+              ? AbortSignal.timeout(10000)
+              : undefined);
+          return fetch(input, { ...init, cache: 'no-store', ...(signal ? { signal } : {}) });
+        },
       },
     });
     supabaseInitKey = sig;

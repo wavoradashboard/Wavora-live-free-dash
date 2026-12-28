@@ -29,6 +29,30 @@ let cachedAccessToken: string | null = null;
 let cachedFolderId: string | null = null;
 let isSigningIn = false;
 
+const LINKED_DRIVE_EMAIL_KEY = 'wavora_drive_linked_email_v1';
+
+export function getLinkedDriveEmail(): string | null {
+  const liveEmail = firebaseAuth.currentUser?.email;
+  if (liveEmail) return liveEmail;
+  try {
+    return localStorage.getItem(LINKED_DRIVE_EMAIL_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function setLinkedDriveEmail(email: string | null): void {
+  try {
+    if (email) {
+      localStorage.setItem(LINKED_DRIVE_EMAIL_KEY, email);
+    } else {
+      localStorage.removeItem(LINKED_DRIVE_EMAIL_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function getCachedDriveToken(): string | null {
   return cachedAccessToken;
 }
@@ -38,26 +62,39 @@ export function getConnectedDriveUser(): User | null {
 }
 
 export function initGoogleDriveAuth(
-  onUpdate: (user: User | null, accessToken: string | null) => void,
+  onUpdate: (user: User | null, accessToken: string | null, linkedEmail: string | null) => void,
 ): () => void {
   return onAuthStateChanged(firebaseAuth, (user) => {
     if (!user) {
       cachedAccessToken = null;
       cachedFolderId = null;
-      onUpdate(null, null);
+      onUpdate(null, null, getLinkedDriveEmail());
       return;
     }
+    if (user.email) {
+      setLinkedDriveEmail(user.email);
+    }
+    const email = user.email || getLinkedDriveEmail();
     if (cachedAccessToken) {
-      onUpdate(user, cachedAccessToken);
+      onUpdate(user, cachedAccessToken, email);
     } else if (!isSigningIn) {
-      onUpdate(user, null);
+      onUpdate(user, null, email);
     }
   });
 }
 
-export async function connectGoogleDrive(): Promise<{ user: User; accessToken: string }> {
+export async function connectGoogleDrive(options?: {
+  forceConsent?: boolean;
+}): Promise<{ user: User; accessToken: string }> {
   try {
     isSigningIn = true;
+    const hintedEmail = getLinkedDriveEmail();
+    const shouldForceConsent = Boolean(options?.forceConsent) || !firebaseAuth.currentUser;
+    googleProvider.setCustomParameters({
+      prompt: shouldForceConsent ? 'consent select_account' : 'select_account',
+      ...(hintedEmail ? { login_hint: hintedEmail } : {}),
+    });
+
     const result = await signInWithPopup(firebaseAuth, googleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
@@ -65,6 +102,9 @@ export async function connectGoogleDrive(): Promise<{ user: User; accessToken: s
     }
     cachedAccessToken = credential.accessToken;
     cachedFolderId = null;
+    if (result.user.email) {
+      setLinkedDriveEmail(result.user.email);
+    }
     return { user: result.user, accessToken: credential.accessToken };
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
@@ -89,6 +129,7 @@ export async function connectGoogleDrive(): Promise<{ user: User; accessToken: s
 export async function disconnectGoogleDrive(): Promise<void> {
   cachedAccessToken = null;
   cachedFolderId = null;
+  setLinkedDriveEmail(null);
   await signOut(firebaseAuth);
 }
 

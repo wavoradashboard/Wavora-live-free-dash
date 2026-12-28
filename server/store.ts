@@ -676,6 +676,8 @@ function createSeedDatabase(): DatabaseState {
 }
 
 let cachedDb: DatabaseState | null = null;
+let lastFreshReadAt = 0;
+const READ_FRESH_TTL_MS = 2000;
 let pendingSync: Promise<void> = Promise.resolve();
 let mutationSeq = 0;
 let inFlightRead: { seq: number; promise: Promise<DatabaseState> } | null = null;
@@ -727,8 +729,11 @@ export function readDb(): DatabaseState {
   return cachedDb;
 }
 
-export function setCachedDb(db: DatabaseState): void {
+export function setCachedDb(db: DatabaseState, markFresh = true): void {
   cachedDb = db;
+  if (markFresh) {
+    lastFreshReadAt = Date.now();
+  }
 }
 
 export function flushDbSync(): Promise<void> {
@@ -754,13 +759,18 @@ async function fetchRemoteWithRetry(): Promise<DatabaseState | null> {
 
 /**
  * Always reads fresh authoritative state from Supabase (when configured),
- * coalescing concurrent reads in the same tick while invalidating immediately on writes.
+ * coalescing concurrent reads in the same tick and reusing a 2s window
+ * invalidated immediately on any write so cold starts and parallel boot requests stay fast.
  */
 export async function readFreshDb(): Promise<DatabaseState> {
   await pendingSync.catch(() => {});
 
   if (!isSupabaseConfigured()) {
     return readDb();
+  }
+
+  if (cachedDb && Date.now() - lastFreshReadAt < READ_FRESH_TTL_MS) {
+    return cachedDb;
   }
 
   const seqAtStart = mutationSeq;
@@ -773,6 +783,7 @@ export async function readFreshDb(): Promise<DatabaseState> {
     if (remote && remote.users.length > 0) {
       const addedLabel = ensureGlobalLabel(remote);
       persistLocalSnapshot(remote);
+      lastFreshReadAt = Date.now();
       if (addedLabel) {
         await pushDatabaseToSupabase(remote, ['labels']).catch(() => {});
       }
@@ -780,6 +791,7 @@ export async function readFreshDb(): Promise<DatabaseState> {
     }
     const localSeed = readDb();
     await pushDatabaseToSupabase(localSeed);
+    lastFreshReadAt = Date.now();
     return localSeed;
   })();
 
@@ -820,6 +832,7 @@ export async function commitDb(
 ): Promise<void> {
   mutationSeq += 1;
   inFlightRead = null;
+  lastFreshReadAt = 0;
   persistLocalSnapshot(db);
 
   if (!isSupabaseConfigured()) {
@@ -835,17 +848,20 @@ export async function commitDb(
   });
 
   await writeJob;
+  lastFreshReadAt = Date.now();
 }
 
 export function saveLocalSnapshot(db: DatabaseState): void {
   mutationSeq += 1;
   inFlightRead = null;
+  lastFreshReadAt = 0;
   persistLocalSnapshot(db);
 }
 
 export function writeDb(db: DatabaseState): void {
   mutationSeq += 1;
   inFlightRead = null;
+  lastFreshReadAt = 0;
   persistLocalSnapshot(db);
   if (isSupabaseConfigured()) {
     const syncJob = pushDatabaseToSupabase(db).catch((err) => {

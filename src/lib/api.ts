@@ -1,7 +1,8 @@
-import type { UserProfile } from '../types';
+import type { DashboardSnapshot, UserProfile } from '../types';
 
 const TOKEN_KEY = 'yume_session_token_v1';
 const CACHED_USER_KEY = 'wavora_cached_user_v1';
+const CACHED_SNAPSHOT_PREFIX = 'wavora_cached_snapshot_v1:';
 
 export class ApiError extends Error {
   status: number;
@@ -91,6 +92,47 @@ export function setCachedUser(user: UserProfile | null): void {
   }
 }
 
+export function getCachedSnapshot(scopeKey: string): DashboardSnapshot | null {
+  if (!scopeKey) return null;
+  try {
+    const raw = localStorage.getItem(`${CACHED_SNAPSHOT_PREFIX}${scopeKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DashboardSnapshot;
+    if (!parsed || !Array.isArray(parsed.users) || !Array.isArray(parsed.releases)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedSnapshot(scopeKey: string, snapshot: DashboardSnapshot): void {
+  if (!scopeKey) return;
+  try {
+    localStorage.setItem(`${CACHED_SNAPSHOT_PREFIX}${scopeKey}`, JSON.stringify(snapshot));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearCachedSnapshots(): void {
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(CACHED_SNAPSHOT_PREFIX)) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) {
+      localStorage.removeItem(k);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -105,32 +147,45 @@ export async function apiRequest<T>(
   }
 
   const method = (options.method || 'GET').toUpperCase();
-  const maxAttempts = method === 'GET' ? 3 : 1;
-  const retryDelays = [350, 800];
+  const maxAttempts = method === 'GET' ? 2 : 1;
+  const retryDelays = [250];
+  const REQUEST_TIMEOUT_MS = 12000;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     let response: Response;
+    const controller = !options.signal ? new AbortController() : null;
+    const timer = controller
+      ? window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+      : null;
+
     try {
       response = await fetch(path, {
         credentials: 'include',
         cache: 'no-store',
         ...options,
+        signal: options.signal ?? controller?.signal,
         headers,
       });
     } catch (networkErr) {
-      if (attempt < maxAttempts - 1) {
-        await new Promise((r) => window.setTimeout(r, retryDelays[attempt] ?? 600));
+      if (timer !== null) window.clearTimeout(timer);
+      const isAbort =
+        networkErr instanceof DOMException && networkErr.name === 'AbortError';
+      if (!isAbort && attempt < maxAttempts - 1) {
+        await new Promise((r) => window.setTimeout(r, retryDelays[attempt] ?? 300));
         continue;
       }
-      throw networkErr;
+      throw isAbort
+        ? new ApiError('Server took too long to respond. Please retry.', 504)
+        : networkErr;
     }
+    if (timer !== null) window.clearTimeout(timer);
 
     if (
       method === 'GET' &&
       (response.status === 502 || response.status === 503 || response.status === 504) &&
       attempt < maxAttempts - 1
     ) {
-      await new Promise((r) => window.setTimeout(r, retryDelays[attempt] ?? 600));
+      await new Promise((r) => window.setTimeout(r, retryDelays[attempt] ?? 300));
       continue;
     }
 
