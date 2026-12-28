@@ -132,7 +132,7 @@ export function sanitizeUser(user: StoredUser): UserProfile {
   const { passwordHash: _passwordHash, ...profile } = user;
   return {
     ...profile,
-    plan: 'Free',
+    plan: user.plan === 'Pro' ? 'Pro' : 'Free',
   };
 }
 

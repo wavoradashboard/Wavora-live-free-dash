@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { apiRequest, setStoredToken } from '../lib/api';
-import { formatDate } from '../lib/format';
+import { formatDate, getPlanConfig } from '../lib/format';
 import type { PayoutDetails, UserProfile } from '../types';
 import { Modal } from './ui';
 
@@ -103,12 +103,14 @@ export function ProfileModal({
     }
   }
 
+  const planConfig = getPlanConfig(user.plan);
+
   return (
     <Modal
       open={open}
       onClose={onClose}
       title="Account Profile, Payouts & Security"
-      subtitle="Free plan membership details, withdrawal setup, and password settings."
+      subtitle={`${planConfig.label} membership details, withdrawal setup, and password settings.`}
       maxWidth="max-w-xl"
     >
       <div className="space-y-6">
@@ -118,8 +120,14 @@ export function ProfileModal({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <p className="text-[11px] font-medium text-[#a198ac]">Active Plan</p>
-                <p className="mt-1 inline-flex items-center rounded-full bg-[#cfa7b8] text-[#16141d] px-2.5 py-0.5 text-xs font-bold">
-                  Free Plan · ₹0 / Forever
+                <p
+                  className={`mt-1 inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                    planConfig.tier === 'Pro'
+                      ? 'bg-[#c4d1ca] text-[#16141d]'
+                      : 'bg-[#cfa7b8] text-[#16141d]'
+                  }`}
+                >
+                  {planConfig.badgeLabel}
                 </p>
               </div>
               <div>
@@ -136,9 +144,9 @@ export function ProfileModal({
               </div>
             </div>
             <div className="pt-3 border-t border-white/8 text-[11px] text-[#a198ac] flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="text-[#c4d1ca] font-medium">70% royalties to artist</span>
+              <span className="text-[#c4d1ca] font-medium">{planConfig.royaltyText}</span>
               <span>·</span>
-              <span>10-day release time</span>
+              <span>{planConfig.releaseTimeText}</span>
               <span>·</span>
               <span>No hidden setup fees</span>
               <span>·</span>

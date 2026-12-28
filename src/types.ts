@@ -1,6 +1,6 @@
 export type UserRole = 'artist' | 'admin';
 export type AccountStatus = 'pending' | 'approved' | 'rejected';
-export type PlanTier = 'Free';
+export type PlanTier = 'Free' | 'Pro';
 
 export interface PayoutDetails {
   preferredMethod: 'UPI' | 'Bank Transfer';

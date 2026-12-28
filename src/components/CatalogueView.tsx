@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, ChevronDown, ChevronUp, Disc3, ExternalLink, Image as ImageIcon, Search, Share2, Sparkles } from 'lucide-react';
-import { OFFICIAL_SMARTLINK_URL, formatDate } from '../lib/format';
+import { OFFICIAL_SMARTLINK_URL, formatDate, getPlanConfig } from '../lib/format';
 import type { ReleaseRecord, ReleaseStatus, UserProfile } from '../types';
 import { ReleaseSuccessView } from './ReleaseSuccessView';
 import { CoverArt, EmptyState, StatusBadge } from './ui';
@@ -30,6 +30,7 @@ export function CatalogueView({
   const [statusFilter, setStatusFilter] = useState<'All' | ReleaseStatus>('All');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [deliveryRelease, setDeliveryRelease] = useState<ReleaseRecord | null>(null);
+  const planConfig = getPlanConfig(user.plan);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -126,7 +127,7 @@ export function CatalogueView({
           title={releases.length === 0 ? 'Your catalogue is empty' : 'No matching releases'}
           description={
             releases.length === 0
-              ? 'Submit your first single, EP, or album to start distributing on the Free plan.'
+              ? `Submit your first single, EP, or album to start distributing on the ${planConfig.label}.`
               : 'Try adjusting your search keywords or clearing the status filter.'
           }
           action={

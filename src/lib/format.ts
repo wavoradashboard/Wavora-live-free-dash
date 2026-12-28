@@ -4,11 +4,50 @@ import type {
   CurrencyCode,
   OACStatus,
   PayoutStatus,
+  PlanTier,
   ReleaseStatus,
   TicketStatus,
 } from '../types';
 
 export const OFFICIAL_SMARTLINK_URL = 'https://www.wavora.live/smartlink';
+
+export interface PlanConfig {
+  tier: PlanTier;
+  label: string;
+  shortLabel: string;
+  badgeLabel: string;
+  royaltyPercent: number;
+  releaseDays: number;
+  royaltyText: string;
+  releaseTimeText: string;
+}
+
+export const PLAN_TIERS: Record<PlanTier, PlanConfig> = {
+  Free: {
+    tier: 'Free',
+    label: 'Free Plan',
+    shortLabel: 'Free',
+    badgeLabel: 'Free Plan · ₹0 / Forever',
+    royaltyPercent: 70,
+    releaseDays: 10,
+    royaltyText: '70% royalties to artist',
+    releaseTimeText: '10-day release time',
+  },
+  Pro: {
+    tier: 'Pro',
+    label: 'Pro Plan',
+    shortLabel: 'Pro',
+    badgeLabel: 'Pro Plan · Priority',
+    royaltyPercent: 90,
+    releaseDays: 7,
+    royaltyText: '90% royalties to artist',
+    releaseTimeText: '7-day release time',
+  },
+};
+
+export function getPlanConfig(plan?: string | null): PlanConfig {
+  return plan === 'Pro' ? PLAN_TIERS.Pro : PLAN_TIERS.Free;
+}
 
 export function formatCurrency(amount: number, currency: CurrencyCode): string {
   const safe = Number.isFinite(amount) ? amount : 0;

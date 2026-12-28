@@ -1,4 +1,4 @@
-import type { ReleaseRecord, ReleaseStatus } from '../src/types.ts';
+import type { PlanTier, ReleaseRecord, ReleaseStatus } from '../src/types.ts';
 
 const BRAND_NAME = 'WAVORA LIVE';
 const DEFAULT_FROM = 'WAVORA LIVE <distribution@wavora.live>';
@@ -24,6 +24,25 @@ export function isEmailConfigured(): boolean {
   return Boolean(getEmailConfig().apiKey);
 }
 
+function getPlanSummary(plan?: PlanTier) {
+  if (plan === 'Pro') {
+    return {
+      label: 'Pro Plan',
+      royaltyPercent: 90,
+      releaseDays: 7,
+      summary: 'Pro Plan · 90% royalties to artist · 7-day release time',
+      rowValue: 'Pro Plan (90% royalties · 7-day release)',
+    };
+  }
+  return {
+    label: 'Free Plan',
+    royaltyPercent: 70,
+    releaseDays: 10,
+    summary: 'Free Plan (₹0 / Forever) · 70% royalties to artist · 10-day release time',
+    rowValue: 'Free Plan (₹0 / Forever · 70% royalties)',
+  };
+}
+
 function buildEmailLayout({
   badge,
   badgeColor,
@@ -31,6 +50,7 @@ function buildEmailLayout({
   intro,
   rows,
   note,
+  plan,
 }: {
   badge: string;
   badgeColor: string;
@@ -38,6 +58,7 @@ function buildEmailLayout({
   intro: string;
   rows: Array<{ label: string; value: string }>;
   note?: string;
+  plan?: PlanTier;
 }): string {
   const rowsHtml = rows
     .map(
@@ -56,6 +77,8 @@ function buildEmailLayout({
        </div>`
     : '';
 
+  const planMeta = getPlanSummary(plan);
+
   return `
   <div style="margin:0;padding:24px;background:#16141d;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#e4dfe9;">
     <div style="max-width:560px;margin:0 auto;background:#1e1b27;border:1px solid #2f2a3d;border-radius:20px;padding:28px;">
@@ -70,7 +93,7 @@ function buildEmailLayout({
       <table style="width:100%;border-collapse:collapse;">${rowsHtml}</table>
       ${noteHtml}
       <p style="margin:22px 0 0;font-size:11px;color:#7d7489;line-height:1.5;">
-        Free Plan · 70% royalties to artist · 10-day release time · Spotify, Apple Music, YouTube &amp; Amazon Music.<br/>
+        ${escapeHtml(planMeta.summary)} · Spotify, Apple Music, YouTube &amp; Amazon Music.<br/>
         Sent automatically by ${BRAND_NAME}.
       </p>
     </div>
@@ -126,9 +149,11 @@ async function sendResendEmail({
 export async function notifyReleaseSubmitted(
   release: ReleaseRecord,
   submitterName: string,
+  submitterPlan?: PlanTier,
 ): Promise<void> {
   if (!isEmailConfigured()) return;
   const { adminEmail } = getEmailConfig();
+  const planMeta = getPlanSummary(submitterPlan);
 
   const rows = [
     { label: 'Release Title', value: release.releaseName },
@@ -147,8 +172,9 @@ export async function notifyReleaseSubmitted(
       badge: 'Submission Received',
       badgeColor: '#cfa7b8',
       heading: `${release.releaseName} is in review`,
-      intro: `Hi ${submitterName || release.mainArtist}, we received your ${release.releaseType.toLowerCase()} submission. Our team reviews releases within the 10-day release window.`,
+      intro: `Hi ${submitterName || release.mainArtist}, we received your ${release.releaseType.toLowerCase()} submission. Our team reviews releases within the ${planMeta.releaseDays}-day release window.`,
       rows,
+      plan: submitterPlan,
     }),
     text: `Hi ${submitterName || release.mainArtist},\n\nYour release "${release.releaseName}" (${release.releaseType}) by ${release.mainArtist} has been submitted to ${BRAND_NAME}.\nReference ID: ${release.id}\nLabel: ${release.labelName}\nTarget Release Date: ${release.releaseDate}\n\nWe will email you again once it is approved, live, or needs updates.`,
   });
@@ -164,6 +190,7 @@ export async function notifyReleaseSubmitted(
             heading: `New ${release.releaseType}: ${release.releaseName}`,
             intro: `Submitted by ${submitterName} (${release.artistEmail}). Open Admin Suite to review tracks, assign ISRC/UPC, and approve or reject.`,
             rows,
+            plan: submitterPlan,
           }),
           text: `New release submitted on ${BRAND_NAME}.\nTitle: ${release.releaseName}\nArtist: ${release.mainArtist}\nAccount: ${submitterName} (${release.artistEmail})\nRef: ${release.id}\nLabel: ${release.labelName}\nTarget Date: ${release.releaseDate}`,
         })
@@ -246,7 +273,7 @@ export async function notifyReleaseStatusChanged(
 }
 
 export async function notifyUserAccountStatusChanged(
-  user: { id: string; name: string; stageName?: string; email: string },
+  user: { id: string; name: string; stageName?: string; email: string; plan?: PlanTier },
   newStatus: 'approved' | 'rejected',
   options?: { preApproved?: boolean },
 ): Promise<boolean> {
@@ -257,6 +284,7 @@ export async function notifyUserAccountStatusChanged(
   const isApproved = newStatus === 'approved';
   const isPreApproved = isApproved && Boolean(options?.preApproved);
   const displayName = (user.stageName || user.name || 'Artist').trim();
+  const planMeta = getPlanSummary(user.plan);
 
   const badge = isPreApproved
     ? 'Account Pre-Approved'
@@ -268,9 +296,9 @@ export async function notifyUserAccountStatusChanged(
     ? `Welcome to ${BRAND_NAME}, ${displayName}`
     : `Update on your ${BRAND_NAME} application`;
   const intro = isPreApproved
-    ? `Your ${BRAND_NAME} artist account has been created and pre-approved by our team. You can sign in using this email and the password shared by your admin, then start releasing music to Spotify, Apple Music, YouTube & Amazon Music on our Free Plan (₹0 / Forever, 70% royalties to artist, 10-day release time).`
+    ? `Your ${BRAND_NAME} artist account has been created and pre-approved by our team. You can sign in using this email and the password shared by your admin, then start releasing music to Spotify, Apple Music, YouTube & Amazon Music on our ${planMeta.summary}.`
     : isApproved
-      ? `Great news! Your ${BRAND_NAME} account has been approved. You can now sign in and start releasing music to Spotify, Apple Music, YouTube & Amazon Music on our Free Plan (₹0 / Forever, 70% royalties to artist, 10-day release time).`
+      ? `Great news! Your ${BRAND_NAME} account has been approved. You can now sign in and start releasing music to Spotify, Apple Music, YouTube & Amazon Music on our ${planMeta.summary}.`
       : `Hi ${displayName}, we could not approve your ${BRAND_NAME} account application at this time. If you believe this is a mistake or want to share more details, please reach out to our team at distribution@wavora.live.`;
 
   const rows = [
@@ -278,7 +306,7 @@ export async function notifyUserAccountStatusChanged(
     ...(user.stageName ? [{ label: 'Stage Name', value: user.stageName }] : []),
     { label: 'Email', value: user.email },
     { label: 'Account Status', value: isPreApproved ? 'Pre-Approved' : isApproved ? 'Approved' : 'Rejected' },
-    { label: 'Plan', value: 'Free Plan (₹0 / Forever · 70% royalties)' },
+    { label: 'Plan', value: planMeta.rowValue },
     { label: 'Account ID', value: user.id },
   ];
 
@@ -293,6 +321,7 @@ export async function notifyUserAccountStatusChanged(
       heading,
       intro,
       rows,
+      plan: user.plan,
     }),
     text: `${heading}\n\n${intro}\nAccount Name: ${user.name || displayName}\nEmail: ${user.email}\nStatus: ${isPreApproved ? 'Pre-Approved' : isApproved ? 'Approved' : 'Rejected'}\nAccount ID: ${user.id}`,
   });

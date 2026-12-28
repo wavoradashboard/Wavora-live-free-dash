@@ -31,7 +31,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { OFFICIAL_SMARTLINK_URL, formatDate } from '../lib/format';
+import { OFFICIAL_SMARTLINK_URL, formatDate, getPlanConfig } from '../lib/format';
 import {
   getDefaultPosterMode,
   renderWavoraPoster,
@@ -72,6 +72,7 @@ function formatTrackArtists(track: TrackItem | undefined, release: ReleaseRecord
 }
 
 function buildTextManifest(release: ReleaseRecord, user: UserProfile): string {
+  const planConfig = getPlanConfig(user.plan);
   const lines: string[] = [
     '====================================================',
     `${BRAND_NAME} — DISTRIBUTION DELIVERY MANIFEST`,
@@ -79,7 +80,7 @@ function buildTextManifest(release: ReleaseRecord, user: UserProfile): string {
     `Reference ID   : ${release.id}`,
     `Status         : ${release.status}`,
     `Account        : ${user.stageName} (${user.email})`,
-    `Plan           : Free Plan (₹0 / Forever · 70% royalties to artist)`,
+    `Plan           : ${planConfig.badgeLabel} · ${planConfig.royaltyText}`,
     `Submitted At   : ${formatDate(release.submittedAt)}`,
     '',
     'RELEASE METADATA',
@@ -114,7 +115,7 @@ function buildTextManifest(release: ReleaseRecord, user: UserProfile): string {
   lines.push(
     '',
     '----------------------------------------------------',
-    `Delivered via ${BRAND_NAME} · 10-day release time`,
+    `Delivered via ${BRAND_NAME} · ${planConfig.releaseTimeText}`,
     'DSPs: Spotify, Apple Music, YouTube & Amazon Music',
   );
   return lines.join('\n');
@@ -368,6 +369,7 @@ export function ReleaseSuccessView({
     window.print();
   }
 
+  const planConfig = getPlanConfig(user.plan);
   const hasAssignedCodes = Boolean(release.upc || tracks.some((t) => Boolean(t.isrc)));
   const isLive = release.status === 'Live';
   const isApprovedOrLive = release.status === 'Approved' || release.status === 'Live';
@@ -397,7 +399,7 @@ export function ReleaseSuccessView({
     {
       step: '04',
       title: 'DSP Store Delivery Queue',
-      detail: isLive ? 'Live across partner stores' : '10-day release window active',
+      detail: isLive ? 'Live across partner stores' : `${planConfig.releaseDays}-day release window active`,
       state: isLive ? 'Live' : isApprovedOrLive ? 'Approved' : 'Queued',
       done: isLive,
     },
@@ -443,7 +445,7 @@ export function ReleaseSuccessView({
               Track Package Dispatched — {release.releaseName}
             </h1>
             <p className="text-xs sm:text-sm text-[#a198ac] max-w-2xl">
-              Your {release.releaseType.toLowerCase()} by <strong className="text-[#cfa7b8]">{release.mainArtist}</strong> is queued under <strong className="text-[#e4dfe9]">{release.labelName}</strong> for our 10-day release time to Spotify, Apple Music, YouTube & Amazon Music.
+              Your {release.releaseType.toLowerCase()} by <strong className="text-[#cfa7b8]">{release.mainArtist}</strong> is queued under <strong className="text-[#e4dfe9]">{release.labelName}</strong> for our {planConfig.releaseTimeText} to Spotify, Apple Music, YouTube & Amazon Music.
             </p>
           </div>
         </div>
@@ -933,7 +935,7 @@ export function ReleaseSuccessView({
             <span>Editorial Pitching</span>
           </div>
           <p className="text-xs text-[#a198ac] leading-relaxed">
-            Submit at least 10 days before your release date so Spotify & Apple editorial pitch context can be reviewed smoothly.
+            Submit at least {planConfig.releaseDays} days before your release date so Spotify & Apple editorial pitch context can be reviewed smoothly.
           </p>
         </div>
 
@@ -953,7 +955,7 @@ export function ReleaseSuccessView({
             <span>Royalty Tracking</span>
           </div>
           <p className="text-xs text-[#a198ac] leading-relaxed">
-            Track monthly INR & USD royalty statements and request UPI or Bank payouts (70% royalties to artist on Free Plan).
+            Track monthly INR & USD royalty statements and request UPI or Bank payouts ({planConfig.royaltyText} on {planConfig.label}).
           </p>
         </div>
       </section>
@@ -983,7 +985,7 @@ export function ReleaseSuccessView({
           <div>
             <h1 className="text-2xl font-extrabold tracking-tight">{BRAND_NAME}</h1>
             <p className="text-xs text-gray-600 mt-0.5">
-              Official Distribution Receipt · Free Plan (₹0 / Forever · 70% royalties to artist)
+              Official Distribution Receipt · {planConfig.badgeLabel} · {planConfig.royaltyText}
             </p>
           </div>
           <div className="text-right text-xs">
@@ -1051,7 +1053,7 @@ export function ReleaseSuccessView({
         </div>
 
         <p className="text-[11px] text-gray-500 pt-2">
-          Delivered to Spotify, Apple Music, YouTube & Amazon Music via {BRAND_NAME} (10-day release time).
+          Delivered to Spotify, Apple Music, YouTube & Amazon Music via {BRAND_NAME} ({planConfig.releaseTimeText}).
         </p>
       </div>
     </div>

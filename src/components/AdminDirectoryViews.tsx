@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Copy, ExternalLink, LogIn, Search, Trash2 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import { formatDate } from '../lib/format';
-import type { DashboardSnapshot, UserProfile } from '../types';
+import { formatDate, getPlanConfig } from '../lib/format';
+import type { DashboardSnapshot, PlanTier, UserProfile } from '../types';
 import { StatusBadge } from './ui';
 
 export function MemberPoolView({
@@ -41,13 +41,31 @@ export function MemberPoolView({
     }
   }
 
+  async function setPlan(u: UserProfile, plan: PlanTier) {
+    if ((u.plan || 'Free') === plan) return;
+    try {
+      await apiRequest(`/api/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ plan }),
+      });
+      const cfg = getPlanConfig(plan);
+      onNotify(
+        'success',
+        `${u.stageName} switched to ${cfg.label} (${cfg.releaseDays}-day · ${cfg.royaltyPercent}% royalty).`,
+      );
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Plan update failed.');
+    }
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-extrabold text-[#e4dfe9]">Member Pool</h1>
           <p className="text-sm text-[#a198ac]">
-            Searchable directory of all Free-tier accounts, durations, and approvals.
+            Searchable directory of all Free &amp; Pro accounts, plans, durations, and approvals.
           </p>
         </div>
         <div className="relative w-full sm:w-80">
@@ -56,7 +74,7 @@ export function MemberPoolView({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search Free users..."
+            placeholder="Search Free & Pro users..."
             className="w-full yume-input rounded-full pl-10 pr-4 py-2.5 text-sm"
           />
         </div>
@@ -64,124 +82,194 @@ export function MemberPoolView({
 
       {/* Mobile Member Cards */}
       <div className="md:hidden space-y-3">
-        {members.map((u) => (
-          <div key={u.id} className="yume-card rounded-[24px] p-4 space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="font-display text-base font-bold text-[#e4dfe9] truncate">{u.stageName}</p>
-                <p className="text-xs text-[#a198ac] truncate">{u.name}</p>
-                <p className="text-xs text-[#a198ac]/80 truncate mt-0.5">{u.email}</p>
-              </div>
-              <StatusBadge status={u.status} />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#14121b]/55 border border-white/8 p-3 text-xs">
-              <div>
-                <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">Registered</p>
-                <p className="text-[#e4dfe9] font-tabular mt-0.5">{formatDate(u.createdAt)}</p>
-              </div>
-              <div>
-                <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">Free Plan</p>
-                <p className="text-[#e4dfe9] font-tabular mt-0.5 truncate">
-                  {u.planStartDate} → {u.planEndDate}
-                </p>
-              </div>
-            </div>
-
-            {(u.status === 'pending' || u.role !== 'admin') && (
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                {u.status === 'pending' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setStatus(u, 'approved')}
-                      className="flex-1 min-h-[44px] rounded-full px-3 py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] cursor-pointer"
+        {members.map((u) => {
+          const planCfg = getPlanConfig(u.plan);
+          return (
+            <div key={u.id} className="yume-card rounded-[24px] p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="font-display text-base font-bold text-[#e4dfe9] truncate">{u.stageName}</p>
+                    <span
+                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                        planCfg.tier === 'Pro'
+                          ? 'bg-[#c4d1ca] text-[#16141d]'
+                          : 'bg-white/10 text-[#a198ac]'
+                      }`}
                     >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setStatus(u, 'rejected')}
-                      className="flex-1 min-h-[44px] rounded-full px-3 py-2 text-xs font-bold bg-[#d49a9e]/25 text-[#dfb0b3] cursor-pointer"
-                    >
-                      Reject
-                    </button>
-                  </>
-                )}
-                {u.role !== 'admin' && (
-                  <button
-                    type="button"
-                    onClick={() => onImpersonate(u)}
-                    className="flex-1 min-h-[44px] rounded-full px-3 py-2 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>Impersonate</span>
-                  </button>
-                )}
+                      {planCfg.shortLabel}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#a198ac] truncate">{u.name}</p>
+                  <p className="text-xs text-[#a198ac]/80 truncate mt-0.5">{u.email}</p>
+                </div>
+                <StatusBadge status={u.status} />
               </div>
-            )}
-          </div>
-        ))}
-      </div>
 
-      {/* Desktop Member Table */}
-      <div className="hidden md:block yume-panel rounded-[28px] p-4 overflow-x-auto">
-        <table className="w-full text-left text-xs min-w-[760px]">
-          <thead>
-            <tr className="border-b border-white/10 text-[#a198ac]">
-              <th className="py-3 pr-3 font-medium">Artist</th>
-              <th className="py-3 pr-3 font-medium">Email</th>
-              <th className="py-3 pr-3 font-medium">Status</th>
-              <th className="py-3 pr-3 font-medium">Registered</th>
-              <th className="py-3 pr-3 font-medium">Plan Duration (Free)</th>
-              <th className="py-3 font-medium text-right">Quick Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-white/8">
-            {members.map((u) => (
-              <tr key={u.id} className="hover:bg-white/4">
-                <td className="py-3.5 pr-3">
-                  <p className="font-bold text-[#e4dfe9]">{u.stageName}</p>
-                  <p className="text-[11px] text-[#a198ac]">{u.name}</p>
-                </td>
-                <td className="py-3.5 pr-3 text-[#a198ac]">{u.email}</td>
-                <td className="py-3.5 pr-3"><StatusBadge status={u.status} /></td>
-                <td className="py-3.5 pr-3 text-[#a198ac] font-tabular">{formatDate(u.createdAt)}</td>
-                <td className="py-3.5 pr-3 text-[#e4dfe9] font-tabular">
-                  {u.planStartDate} → {u.planEndDate}
-                </td>
-                <td className="py-3.5 text-right space-x-1.5 whitespace-nowrap">
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#14121b]/55 border border-white/8 p-3 text-xs">
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">Registered</p>
+                  <p className="text-[#e4dfe9] font-tabular mt-0.5">{formatDate(u.createdAt)}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-[#a198ac]">
+                    {planCfg.label} · {planCfg.releaseDays}d / {planCfg.royaltyPercent}%
+                  </p>
+                  <p className="text-[#e4dfe9] font-tabular mt-0.5 truncate">
+                    {u.planStartDate} → {u.planEndDate}
+                  </p>
+                </div>
+              </div>
+
+              {(u.status === 'pending' || u.role !== 'admin') && (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {u.status === 'pending' && (
                     <>
                       <button
                         type="button"
                         onClick={() => setStatus(u, 'approved')}
-                        className="rounded-full px-3 py-1.5 text-[11px] font-bold bg-[#c4d1ca] text-[#16141d] cursor-pointer"
+                        className="flex-1 min-h-[44px] rounded-full px-3 py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] cursor-pointer"
                       >
                         Approve
                       </button>
                       <button
                         type="button"
                         onClick={() => setStatus(u, 'rejected')}
-                        className="rounded-full px-3 py-1.5 text-[11px] font-bold bg-[#d49a9e]/25 text-[#dfb0b3] cursor-pointer"
+                        className="flex-1 min-h-[44px] rounded-full px-3 py-2 text-xs font-bold bg-[#d49a9e]/25 text-[#dfb0b3] cursor-pointer"
                       >
                         Reject
                       </button>
                     </>
                   )}
                   {u.role !== 'admin' && (
-                    <button
-                      type="button"
-                      onClick={() => onImpersonate(u)}
-                      className="rounded-full px-3 py-1.5 text-[11px] font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <LogIn className="w-3 h-3" />
-                      <span>Impersonate</span>
-                    </button>
+                    <>
+                      <div className="inline-flex items-center rounded-full bg-[#14121b]/75 border border-white/10 p-0.5">
+                        {(['Free', 'Pro'] as PlanTier[]).map((tier) => (
+                          <button
+                            key={tier}
+                            type="button"
+                            onClick={() => void setPlan(u, tier)}
+                            className={`min-h-[38px] rounded-full px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                              planCfg.tier === tier
+                                ? tier === 'Pro'
+                                  ? 'bg-[#c4d1ca] text-[#16141d]'
+                                  : 'bg-white/16 text-[#e4dfe9]'
+                                : 'text-[#a198ac] hover:text-[#e4dfe9]'
+                            }`}
+                          >
+                            {tier}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onImpersonate(u)}
+                        className="flex-1 min-h-[44px] rounded-full px-3 py-2 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <LogIn className="w-3.5 h-3.5" />
+                        <span>Impersonate</span>
+                      </button>
+                    </>
                   )}
-                </td>
-              </tr>
-            ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Desktop Member Table */}
+      <div className="hidden md:block yume-panel rounded-[28px] p-4 overflow-x-auto">
+        <table className="w-full text-left text-xs min-w-[820px]">
+          <thead>
+            <tr className="border-b border-white/10 text-[#a198ac]">
+              <th className="py-3 pr-3 font-medium">Artist</th>
+              <th className="py-3 pr-3 font-medium">Email</th>
+              <th className="py-3 pr-3 font-medium">Plan</th>
+              <th className="py-3 pr-3 font-medium">Status</th>
+              <th className="py-3 pr-3 font-medium">Registered</th>
+              <th className="py-3 pr-3 font-medium">Plan Duration</th>
+              <th className="py-3 font-medium text-right">Quick Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/8">
+            {members.map((u) => {
+              const planCfg = getPlanConfig(u.plan);
+              return (
+                <tr key={u.id} className="hover:bg-white/4">
+                  <td className="py-3.5 pr-3">
+                    <p className="font-bold text-[#e4dfe9]">{u.stageName}</p>
+                    <p className="text-[11px] text-[#a198ac]">{u.name}</p>
+                  </td>
+                  <td className="py-3.5 pr-3 text-[#a198ac]">{u.email}</td>
+                  <td className="py-3.5 pr-3">
+                    {u.role === 'admin' ? (
+                      <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-white/10 text-[#a198ac]">
+                        Admin
+                      </span>
+                    ) : (
+                      <div className="inline-flex items-center rounded-full bg-[#14121b]/75 border border-white/10 p-0.5">
+                        {(['Free', 'Pro'] as PlanTier[]).map((tier) => (
+                          <button
+                            key={tier}
+                            type="button"
+                            onClick={() => void setPlan(u, tier)}
+                            title={tier === 'Pro' ? '7-day release · 90% royalty' : '10-day release · 70% royalty'}
+                            className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                              planCfg.tier === tier
+                                ? tier === 'Pro'
+                                  ? 'bg-[#c4d1ca] text-[#16141d]'
+                                  : 'bg-white/16 text-[#e4dfe9]'
+                                : 'text-[#a198ac] hover:text-[#e4dfe9]'
+                            }`}
+                          >
+                            {tier}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-3.5 pr-3"><StatusBadge status={u.status} /></td>
+                  <td className="py-3.5 pr-3 text-[#a198ac] font-tabular">{formatDate(u.createdAt)}</td>
+                  <td className="py-3.5 pr-3 text-[#e4dfe9] font-tabular">
+                    <span className="block">{u.planStartDate} → {u.planEndDate}</span>
+                    <span className="text-[10px] text-[#a198ac]">
+                      {planCfg.releaseDays}d release · {planCfg.royaltyPercent}% royalty
+                    </span>
+                  </td>
+                  <td className="py-3.5 text-right space-x-1.5 whitespace-nowrap">
+                    {u.status === 'pending' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setStatus(u, 'approved')}
+                          className="rounded-full px-3 py-1.5 text-[11px] font-bold bg-[#c4d1ca] text-[#16141d] cursor-pointer"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStatus(u, 'rejected')}
+                          className="rounded-full px-3 py-1.5 text-[11px] font-bold bg-[#d49a9e]/25 text-[#dfb0b3] cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+                    {u.role !== 'admin' && (
+                      <button
+                        type="button"
+                        onClick={() => onImpersonate(u)}
+                        className="rounded-full px-3 py-1.5 text-[11px] font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <LogIn className="w-3 h-3" />
+                        <span>Impersonate</span>
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

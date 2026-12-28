@@ -20,7 +20,7 @@ import {
   getCachedDriveToken,
   uploadThumbnailToGoogleDrive,
 } from '../lib/googleDrive';
-import { CONTENT_TYPES, GENRES, LANGUAGES, SUB_GENRES_BY_GENRE } from '../lib/format';
+import { CONTENT_TYPES, GENRES, LANGUAGES, SUB_GENRES_BY_GENRE, getPlanConfig } from '../lib/format';
 import type {
   ArtistProfile,
   ContentType,
@@ -93,9 +93,9 @@ function toggleArtistInCsv(currentCsv: string, name: string): string {
   return [...list, name].join(', ');
 }
 
-function createDefaultReleaseDate(): string {
+function createDefaultReleaseDate(daysAhead = 14): string {
   const d = new Date();
-  d.setDate(d.getDate() + 14);
+  d.setDate(d.getDate() + daysAhead);
   return d.toISOString().slice(0, 10);
 }
 
@@ -198,7 +198,13 @@ export function NewReleaseWizard({
   const [contentId, setContentId] = useState(true);
   const lockedCLine = `© ${currentYear} ${labelName || defaultLabel}`;
   const lockedPLine = `℗ ${currentYear} ${labelName || defaultLabel}`;
-  const [releaseDate, setReleaseDate] = useState(createDefaultReleaseDate);
+  const planConfig = getPlanConfig(user.plan);
+  const defaultReleaseDays = planConfig.tier === 'Pro' ? 7 : 14;
+  const recommendedMinReleaseDate = useMemo(
+    () => createDefaultReleaseDate(planConfig.releaseDays),
+    [planConfig.releaseDays],
+  );
+  const [releaseDate, setReleaseDate] = useState(() => createDefaultReleaseDate(defaultReleaseDays));
   const [coverArtUrl, setCoverArtUrl] = useState('');
   const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [driveFileId, setDriveFileId] = useState('');
@@ -358,7 +364,10 @@ export function NewReleaseWizard({
       contentId: typeof raw.contentId === 'boolean' ? raw.contentId : true,
       cLine: typeof raw.cLine === 'string' ? raw.cLine : `© ${currentYear} ${defaultLabel}`,
       pLine: typeof raw.pLine === 'string' ? raw.pLine : `℗ ${currentYear} ${defaultLabel}`,
-      releaseDate: typeof raw.releaseDate === 'string' ? raw.releaseDate : createDefaultReleaseDate(),
+      releaseDate:
+        typeof raw.releaseDate === 'string'
+          ? raw.releaseDate
+          : createDefaultReleaseDate(defaultReleaseDays),
       coverArtUrl: cover,
       thumbnailUrl: typeof raw.thumbnailUrl === 'string' ? raw.thumbnailUrl : undefined,
       driveFileId: typeof raw.driveFileId === 'string' ? raw.driveFileId : undefined,
@@ -548,7 +557,7 @@ export function NewReleaseWizard({
     setLabelName(draft.labelName || defaultLabel);
     setUpc(draft.upc);
     setContentId(draft.contentId);
-    setReleaseDate(draft.releaseDate || createDefaultReleaseDate());
+    setReleaseDate(draft.releaseDate || createDefaultReleaseDate(defaultReleaseDays));
     setCoverArtUrl(draft.coverArtUrl);
     setThumbnailUrl(draft.thumbnailUrl || '');
     setDriveFileId(draft.driveFileId || '');
@@ -637,7 +646,7 @@ export function NewReleaseWizard({
     setLabelName(defaultLabel);
     setUpc('');
     setContentId(true);
-    setReleaseDate(createDefaultReleaseDate());
+    setReleaseDate(createDefaultReleaseDate(defaultReleaseDays));
     setCoverArtUrl('');
     setThumbnailUrl('');
     setDriveFileId('');
@@ -929,7 +938,7 @@ export function NewReleaseWizard({
       setRestoredFromDraft(false);
       setSubmittedRelease(res.release);
       onCreated(res.release);
-      onNotify('success', 'Release submitted for 10-day release review.');
+      onNotify('success', `Release submitted for ${planConfig.releaseDays}-day release review.`);
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Could not submit release.');
     } finally {
@@ -989,7 +998,9 @@ export function NewReleaseWizard({
             </span>
           )}
           {!draftSavedAt && (
-            <span className="text-[11px] sm:text-xs">Free Plan · ₹0 / Forever · 10-day release · 70% royalties</span>
+            <span className="text-[11px] sm:text-xs">
+              {planConfig.badgeLabel} · {planConfig.releaseTimeText} · {planConfig.royaltyText}
+            </span>
           )}
           {(hasDraftContent || activeDraftId !== null) && (
             <button
@@ -1524,6 +1535,9 @@ export function NewReleaseWizard({
                   onChange={(e) => setReleaseDate(e.target.value)}
                   className="mt-1.5 w-full yume-input rounded-xl px-4 py-2.5 text-sm font-tabular"
                 />
+                <span className="mt-1 block text-[11px] text-[#a198ac]">
+                  {planConfig.label}: {planConfig.releaseTimeText} (earliest recommended: {recommendedMinReleaseDate})
+                </span>
               </label>
               <label className="block">
                 <span className="text-xs font-medium text-[#a198ac]">UPC (Optional)</span>

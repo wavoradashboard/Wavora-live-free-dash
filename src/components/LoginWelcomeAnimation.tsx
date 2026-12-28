@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowRight, CheckCircle2, Disc3, Sparkles } from 'lucide-react';
+import { getPlanConfig } from '../lib/format';
 import type { UserProfile } from '../types';
 import { WavoraDrawnLogo } from './BrandMark';
 
@@ -49,7 +50,7 @@ export function LoginWelcomeAnimation({
   const roleLabel =
     user.role === 'admin'
       ? 'Administrator Suite'
-      : 'Artist Distribution Studio · Free Plan';
+      : `Artist Distribution Studio · ${getPlanConfig(user.plan).label}`;
 
   return (
     <motion.div

@@ -99,9 +99,50 @@ export async function pingSupabase(): Promise<{
 
 const SPOTIFY_MAPPING_CARRIER_CATEGORY = '__SPOTIFY_MAPPING__';
 export const COVER_THUMB_CARRIER_CATEGORY = '__COVER_THUMB__';
+const USER_PLAN_CARRIER_CATEGORY = '__USER_PLAN__';
 
 export function getCoverThumbCarrierId(releaseId: string): string {
   return `cthumb_${releaseId}`;
+}
+
+export function getUserPlanCarrierId(userId: string): string {
+  return `uplan_${userId}`;
+}
+
+interface UserPlanCarrierPayload {
+  userId: string;
+  plan: 'Free' | 'Pro';
+}
+
+function toSupabaseUserPlanCarrierTicketRow(u: StoredUser) {
+  const payload: UserPlanCarrierPayload = {
+    userId: u.id,
+    plan: u.plan === 'Pro' ? 'Pro' : 'Free',
+  };
+  return {
+    id: getUserPlanCarrierId(u.id),
+    user_id: u.id,
+    artist_name: u.stageName || u.name || 'Artist',
+    artist_email: u.email || '',
+    subject: `Plan Tier: ${payload.plan}`,
+    category: USER_PLAN_CARRIER_CATEGORY,
+    message: JSON.stringify(payload),
+    status: 'Resolved',
+    admin_reply: '',
+    created_at: u.createdAt || new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+function isPlanCheckConstraintError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    code === '23514' ||
+    msg.includes('wavora_users_plan_check') ||
+    (msg.includes('check constraint') && msg.includes('plan'))
+  );
 }
 
 interface CoverThumbCarrierPayload {
@@ -212,7 +253,7 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     name: String(r.name),
     stageName: String(r.stage_name),
     role: r.role === 'admin' ? 'admin' : 'artist',
-    plan: 'Free',
+    plan: r.plan === 'Pro' ? 'Pro' : 'Free',
     status: (r.status as StoredUser['status']) || 'pending',
     planStartDate: String(r.plan_start_date),
     planEndDate: String(r.plan_end_date),
@@ -311,6 +352,7 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
 
   const carrierMappings: SpotifyMappingRequest[] = [];
   const carrierThumbs = new Map<string, CoverThumbCarrierPayload>();
+  const carrierPlans = new Map<string, 'Free' | 'Pro'>();
   const tickets: SupportTicket[] = [];
   for (const r of ticketsRes.data || []) {
     const category = String((r as Record<string, unknown>).category || '');
@@ -336,6 +378,17 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
         // Ignore malformed carrier row
       }
     }
+    if (category === USER_PLAN_CARRIER_CATEGORY) {
+      try {
+        const parsed = JSON.parse(String((r as Record<string, unknown>).message || '{}')) as UserPlanCarrierPayload;
+        if (parsed && parsed.userId && (parsed.plan === 'Pro' || parsed.plan === 'Free')) {
+          carrierPlans.set(parsed.userId, parsed.plan);
+          continue;
+        }
+      } catch {
+        // Ignore malformed carrier row
+      }
+    }
     tickets.push({
       id: String((r as Record<string, unknown>).id),
       userId: String((r as Record<string, unknown>).user_id),
@@ -349,6 +402,13 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
       createdAt: String((r as Record<string, unknown>).created_at),
       updatedAt: String((r as Record<string, unknown>).updated_at),
     });
+  }
+
+  for (const u of users) {
+    const carrierPlan = carrierPlans.get(u.id);
+    if (carrierPlan) {
+      u.plan = carrierPlan;
+    }
   }
 
   for (const rel of releases) {
@@ -449,7 +509,7 @@ export function toSupabaseUserRow(u: StoredUser) {
     name: u.name,
     stage_name: u.stageName,
     role: u.role,
-    plan: 'Free' as const,
+    plan: (u.plan === 'Pro' ? 'Pro' : 'Free') as 'Free' | 'Pro',
     status: u.status,
     plan_start_date: u.planStartDate,
     plan_end_date: u.planEndDate,
@@ -461,13 +521,35 @@ export function toSupabaseUserRow(u: StoredUser) {
   };
 }
 
+async function upsertUsersWithPlanFallback(sb: SupabaseClient, users: StoredUser[]): Promise<void> {
+  if (users.length === 0) return;
+  const rows = users.map(toSupabaseUserRow);
+  const { error } = await sb.from('wavora_users').upsert(rows, { onConflict: 'id' });
+  if (!error) {
+    const planCarriers = users.map(toSupabaseUserPlanCarrierTicketRow);
+    await sb.from('wavora_tickets').upsert(planCarriers, { onConflict: 'id' }).then(() => {});
+    return;
+  }
+  if (isPlanCheckConstraintError(error)) {
+    const freeRows = rows.map((row) => ({ ...row, plan: 'Free' as const }));
+    const fallback = await sb.from('wavora_users').upsert(freeRows, { onConflict: 'id' });
+    if (fallback.error) {
+      throw new Error(`Supabase upsert wavora_users error: ${fallback.error.message}`);
+    }
+    const planCarriers = users.map(toSupabaseUserPlanCarrierTicketRow);
+    const carrierRes = await sb.from('wavora_tickets').upsert(planCarriers, { onConflict: 'id' });
+    if (carrierRes.error) {
+      throw new Error(`Supabase plan carrier upsert error: ${carrierRes.error.message}`);
+    }
+    return;
+  }
+  throw new Error(`Supabase upsert wavora_users error: ${error.message}`);
+}
+
 export async function upsertUserToSupabase(u: StoredUser): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
-  const { error } = await sb.from('wavora_users').upsert(toSupabaseUserRow(u));
-  if (error) {
-    throw new Error(`Supabase user save error: ${error.message}`);
-  }
+  await upsertUsersWithPlanFallback(sb, [u]);
 }
 
 export type DbCollectionKey =
@@ -686,7 +768,7 @@ export async function pushDatabaseToSupabase(
 
   const tasks: Promise<void>[] = [];
   if (want('users')) {
-    tasks.push(upsertTableRows(sb, 'wavora_users', db.users.map(toSupabaseUserRow)));
+    tasks.push(upsertUsersWithPlanFallback(sb, db.users));
   }
   if (want('labels')) {
     tasks.push(upsertTableRows(sb, 'wavora_labels', db.labels.map(toSupabaseLabelRow)));

@@ -7,7 +7,7 @@ create table if not exists public.wavora_users (
   name text not null,
   stage_name text not null,
   role text not null check (role in ('artist', 'admin')),
-  plan text not null default 'Free' check (plan = 'Free'),
+  plan text not null default 'Free' check (plan in ('Free', 'Pro')),
   status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
   plan_start_date text not null,
   plan_end_date text not null,
@@ -183,3 +183,5 @@ on conflict (id) do nothing;
 -- Safe migration for existing databases (optional; backend also auto-falls back if omitted)
 alter table public.wavora_releases add column if not exists thumbnail_url text not null default '';
 alter table public.wavora_releases add column if not exists drive_file_id text not null default '';
+alter table public.wavora_users drop constraint if exists wavora_users_plan_check;
+alter table public.wavora_users add constraint wavora_users_plan_check check (plan in ('Free', 'Pro'));

@@ -34,12 +34,13 @@ import {
   initGoogleDriveAuth,
   uploadThumbnailToGoogleDrive,
 } from '../lib/googleDrive';
-import { formatCurrency, formatDate, formatMonth, severityClasses } from '../lib/format';
+import { formatCurrency, formatDate, formatMonth, getPlanConfig, severityClasses } from '../lib/format';
 import type {
   AdminTabId,
   BroadcastSeverity,
   CurrencyCode,
   DashboardSnapshot,
+  PlanTier,
   ReleaseRecord,
   UserProfile,
 } from '../types';
@@ -98,11 +99,13 @@ export function AdminSuiteView({
     stageName: '',
     email: '',
     password: '',
+    plan: 'Free' as PlanTier,
     planStartDate: new Date().toISOString().slice(0, 10),
     planEndDate: new Date(Date.now() + 365 * 86400_000).toISOString().slice(0, 10),
   });
   const [editingMember, setEditingMember] = useState<UserProfile | null>(null);
   const [memberEditDraft, setMemberEditDraft] = useState({
+    plan: 'Free' as PlanTier,
     planStartDate: '',
     planEndDate: '',
     newPassword: '',
@@ -651,6 +654,7 @@ export function AdminSuiteView({
   async function handleProvisionUser(e: FormEvent) {
     e.preventDefault();
     try {
+      const selectedPlan = newUserForm.plan;
       await apiRequest('/api/admin/users', {
         method: 'POST',
         body: JSON.stringify({ ...newUserForm, status: 'approved' }),
@@ -660,10 +664,11 @@ export function AdminSuiteView({
         stageName: '',
         email: '',
         password: '',
+        plan: 'Free',
         planStartDate: new Date().toISOString().slice(0, 10),
         planEndDate: new Date(Date.now() + 365 * 86400_000).toISOString().slice(0, 10),
       });
-      onNotify('success', 'Free-tier account provisioned and pre-approved.');
+      onNotify('success', `${getPlanConfig(selectedPlan).label} account provisioned and pre-approved.`);
       await onRefresh();
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Could not create account.');
@@ -683,6 +688,24 @@ export function AdminSuiteView({
     }
   }
 
+  async function updateMemberPlan(u: UserProfile, plan: PlanTier) {
+    if ((u.plan || 'Free') === plan) return;
+    try {
+      await apiRequest(`/api/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ plan }),
+      });
+      const cfg = getPlanConfig(plan);
+      onNotify(
+        'success',
+        `${u.stageName} switched to ${cfg.label} (${cfg.releaseDays}-day · ${cfg.royaltyPercent}% royalty).`,
+      );
+      await onRefresh();
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not update plan.');
+    }
+  }
+
   async function saveMemberEdit(e: FormEvent) {
     e.preventDefault();
     if (!editingMember) return;
@@ -690,6 +713,7 @@ export function AdminSuiteView({
       await apiRequest(`/api/admin/users/${editingMember.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
+          plan: memberEditDraft.plan,
           planStartDate: memberEditDraft.planStartDate,
           planEndDate: memberEditDraft.planEndDate,
           status: memberEditDraft.status,
@@ -945,7 +969,10 @@ export function AdminSuiteView({
   };
 
   const selectedArtistForRoyalty = snapshot.users.find((u) => u.id === royaltyUserId);
+  const selectedArtistPlan = getPlanConfig(selectedArtistForRoyalty?.plan);
   const artistReleasesForRoyalty = snapshot.releases.filter((r) => r.userId === royaltyUserId);
+  const proArtistsCount = artistUsers.filter((u) => u.plan === 'Pro').length;
+  const freeArtistsCount = artistUsers.length - proArtistsCount;
 
   return (
     <div className="space-y-5">
@@ -956,7 +983,7 @@ export function AdminSuiteView({
             Administration Suite
           </h1>
           <span className="text-xs text-[#a198ac] font-tabular">
-            {snapshot.releases.length} Releases · {artistUsers.length} Free Artists
+            {snapshot.releases.length} Releases · {proArtistsCount} Pro · {freeArtistsCount} Free Artists
           </span>
         </div>
 
@@ -1378,7 +1405,7 @@ export function AdminSuiteView({
                     type="text"
                     value={memberSearch}
                     onChange={(e) => setMemberSearch(e.target.value)}
-                    placeholder="Search Free-tier members by name or email..."
+                    placeholder="Search Free & Pro members by name or email..."
                     className="w-full yume-input rounded-full pl-10 pr-4 py-2.5 text-sm"
                   />
                 </div>
@@ -1393,105 +1420,166 @@ export function AdminSuiteView({
                         u.email.toLowerCase().includes(q)
                       );
                     })
-                    .map((u) => (
-                      <div key={u.id} className="yume-card rounded-[24px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-display text-base font-bold text-[#e4dfe9]">{u.stageName}</p>
-                            <StatusBadge status={u.status} />
-                            <span className="text-[11px] font-semibold text-[#a198ac]">Free</span>
+                    .map((u) => {
+                      const planCfg = getPlanConfig(u.plan);
+                      return (
+                        <div key={u.id} className="yume-card rounded-[24px] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-display text-base font-bold text-[#e4dfe9]">{u.stageName}</p>
+                              <StatusBadge status={u.status} />
+                              <span
+                                className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                  planCfg.tier === 'Pro'
+                                    ? 'bg-[#c4d1ca] text-[#16141d]'
+                                    : 'bg-white/10 text-[#a198ac]'
+                                }`}
+                              >
+                                {planCfg.shortLabel} · {planCfg.releaseDays}d · {planCfg.royaltyPercent}%
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#a198ac] truncate">{u.email}</p>
+                            <p className="text-[11px] text-[#a198ac]/75 font-tabular mt-0.5">
+                              {planCfg.label}: {u.planStartDate} → {u.planEndDate}
+                            </p>
                           </div>
-                          <p className="text-xs text-[#a198ac] truncate">{u.email}</p>
-                          <p className="text-[11px] text-[#a198ac]/75 font-tabular mt-0.5">
-                            Plan: {u.planStartDate} → {u.planEndDate}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {u.status === 'pending' && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => updateMemberStatus(u, 'approved')}
-                                className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] cursor-pointer"
-                              >
-                                Approve
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => updateMemberStatus(u, 'rejected')}
-                                className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#d49a9e]/25 text-[#dfb0b3] cursor-pointer"
-                              >
-                                Reject
-                              </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingMember(u);
-                              setMemberEditDraft({
-                                planStartDate: u.planStartDate,
-                                planEndDate: u.planEndDate,
-                                status: u.status,
-                                newPassword: '',
-                              });
-                            }}
-                            className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
-                          >
-                            Edit
-                          </button>
-                          {u.role !== 'admin' && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => onImpersonate(u)}
-                                className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <LogIn className="w-3.5 h-3.5" />
-                                <span>Access</span>
-                              </button>
-                              {confirmDeleteMemberId === u.id ? (
-                                <div className="inline-flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {u.role !== 'admin' && (
+                              <div className="inline-flex items-center rounded-full bg-[#14121b]/75 border border-white/10 p-0.5">
+                                {(['Free', 'Pro'] as PlanTier[]).map((tier) => (
                                   <button
+                                    key={tier}
                                     type="button"
-                                    disabled={deletingMemberId === u.id}
-                                    onClick={() => void deleteMember(u)}
-                                    className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#d49a9e] text-[#16141d] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                    onClick={() => void updateMemberPlan(u, tier)}
+                                    title={tier === 'Pro' ? 'Pro: 7-day release · 90% royalty' : 'Free: 10-day release · 70% royalty'}
+                                    className={`min-h-[34px] rounded-full px-3 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                                      planCfg.tier === tier
+                                        ? tier === 'Pro'
+                                          ? 'bg-[#c4d1ca] text-[#16141d]'
+                                          : 'bg-white/16 text-[#e4dfe9]'
+                                        : 'text-[#a198ac] hover:text-[#e4dfe9]'
+                                    }`}
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    <span>{deletingMemberId === u.id ? 'Removing…' : 'Confirm'}</span>
+                                    {tier}
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteMemberId(null)}
-                                    className="min-h-[40px] rounded-full px-3 py-2 text-xs font-semibold bg-white/8 text-[#a198ac] cursor-pointer"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              ) : (
+                                ))}
+                              </div>
+                            )}
+                            {u.status === 'pending' && (
+                              <>
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmDeleteMemberId(u.id)}
-                                  title={`Remove ${u.stageName} from database`}
-                                  className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-semibold bg-[#d49a9e]/14 hover:bg-[#d49a9e]/25 border border-[#d49a9e]/25 text-[#dfb0b3] inline-flex items-center gap-1 cursor-pointer"
+                                  onClick={() => updateMemberStatus(u, 'approved')}
+                                  className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] cursor-pointer"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Remove</span>
+                                  Approve
                                 </button>
-                              )}
-                            </>
-                          )}
+                                <button
+                                  type="button"
+                                  onClick={() => updateMemberStatus(u, 'rejected')}
+                                  className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#d49a9e]/25 text-[#dfb0b3] cursor-pointer"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMember(u);
+                                setMemberEditDraft({
+                                  plan: u.plan === 'Pro' ? 'Pro' : 'Free',
+                                  planStartDate: u.planStartDate,
+                                  planEndDate: u.planEndDate,
+                                  status: u.status,
+                                  newPassword: '',
+                                });
+                              }}
+                              className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            {u.role !== 'admin' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => onImpersonate(u)}
+                                  className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#cfa7b8] text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <LogIn className="w-3.5 h-3.5" />
+                                  <span>Access</span>
+                                </button>
+                                {confirmDeleteMemberId === u.id ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={deletingMemberId === u.id}
+                                      onClick={() => void deleteMember(u)}
+                                      className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-bold bg-[#d49a9e] text-[#16141d] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>{deletingMemberId === u.id ? 'Removing…' : 'Confirm'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteMemberId(null)}
+                                      className="min-h-[40px] rounded-full px-3 py-2 text-xs font-semibold bg-white/8 text-[#a198ac] cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteMemberId(u.id)}
+                                    title={`Remove ${u.stageName} from database`}
+                                    className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-semibold bg-[#d49a9e]/14 hover:bg-[#d49a9e]/25 border border-[#d49a9e]/25 text-[#dfb0b3] inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Remove</span>
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                 </div>
               </div>
 
-              {/* Provision new Free-tier account */}
+              {/* Provision new Free or Pro artist account */}
               <form onSubmit={handleProvisionUser} className="xl:col-span-4 yume-panel rounded-[26px] p-4 sm:p-5 space-y-3">
-                <h3 className="font-display text-lg font-bold text-[#e4dfe9]">Provision Free Account</h3>
-                <p className="text-xs text-[#a198ac]">Create a pre-approved Free-tier artist account immediately.</p>
+                <h3 className="font-display text-lg font-bold text-[#e4dfe9]">Provision Artist Account</h3>
+                <p className="text-xs text-[#a198ac]">Create a pre-approved Free or Pro artist account immediately.</p>
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-medium text-[#a198ac]">Select Artist Plan</span>
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#14121b]/75 border border-white/10">
+                    {(['Free', 'Pro'] as PlanTier[]).map((tier) => {
+                      const cfg = getPlanConfig(tier);
+                      const active = newUserForm.plan === tier;
+                      return (
+                        <button
+                          key={tier}
+                          type="button"
+                          onClick={() => setNewUserForm((f) => ({ ...f, plan: tier }))}
+                          className={`rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                            active
+                              ? tier === 'Pro'
+                                ? 'bg-[#c4d1ca] text-[#16141d]'
+                                : 'bg-[#cfa7b8] text-[#16141d]'
+                              : 'text-[#a198ac] hover:text-[#e4dfe9]'
+                          }`}
+                        >
+                          <span className="block text-xs font-bold">{cfg.label}</span>
+                          <span className={`block text-[10px] ${active ? 'text-[#16141d]/80' : 'text-[#a198ac]/75'}`}>
+                            {cfg.releaseDays}d · {cfg.royaltyPercent}% royalty
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <input
                   type="text"
                   required
@@ -2049,12 +2137,20 @@ export function AdminSuiteView({
                     }}
                     className="mt-1.5 w-full yume-input rounded-xl px-4 py-2.5 text-sm"
                   >
-                    {artistUsers.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.stageName} ({u.email})
-                      </option>
-                    ))}
+                    {artistUsers.map((u) => {
+                      const cfg = getPlanConfig(u.plan);
+                      return (
+                        <option key={u.id} value={u.id}>
+                          {u.stageName} ({u.email}) — {cfg.shortLabel} ({cfg.royaltyPercent}%)
+                        </option>
+                      );
+                    })}
                   </select>
+                  {selectedArtistForRoyalty && (
+                    <span className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#c4d1ca]">
+                      {selectedArtistPlan.label} · {selectedArtistPlan.royaltyText} · {selectedArtistPlan.releaseTimeText}
+                    </span>
+                  )}
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <label className="block">
@@ -2132,6 +2228,7 @@ export function AdminSuiteView({
                   </p>
                   <p className="text-xs text-[#a198ac]">
                     For: {selectedArtistForRoyalty?.stageName || 'Select Artist'}
+                    {selectedArtistForRoyalty ? ` · ${selectedArtistPlan.label} (${selectedArtistPlan.royaltyPercent}%)` : ''}
                   </p>
                   <p className="pt-3 font-display text-3xl font-extrabold text-[#c4d1ca] font-tabular">
                     {formatCurrency(Number(royaltyAmount || 0), royaltyCurrency)}
@@ -2203,7 +2300,7 @@ export function AdminSuiteView({
                     onChange={(e) => setBrdTarget(e.target.value)}
                     className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm"
                   >
-                    <option value="ALL">Everyone (All Free Artists)</option>
+                    <option value="ALL">Everyone (All Artists)</option>
                     {artistUsers.map((u) => (
                       <option key={u.id} value={u.id}>{u.stageName} ({u.email})</option>
                     ))}
@@ -2959,11 +3056,39 @@ export function AdminSuiteView({
         open={Boolean(editingMember)}
         onClose={() => setEditingMember(null)}
         title={editingMember ? `Edit ${editingMember.stageName}` : 'Edit Member'}
-        subtitle="Update Free-tier access status, plan dates, or reset password."
+        subtitle="Update artist plan (Free / Pro), access status, plan dates, or reset password."
         maxWidth="max-w-md"
       >
         {editingMember && (
           <form onSubmit={saveMemberEdit} className="space-y-4">
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-[#a198ac]">Artist Plan Tier</span>
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#14121b]/75 border border-white/10">
+                {(['Free', 'Pro'] as PlanTier[]).map((tier) => {
+                  const cfg = getPlanConfig(tier);
+                  const active = memberEditDraft.plan === tier;
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => setMemberEditDraft((d) => ({ ...d, plan: tier }))}
+                      className={`rounded-lg px-3 py-2 text-left transition-colors cursor-pointer ${
+                        active
+                          ? tier === 'Pro'
+                            ? 'bg-[#c4d1ca] text-[#16141d]'
+                            : 'bg-[#cfa7b8] text-[#16141d]'
+                          : 'text-[#a198ac] hover:text-[#e4dfe9]'
+                      }`}
+                    >
+                      <span className="block text-xs font-bold">{cfg.label}</span>
+                      <span className={`block text-[10px] ${active ? 'text-[#16141d]/80' : 'text-[#a198ac]/75'}`}>
+                        {cfg.releaseDays}-day · {cfg.royaltyPercent}% royalty
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <label className="block">
               <span className="text-xs font-medium text-[#a198ac]">Approval Status</span>
               <select

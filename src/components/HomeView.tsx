@@ -1,5 +1,12 @@
 import { ArrowRight, Bell, Disc3, ExternalLink, ShieldCheck, Timer, TrendingUp, UploadCloud } from 'lucide-react';
-import { OFFICIAL_SMARTLINK_URL, formatCurrency, formatDate, formatMonth, severityClasses } from '../lib/format';
+import {
+  OFFICIAL_SMARTLINK_URL,
+  formatCurrency,
+  formatDate,
+  formatMonth,
+  getPlanConfig,
+  severityClasses,
+} from '../lib/format';
 import type {
   ArtistViewId,
   BroadcastMessage,
@@ -40,6 +47,7 @@ export function HomeView({
   const latestStatement = statements[0] ?? null;
   const recentReleases = releases.slice(0, 5);
   const activeAnnouncements = broadcasts.slice(0, 3);
+  const planConfig = getPlanConfig(user.plan);
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -48,13 +56,19 @@ export function HomeView({
         <div className="xl:col-span-7 yume-panel rounded-[24px] sm:rounded-[32px] p-5 sm:p-8 flex flex-col justify-between gap-5 sm:gap-6">
           <div className="space-y-3 sm:space-y-4">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="inline-flex items-center rounded-full bg-[#cfa7b8] text-[#16141d] px-3 py-1 font-bold">
-                Free Plan · ₹0 / Forever
+              <span
+                className={`inline-flex items-center rounded-full px-3 py-1 font-bold ${
+                  planConfig.tier === 'Pro'
+                    ? 'bg-[#c4d1ca] text-[#16141d]'
+                    : 'bg-[#cfa7b8] text-[#16141d]'
+                }`}
+              >
+                {planConfig.badgeLabel}
               </span>
               <span className="text-[#a198ac]">·</span>
-              <span className="text-[#c4d1ca] font-medium">10-day release time</span>
+              <span className="text-[#c4d1ca] font-medium">{planConfig.releaseTimeText}</span>
               <span className="text-[#a198ac]">·</span>
-              <span className="text-[#e4dfe9] font-medium">70% royalties to artist</span>
+              <span className="text-[#e4dfe9] font-medium">{planConfig.royaltyText}</span>
               {user.status === 'pending' && (
                 <>
                   <span className="text-[#a198ac]">·</span>
@@ -218,10 +232,10 @@ export function HomeView({
             <Timer className="w-4 h-4 text-[#cfa7b8] shrink-0" />
           </div>
           <p className="mt-2.5 sm:mt-3 font-display text-xl sm:text-2xl font-extrabold text-[#e4dfe9] truncate">
-            Free Plan
+            {planConfig.label}
           </p>
           <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-[#a198ac] font-tabular truncate">
-            10-day · {totalTracks} track{totalTracks === 1 ? '' : 's'}
+            {planConfig.releaseDays}-day · {totalTracks} track{totalTracks === 1 ? '' : 's'}
           </p>
         </button>
       </section>

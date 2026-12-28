@@ -1895,7 +1895,7 @@ app.patch(
     if (parsed.data.payoutDetails) {
       db.users[idx].payoutDetails = parsed.data.payoutDetails;
     }
-    db.users[idx].plan = 'Free';
+    db.users[idx].plan = db.users[idx].plan === 'Pro' ? 'Pro' : 'Free';
     await commitDb(db, ['users']);
     res.json({ user: sanitizeUser(db.users[idx]) });
   }),
@@ -2128,7 +2128,7 @@ app.post(
   };
   db.releases.unshift(record);
     await commitDb(db, ['releases']);
-    await notifyReleaseSubmitted(record, actor.stageName || actor.name);
+    await notifyReleaseSubmitted(record, actor.stageName || actor.name, actor.plan);
     res.status(201).json({ release: record });
   }),
 );
@@ -2805,12 +2805,13 @@ app.delete(
   }),
 );
 
-// Admin: Create pre-approved Free-tier account
+// Admin: Create pre-approved Free or Pro artist account
 const adminCreateUserSchema = z.object({
   name: z.string().trim().min(2).max(120),
   stageName: z.string().trim().min(2).max(120),
   email: z.string().email(),
   password: z.string().min(6).max(128),
+  plan: z.enum(['Free', 'Pro']).default('Free'),
   planStartDate: z.string().trim().min(4).max(30),
   planEndDate: z.string().trim().min(4).max(30),
   status: z.enum(['pending', 'approved', 'rejected']).default('approved'),
@@ -2837,7 +2838,7 @@ app.post(
       name: parsed.data.name,
       stageName: parsed.data.stageName,
       role: 'artist',
-      plan: 'Free',
+      plan: parsed.data.plan,
       status: parsed.data.status,
       planStartDate: parsed.data.planStartDate,
       planEndDate: parsed.data.planEndDate,
@@ -2864,6 +2865,7 @@ app.post(
           name: newUser.name,
           stageName: newUser.stageName,
           email: newUser.email,
+          plan: newUser.plan,
         },
         newUser.status,
         { preApproved: newUser.status === 'approved' },
@@ -2874,10 +2876,11 @@ app.post(
   }),
 );
 
-// Admin: Update member access / dates / C&P lines / password reset
+// Admin: Update member access / plan tier / dates / C&P lines / password reset
 const adminUpdateUserSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   stageName: z.string().trim().min(1).max(120).optional(),
+  plan: z.enum(['Free', 'Pro']).optional(),
   status: z.enum(['pending', 'approved', 'rejected']).optional(),
   planStartDate: z.string().trim().max(30).optional(),
   planEndDate: z.string().trim().max(30).optional(),
@@ -2905,13 +2908,14 @@ app.patch(
     const previousStatus = u.status;
     if (parsed.data.name !== undefined) u.name = parsed.data.name;
     if (parsed.data.stageName !== undefined) u.stageName = parsed.data.stageName;
+    if (parsed.data.plan !== undefined) u.plan = parsed.data.plan;
     if (parsed.data.status !== undefined) u.status = parsed.data.status;
     if (parsed.data.planStartDate !== undefined) u.planStartDate = parsed.data.planStartDate;
     if (parsed.data.planEndDate !== undefined) u.planEndDate = parsed.data.planEndDate;
     if (parsed.data.authorizedCLines !== undefined) u.authorizedCLines = parsed.data.authorizedCLines;
     if (parsed.data.authorizedPLines !== undefined) u.authorizedPLines = parsed.data.authorizedPLines;
     if (parsed.data.newPassword) u.passwordHash = hashPassword(parsed.data.newPassword);
-    u.plan = 'Free';
+    u.plan = u.plan === 'Pro' ? 'Pro' : 'Free';
     await commitDb(db, ['users']);
 
     if (
@@ -2920,7 +2924,7 @@ app.patch(
       (parsed.data.status === 'approved' || parsed.data.status === 'rejected')
     ) {
       await notifyUserAccountStatusChanged(
-        { id: u.id, name: u.name, stageName: u.stageName, email: u.email },
+        { id: u.id, name: u.name, stageName: u.stageName, email: u.email, plan: u.plan },
         parsed.data.status,
       );
     }
