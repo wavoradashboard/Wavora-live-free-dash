@@ -312,45 +312,100 @@ export function AuthScreen({
             Drop it like a secret everyone hears
           </h1>
           <p className="max-w-lg text-base sm:text-lg text-[#a198ac] leading-relaxed">
-            Deliver your singles, EPs, and albums on the Free plan, track royalty statements in INR and USD, and manage your catalogue from one calm studio.
+            Deliver your singles, EPs, and albums on Free or Pro plans, track royalty statements in INR and USD, and manage your catalogue from one calm studio.
           </p>
 
-          {/* Calm Free Plan overview card matching attached Wavora Live program card */}
-          <div className="yume-card rounded-[28px] p-5 sm:p-6 max-w-md space-y-5">
-            <div className="aspect-[16/7] w-full rounded-2xl bg-[#13111a]/80 border border-white/8 flex items-center justify-center overflow-hidden px-4">
-              <WavoraDrawnLogo className="w-full h-full max-w-[320px]" />
+          {/* Distribution plans overview card (Free & Pro side-by-side) */}
+          <div className="yume-card rounded-[28px] p-4 sm:p-5 max-w-xl space-y-4">
+            <div className="h-20 sm:h-24 w-full rounded-2xl bg-[#13111a]/80 border border-white/8 flex items-center justify-center overflow-hidden px-4">
+              <WavoraDrawnLogo className="w-full h-full max-w-[260px]" />
             </div>
 
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold tracking-[0.14em] uppercase text-[#c4d1ca]">
-                  Selective Free Program
-                </span>
-                <span className="text-xs font-mono font-semibold text-[#cfa7b8]">wavora.live</span>
-              </div>
-
-              <div className="flex items-baseline gap-2">
-                <span className="font-display text-3xl font-extrabold text-[#c4d1ca] font-tabular">₹0</span>
-                <span className="text-xs font-semibold tracking-wider text-[#a198ac]">/ FOREVER</span>
-              </div>
-
-              <ul className="space-y-2 text-xs sm:text-sm text-[#e4dfe9]/90">
-                {[
-                  '70% royalties to artist',
-                  '10-day release time',
-                  'No hidden setup fees',
-                  'Spotify, Apple Music, YouTube & Amazon Music',
-                  'Workspace Dashboard',
-                ].map((item) => (
-                  <li key={item} className="flex items-start gap-2.5">
-                    <span className="mt-0.5 w-4 h-4 rounded-md bg-[#c4d1ca]/15 border border-[#c4d1ca]/30 flex items-center justify-center shrink-0">
-                      <Check className="w-2.5 h-2.5 text-[#c4d1ca]" />
-                    </span>
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+              <span className="text-[11px] font-semibold tracking-[0.14em] uppercase text-[#a198ac]">
+                Distribution Plans
+              </span>
+              <span className="text-xs font-mono font-semibold text-[#cfa7b8]">wavora.live</span>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {/* Free Plan */}
+              <div className="rounded-2xl bg-[#13111a]/70 border border-white/10 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold tracking-[0.12em] uppercase text-[#c4d1ca]">
+                    Free Plan
+                  </span>
+                </div>
+
+                <div className="flex items-baseline gap-1.5">
+                  <span className="font-display text-2xl sm:text-3xl font-extrabold text-[#c4d1ca] font-tabular">
+                    ₹0
+                  </span>
+                  <span className="text-[11px] font-semibold tracking-wider text-[#a198ac]">
+                    / FOREVER
+                  </span>
+                </div>
+
+                <ul className="space-y-2 text-xs text-[#e4dfe9]/90">
+                  {[
+                    '70% royalties to artist',
+                    '10-day release time',
+                    'No hidden setup fees',
+                    'Spotify, Apple, YouTube & Amazon',
+                    'Workspace Dashboard',
+                  ].map((item) => (
+                    <li key={item} className="flex items-start gap-2">
+                      <span className="mt-0.5 w-4 h-4 rounded-md bg-[#c4d1ca]/15 border border-[#c4d1ca]/30 flex items-center justify-center shrink-0">
+                        <Check className="w-2.5 h-2.5 text-[#c4d1ca]" />
+                      </span>
+                      <span className="leading-snug">{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Pro Plan */}
+              <div className="rounded-2xl bg-[#cfa7b8]/[0.08] border border-[#cfa7b8]/35 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold tracking-[0.12em] uppercase text-[#cfa7b8]">
+                    Pro Plan
+                  </span>
+                  <span className="text-[10px] font-semibold tracking-[0.08em] uppercase text-[#e4dfe9]/85 bg-[#cfa7b8]/20 border border-[#cfa7b8]/35 rounded-md px-1.5 py-0.5">
+                    Priority
+                  </span>
+                </div>
+
+                <div className="flex items-baseline gap-1.5">
+                  <span className="font-display text-2xl sm:text-3xl font-extrabold text-[#cfa7b8] font-tabular">
+                    90%
+                  </span>
+                  <span className="text-[11px] font-semibold tracking-wider text-[#a198ac]">
+                    / ROYALTY
+                  </span>
+                </div>
+
+                <ul className="space-y-2 text-xs text-[#e4dfe9]/95">
+                  {[
+                    '90% royalties to artist',
+                    '7-day release time',
+                    'Priority review & delivery',
+                    'Spotify, Apple, YouTube & Amazon',
+                    'Workspace Dashboard',
+                  ].map((item) => (
+                    <li key={item} className="flex items-start gap-2">
+                      <span className="mt-0.5 w-4 h-4 rounded-md bg-[#cfa7b8]/20 border border-[#cfa7b8]/40 flex items-center justify-center shrink-0">
+                        <Check className="w-2.5 h-2.5 text-[#cfa7b8]" />
+                      </span>
+                      <span className="leading-snug">{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-[#a198ac]/85 px-0.5">
+              New signups start on Free. Pro Plan is assigned by admin on approved artist accounts.
+            </p>
           </div>
         </motion.div>
 
@@ -604,7 +659,7 @@ export function AuthScreen({
 
       {/* Palette footer nod */}
       <footer className="w-full max-w-[1360px] mx-auto text-center sm:text-left flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#a198ac]/75 py-2">
-        <span>WAVORA LIVE · Free Plan (₹0 / Forever) · 70% Royalties</span>
+        <span>WAVORA LIVE · Free (70% · 10d) & Pro (90% · 7d)</span>
         <div className="flex items-center gap-3">
           <a
             href="/app"
@@ -619,7 +674,7 @@ export function AuthScreen({
             Download App (/app)
           </a>
           <span>·</span>
-          <span>10-Day Release Time · wavora.live</span>
+          <span>wavora.live</span>
         </div>
       </footer>
       <OfflineIndicator />
