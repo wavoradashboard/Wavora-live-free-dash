@@ -348,7 +348,7 @@
       "name": "llll",
       "stageName": "llll",
       "role": "artist",
-      "plan": "Free",
+      "plan": "Pro",
       "status": "approved",
       "planStartDate": "2026-06-12",
       "planEndDate": "2027-06-12",
@@ -363,7 +363,7 @@
         "accountHolderName": "llll"
       },
       "emailVerified": true,
-      "passwordHash": "scrypt:e746426d16d17e83007d0a2dd4bcca42:050df83cf0dfa98007d3739a42b4f87f73b9bc70b40a402d75706df2731d0c1b48c025ec45903f2939430cfb158d8ab3ec96944c5f1439776fea9d5e3c07fda1",
+      "passwordHash": "50297a092b18460b757f22cf5c525d94:2bae69164cbc613b32b832f7a8dc4ca82dc53bc831383415071cc5b1cdd86742c9940f45bf2b1de6ddcf220c37aeb72d1cc7c3d6df851344d771bd3af0dba09d",
       "createdAt": "2026-06-12T09:33:18.049+00:00"
     },
     {
@@ -426,30 +426,6 @@
     }
   ],
   "labels": [
-    {
-      "id": "lbl_global_wavora_live",
-      "userId": null,
-      "name": "Wavora Live",
-      "ownerName": "Wavora Live",
-      "isGlobal": true,
-      "createdAt": "2026-12-27T17:55:37.831+00:00"
-    },
-    {
-      "id": "lbl_global_wavora",
-      "userId": null,
-      "name": "Wavora Records",
-      "ownerName": "Wavora Records",
-      "isGlobal": true,
-      "createdAt": "2026-12-27T17:55:37.831+00:00"
-    },
-    {
-      "id": "lbl_global_indie",
-      "userId": null,
-      "name": "Wavora Indie Collective",
-      "ownerName": "Wavora Indie Collective",
-      "isGlobal": true,
-      "createdAt": "2026-12-27T17:55:37.831+00:00"
-    },
     {
       "id": "4b4dc3ef-b6eb-4deb-86d7-4ea357f8cf1b",
       "userId": "3e51528b-af37-4538-9ae0-d1898e22ec70",
@@ -1019,7 +995,7 @@
       "cLine": "© Wavora Live",
       "pLine": "℗ Wavora Live",
       "releaseDate": "2026-12-15",
-      "coverArtUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/cover/cover_1796715876010.jpeg",
+      "coverArtUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/cover/cover_1796715876010.jpeg",
       "pitchingNote": "",
       "tracks": [
         {
@@ -1067,7 +1043,7 @@
       "cLine": "© Wavora Live",
       "pLine": "℗ Wavora Live",
       "releaseDate": "2027-01-05",
-      "coverArtUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg",
+      "coverArtUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg",
       "pitchingNote": "lots of kisses",
       "tracks": [
         {
@@ -1115,7 +1091,7 @@
       "cLine": "© Narak Dwar",
       "pLine": "℗ Narak Dwar",
       "releaseDate": "2026-11-25",
-      "coverArtUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg",
+      "coverArtUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg",
       "pitchingNote": "",
       "tracks": [
         {
@@ -1348,28 +1324,28 @@
     {
       "id": "fil_cov_2e59817e-2b0",
       "originalName": "cover_1796715876010.jpeg",
-      "safeFilename": "cover_1796715876010.jpeg",
+      "safeFilename": "WELCOME_ME_cover.jpeg",
       "mimeType": "image/jpeg",
       "diskName": "3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/cover/cover_1796715876010.jpeg",
-      "size": 0,
+      "size": 1322506,
       "uploadedBy": "3928eb8f-ad33-4912-8936-13f969b26079",
       "createdAt": "2026-12-08T07:55:36.314+00:00",
       "provider": "supabase",
       "kind": "cover",
-      "publicUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/cover/cover_1796715876010.jpeg"
+      "publicUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/cover/cover_1796715876010.jpeg"
     },
     {
       "id": "fil_cov_357c15be-8be",
       "originalName": "cover_1795107882039.jpg",
-      "safeFilename": "cover_1795107882039.jpg",
+      "safeFilename": "take_you_high_cover.jpg",
       "mimeType": "image/jpeg",
       "diskName": "0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg",
-      "size": 0,
+      "size": 1210072,
       "uploadedBy": "0934138d-4ee5-48d3-beea-836fdf2b3147",
       "createdAt": "2026-11-16T17:19:25.823+00:00",
       "provider": "supabase",
       "kind": "cover",
-      "publicUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg"
+      "publicUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg"
     },
     {
       "id": "fil_aud_357c15be_1",
@@ -1387,15 +1363,15 @@
     {
       "id": "fil_cov_97d6b47f-63f",
       "originalName": "cover_1794293601058.jpg",
-      "safeFilename": "cover_1794293601058.jpg",
+      "safeFilename": "Gaadi_Chale_cover.jpg",
       "mimeType": "image/jpeg",
       "diskName": "c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg",
-      "size": 0,
+      "size": 1252411,
       "uploadedBy": "c655100a-a530-402e-98e2-963cd02f216e",
       "createdAt": "2026-11-10T06:58:23.333+00:00",
       "provider": "supabase",
       "kind": "cover",
-      "publicUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg"
+      "publicUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg"
     },
     {
       "id": "fil_aud_97d6b47f_1",

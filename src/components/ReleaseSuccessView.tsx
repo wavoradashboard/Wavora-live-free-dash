@@ -107,7 +107,7 @@ function buildTextManifest(release: ReleaseRecord, user: UserProfile): string {
   release.tracks.forEach((t, idx) => {
     lines.push(
       `${idx + 1}. ${t.trackName} — ${formatTrackArtists(t, release)}`,
-      `   ISRC: ${t.isrc || 'Pending Admin ISRC'} | Explicit: ${t.explicit ? 'Yes' : 'No'} | Content ID: ${t.contentId ? 'Yes' : 'No'}`,
+      `   ISRC: ${t.isrc || 'Pending Admin ISRC'} | CRBT Cut: ${t.crbtCut || '—'} | Explicit: ${t.explicit ? 'Yes' : 'No'} | Content ID: ${t.contentId ? 'Yes' : 'No'}`,
       `   Credits: ${[t.producer && `Prod: ${t.producer}`, t.lyricist && `Lyrics: ${t.lyricist}`, t.composer && `Comp: ${t.composer}`].filter(Boolean).join(', ') || '—'}`,
     );
   });
@@ -150,6 +150,7 @@ export function ReleaseSuccessView({
         lyricist: '',
         composer: '',
         isrc: '',
+        crbtCut: '',
         explicit: false,
         contentId: release.contentId,
         lyrics: '',
@@ -372,6 +373,7 @@ export function ReleaseSuccessView({
   const planConfig = getPlanConfig(user.plan);
   const hasAssignedCodes = Boolean(release.upc || tracks.some((t) => Boolean(t.isrc)));
   const isLive = release.status === 'Live';
+  const isProcessing = release.status === 'Processing';
   const isApprovedOrLive = release.status === 'Approved' || release.status === 'Live';
 
   const milestones = [
@@ -400,7 +402,7 @@ export function ReleaseSuccessView({
       step: '04',
       title: 'DSP Store Delivery Queue',
       detail: isLive ? 'Live across partner stores' : `${planConfig.releaseDays}-day release window active`,
-      state: isLive ? 'Live' : isApprovedOrLive ? 'Approved' : 'Queued',
+      state: isLive ? 'Live' : isApprovedOrLive ? 'Approved' : isProcessing ? 'Processing' : 'Queued',
       done: isLive,
     },
   ];
@@ -1029,6 +1031,7 @@ export function ReleaseSuccessView({
                 <th className="py-1.5 pr-2">Title</th>
                 <th className="py-1.5 pr-2">Artist(s)</th>
                 <th className="py-1.5 pr-2">ISRC</th>
+                <th className="py-1.5 pr-2">CRBT Cut</th>
                 <th className="py-1.5 pr-2">Credits</th>
                 <th className="py-1.5 text-right">Explicit</th>
               </tr>
@@ -1040,6 +1043,7 @@ export function ReleaseSuccessView({
                   <td className="py-1.5 pr-2 font-semibold">{t.trackName}</td>
                   <td className="py-1.5 pr-2">{formatTrackArtists(t, release)}</td>
                   <td className="py-1.5 pr-2 font-mono">{t.isrc || 'Pending Admin ISRC'}</td>
+                  <td className="py-1.5 pr-2 font-mono">{t.crbtCut || '—'}</td>
                   <td className="py-1.5 pr-2">
                     {[t.producer && `Prod. ${t.producer}`, t.lyricist && `Lyrics ${t.lyricist}`, t.composer && `Comp. ${t.composer}`]
                       .filter(Boolean)

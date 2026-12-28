@@ -46,7 +46,7 @@ import type {
 } from '../types';
 import { CoverArt, Modal, StatusBadge } from './ui';
 
-type ReleaseQueueFilter = 'active' | 'stage1' | 'stage2' | 'live' | 'rejected';
+type ReleaseQueueFilter = 'active' | 'stage1' | 'processing' | 'stage2' | 'live' | 'rejected';
 
 export function AdminSuiteView({
   snapshot,
@@ -174,12 +174,16 @@ export function AdminSuiteView({
   const releaseQueueCounts = useMemo(() => {
     let active = 0;
     let stage1 = 0;
+    let processing = 0;
     let stage2 = 0;
     let live = 0;
     let rejected = 0;
     for (const r of snapshot.releases) {
       if (r.status === 'Submitted') {
         stage1 += 1;
+        active += 1;
+      } else if (r.status === 'Processing') {
+        processing += 1;
         active += 1;
       } else if (r.status === 'Approved') {
         stage2 += 1;
@@ -190,7 +194,7 @@ export function AdminSuiteView({
         rejected += 1;
       }
     }
-    return { active, stage1, stage2, live, rejected };
+    return { active, stage1, processing, stage2, live, rejected };
   }, [snapshot.releases]);
 
   // Filter releases by queue stage
@@ -202,6 +206,8 @@ export function AdminSuiteView({
     switch (queueFilter) {
       case 'stage1':
         return snapshot.releases.filter((r) => r.status === 'Submitted');
+      case 'processing':
+        return sortByRecentUpdate(snapshot.releases.filter((r) => r.status === 'Processing'));
       case 'stage2':
         return snapshot.releases.filter((r) => r.status === 'Approved');
       case 'live':
@@ -209,7 +215,9 @@ export function AdminSuiteView({
       case 'rejected':
         return sortByRecentUpdate(snapshot.releases.filter((r) => r.status === 'Rejected'));
       default:
-        return snapshot.releases.filter((r) => r.status === 'Submitted' || r.status === 'Approved');
+        return snapshot.releases.filter(
+          (r) => r.status === 'Submitted' || r.status === 'Processing' || r.status === 'Approved',
+        );
     }
   }, [snapshot.releases, queueFilter]);
 
@@ -1111,6 +1119,7 @@ export function AdminSuiteView({
                   {([
                     { id: 'active', label: 'Active Queue', count: releaseQueueCounts.active },
                     { id: 'stage1', label: 'Stage 1 Audit', count: releaseQueueCounts.stage1 },
+                    { id: 'processing', label: 'Processing', count: releaseQueueCounts.processing },
                     { id: 'stage2', label: 'Stage 2 Ready', count: releaseQueueCounts.stage2 },
                     { id: 'live', label: 'Live Log', count: releaseQueueCounts.live },
                     { id: 'rejected', label: 'Rejected Log', count: releaseQueueCounts.rejected },
@@ -1119,15 +1128,19 @@ export function AdminSuiteView({
                     const activeClass =
                       pill.id === 'live'
                         ? 'bg-[#c4d1ca] text-[#16141d]'
-                        : pill.id === 'rejected'
-                          ? 'bg-[#dfb0b3] text-[#16141d]'
-                          : 'bg-[#cfa7b8] text-[#16141d]';
+                        : pill.id === 'processing'
+                          ? 'bg-[#edd2a4] text-[#16141d]'
+                          : pill.id === 'rejected'
+                            ? 'bg-[#dfb0b3] text-[#16141d]'
+                            : 'bg-[#cfa7b8] text-[#16141d]';
                     const idleClass =
                       pill.id === 'live'
                         ? 'bg-[#c4d1ca]/10 text-[#c4d1ca] hover:bg-[#c4d1ca]/18 border border-[#c4d1ca]/25'
-                        : pill.id === 'rejected'
-                          ? 'bg-[#dfb0b3]/10 text-[#dfb0b3] hover:bg-[#dfb0b3]/18 border border-[#dfb0b3]/25'
-                          : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]';
+                        : pill.id === 'processing'
+                          ? 'bg-[#e3c38f]/12 text-[#edd2a4] hover:bg-[#e3c38f]/20 border border-[#e3c38f]/28'
+                          : pill.id === 'rejected'
+                            ? 'bg-[#dfb0b3]/10 text-[#dfb0b3] hover:bg-[#dfb0b3]/18 border border-[#dfb0b3]/25'
+                            : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]';
                     return (
                       <button
                         key={pill.id}
@@ -1273,6 +1286,11 @@ export function AdminSuiteView({
                             <div className="min-w-0">
                               <span className="text-[#a198ac] font-tabular mr-2">{i + 1}.</span>
                               <span className="font-semibold text-[#e4dfe9]">{t.trackName}</span>
+                              {t.crbtCut && (
+                                <span className="ml-2 font-mono text-[#cfa7b8]">
+                                  CRBT {t.crbtCut}
+                                </span>
+                              )}
                               <span className="ml-2 font-mono text-[#c4d1ca]">
                                 {t.isrc || <span className="font-sans text-[#a198ac]">No ISRC yet</span>}
                               </span>
@@ -1317,7 +1335,28 @@ export function AdminSuiteView({
                     <div className="xl:col-span-5 rounded-2xl bg-[#14121b]/60 border border-white/10 p-4 space-y-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-bold text-[#e4dfe9]">Reviewer Decision Dock</p>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {rel.driveFileId ? (
+                            <a
+                              href={`https://drive.google.com/file/d/${rel.driveFileId}/view`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="min-h-[42px] sm:min-h-[38px] rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-[#c4d1ca]/15 border border-[#c4d1ca]/30 text-[#c4d1ca] hover:bg-[#c4d1ca]/25 inline-flex items-center gap-1.5"
+                            >
+                              <CloudUpload className="w-3.5 h-3.5" />
+                              <span>Drive Synced</span>
+                            </a>
+                          ) : rel.coverArtUrl && !rel.coverArtUrl.startsWith('/api/art/') ? (
+                            <button
+                              type="button"
+                              disabled={driveBusy}
+                              onClick={() => handleBackupOneRelease(rel)}
+                              className="min-h-[42px] sm:min-h-[38px] rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-[#c4d1ca]/15 hover:bg-[#c4d1ca]/25 border border-[#c4d1ca]/30 text-[#c4d1ca] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <CloudUpload className="w-3.5 h-3.5" />
+                              <span>Sync Drive</span>
+                            </button>
+                          ) : null}
                           {rel.coverArtUrl && (
                             <button
                               type="button"
@@ -1369,20 +1408,35 @@ export function AdminSuiteView({
                               />
                             </div>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-2 gap-2.5">
                               <button
                                 type="button"
-                                onClick={() => decideRelease(rel, 'Live')}
-                                className="min-h-[44px] rounded-full py-2.5 text-xs font-bold bg-[#c4d1ca] text-[#16141d] hover:brightness-105 cursor-pointer"
+                                onClick={() => decideRelease(rel, 'Processing')}
+                                className={`min-h-[42px] rounded-full px-4 py-2 text-xs font-bold whitespace-nowrap inline-flex items-center justify-center transition cursor-pointer bg-[#e3c38f]/20 border text-[#edd2a4] hover:bg-[#e3c38f]/30 ${
+                                  rel.status === 'Processing'
+                                    ? 'border-[#edd2a4] ring-1 ring-[#edd2a4]/40'
+                                    : 'border-[#e3c38f]/40'
+                                }`}
                               >
-                                Ship Live
+                                Processing
                               </button>
                               <button
                                 type="button"
                                 onClick={() => decideRelease(rel, 'Approved')}
-                                className="min-h-[44px] rounded-full py-2.5 text-xs font-bold bg-[#cfa7b8] text-[#16141d] hover:brightness-105 cursor-pointer"
+                                className={`min-h-[42px] rounded-full px-4 py-2 text-xs font-bold whitespace-nowrap inline-flex items-center justify-center transition cursor-pointer bg-[#cfa7b8] text-[#16141d] hover:brightness-105 ${
+                                  rel.status === 'Approved' ? 'ring-2 ring-white/40' : ''
+                                }`}
                               >
-                                Pre-Approve
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => decideRelease(rel, 'Live')}
+                                className={`min-h-[42px] rounded-full px-4 py-2 text-xs font-bold whitespace-nowrap inline-flex items-center justify-center transition cursor-pointer bg-[#c4d1ca] text-[#16141d] hover:brightness-105 ${
+                                  rel.status === 'Live' ? 'ring-2 ring-white/40' : ''
+                                }`}
+                              >
+                                Ship Live
                               </button>
                               <button
                                 type="button"
@@ -1393,7 +1447,11 @@ export function AdminSuiteView({
                                     : 'Enter a rejection reason above first'
                                 }
                                 onClick={() => decideRelease(rel, 'Rejected')}
-                                className="min-h-[44px] rounded-full py-2.5 text-xs font-bold bg-[#d49a9e]/25 border border-[#d49a9e]/45 text-[#dfb0b3] hover:bg-[#d49a9e]/35 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#d49a9e]/25"
+                                className={`min-h-[42px] rounded-full px-4 py-2 text-xs font-bold whitespace-nowrap inline-flex items-center justify-center transition cursor-pointer bg-[#d49a9e]/20 border text-[#dfb0b3] hover:bg-[#d49a9e]/30 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#d49a9e]/20 ${
+                                  rel.status === 'Rejected'
+                                    ? 'border-[#dfb0b3] ring-1 ring-[#dfb0b3]/40'
+                                    : 'border-[#d49a9e]/40'
+                                }`}
                               >
                                 Reject
                               </button>
@@ -2724,6 +2782,7 @@ export function AdminSuiteView({
               `=== TRACK ${i + 1}: ${t.trackName} ===`,
               `Track Name: ${t.trackName}`,
               `ISRC: ${specsIsrcs[t.id] ?? t.isrc}`,
+              `CRBT Cut: ${t.crbtCut || '—'}`,
               `Main Artist: ${t.mainArtist}`,
               `Featured Artists: ${t.featuredArtists || '—'}`,
               `Other Artists: ${t.otherArtists || '—'}`,
@@ -2973,6 +3032,7 @@ export function AdminSuiteView({
                     { label: 'Genre', value: t.genre },
                     { label: 'Sub-Genre', value: t.subGenre },
                     { label: 'Language', value: t.language },
+                    { label: 'CRBT Cut', value: t.crbtCut || '', mono: true },
                     { label: 'Producer', value: t.producer },
                     { label: 'Lyricist', value: t.lyricist },
                     { label: 'Composer', value: t.composer },

@@ -94,6 +94,8 @@ export function statusBadgeClasses(
     case 'Resolved':
     case 'approved':
       return 'bg-[#a6c4b5]/14 text-[#b7d1c4] border border-[#a6c4b5]/26';
+    case 'Processing':
+      return 'bg-[#e3c38f]/15 text-[#edd2a4] border border-[#e3c38f]/30';
     case 'Submitted':
     case 'Pending':
     case 'pending':

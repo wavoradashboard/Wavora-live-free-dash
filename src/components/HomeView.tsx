@@ -34,7 +34,9 @@ export function HomeView({
   onOpenPoster: (release: ReleaseRecord) => void;
 }) {
   const liveCount = releases.filter((r) => r.status === 'Live').length;
-  const reviewCount = releases.filter((r) => r.status === 'Submitted' || r.status === 'Approved').length;
+  const reviewCount = releases.filter(
+    (r) => r.status === 'Submitted' || r.status === 'Processing' || r.status === 'Approved',
+  ).length;
   const totalTracks = releases.reduce((sum, r) => sum + r.tracks.length, 0);
 
   const inrTotal = statements
@@ -141,7 +143,9 @@ export function HomeView({
                         ? 'w-full'
                         : recentReleases[0]?.status === 'Approved'
                           ? 'w-3/4'
-                          : 'w-2/5'
+                          : recentReleases[0]?.status === 'Processing'
+                            ? 'w-1/2'
+                            : 'w-2/5'
                     }`}
                   />
                 </div>

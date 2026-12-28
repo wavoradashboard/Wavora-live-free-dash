@@ -8,6 +8,7 @@ import { CoverArt, EmptyState, StatusBadge } from './ui';
 const STATUS_FILTERS: Array<'All' | ReleaseStatus> = [
   'All',
   'Submitted',
+  'Processing',
   'Approved',
   'Live',
   'Rejected',
@@ -276,6 +277,7 @@ export function CatalogueView({
                           </div>
                           <p className="font-mono text-[#c4d1ca] font-tabular text-[11px]">
                             ISRC: {t.isrc || <span className="font-sans text-[#a198ac]">Pending Admin ISRC</span>}
+                            {t.crbtCut ? <span className="text-[#cfa7b8]"> · CRBT: {t.crbtCut}</span> : null}
                           </p>
                           <p className="text-[11px] text-[#a198ac]">
                             {[t.producer && `Prod. ${t.producer}`, t.lyricist && `Lyrics ${t.lyricist}`]
@@ -294,6 +296,7 @@ export function CatalogueView({
                             <th className="py-2 pr-3 font-medium">#</th>
                             <th className="py-2 pr-3 font-medium">Track</th>
                             <th className="py-2 pr-3 font-medium">ISRC</th>
+                            <th className="py-2 pr-3 font-medium">CRBT Cut</th>
                             <th className="py-2 pr-3 font-medium">Credits</th>
                             <th className="py-2 font-medium text-right">Explicit</th>
                           </tr>
@@ -310,6 +313,9 @@ export function CatalogueView({
                               </td>
                               <td className="py-2.5 pr-3 font-mono text-[#c4d1ca] font-tabular">
                                 {t.isrc || <span className="font-sans text-[#a198ac]">Pending Admin ISRC</span>}
+                              </td>
+                              <td className="py-2.5 pr-3 font-mono text-[#cfa7b8] font-tabular">
+                                {t.crbtCut || '—'}
                               </td>
                               <td className="py-2.5 pr-3 text-[#a198ac]">
                                 {[t.producer && `Prod. ${t.producer}`, t.lyricist && `Lyrics ${t.lyricist}`]

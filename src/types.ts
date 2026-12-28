@@ -30,7 +30,7 @@ export interface UserProfile {
 }
 
 export type ReleaseType = 'Single' | 'EP' | 'Album';
-export type ReleaseStatus = 'Submitted' | 'Approved' | 'Rejected' | 'Live';
+export type ReleaseStatus = 'Submitted' | 'Processing' | 'Approved' | 'Rejected' | 'Live';
 export type ContentType = 'Original' | 'Non-Exclusive' | 'Licensed' | 'AI Music';
 
 export interface TrackItem {
@@ -46,6 +46,7 @@ export interface TrackItem {
   lyricist: string;
   composer: string;
   isrc: string;
+  crbtCut?: string;
   explicit: boolean;
   contentId: boolean;
   lyrics: string;

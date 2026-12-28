@@ -50,6 +50,23 @@ function hasFullName(value: string): boolean {
   return parts.some((p) => p.replace(/[^a-zA-Z\u00C0-\u024F\u0900-\u0D7F]/g, '').length >= 2);
 }
 
+const CRBT_REGEX = /^\d{2}:[0-5]\d$/;
+
+function isValidCrbtCut(value: string): boolean {
+  return CRBT_REGEX.test(value.trim());
+}
+
+function formatCrbtInput(raw: string, prev: string): string {
+  const cleaned = raw.replace(/[^\d:]/g, '');
+  if (/^\d{4}$/.test(cleaned)) {
+    return `${cleaned.slice(0, 2)}:${cleaned.slice(2, 4)}`;
+  }
+  if (cleaned.length === 2 && prev.length < cleaned.length && !cleaned.includes(':')) {
+    return `${cleaned}:`;
+  }
+  return cleaned.slice(0, 5);
+}
+
 interface ReleaseDraft {
   id: string;
   step: 1 | 2 | 3;
@@ -113,6 +130,7 @@ function createBlankTrack(defaultArtist: string, genre: string, language: string
     lyricist: '',
     composer: '',
     isrc: '',
+    crbtCut: '',
     explicit: false,
     contentId: true,
     lyrics: '',
@@ -345,7 +363,10 @@ export function NewReleaseWizard({
         : '';
     const rawTracks =
       Array.isArray(raw.tracks) && raw.tracks.length > 0
-        ? raw.tracks
+        ? raw.tracks.map((t) => ({
+            ...t,
+            crbtCut: typeof t.crbtCut === 'string' ? t.crbtCut : '',
+          }))
         : [createBlankTrack(uniqueArtistNames[0] || '', 'Pop', 'English')];
     return {
       id: typeof raw.id === 'string' && raw.id.trim() ? raw.id : fallbackId,
@@ -474,7 +495,8 @@ export function NewReleaseWizard({
           t.lyrics.trim() ||
           t.producer.trim() ||
           t.lyricist.trim() ||
-          t.composer.trim(),
+          t.composer.trim() ||
+          (t.crbtCut || '').trim(),
       ),
   );
 
@@ -846,6 +868,13 @@ export function NewReleaseWizard({
         return `${label}: Select both Genre and Sub-Genre.`;
       }
       if (!t.language.trim()) return `${label}: Select a language.`;
+      const crbt = (t.crbtCut || '').trim();
+      if (!crbt) {
+        return `${label}: CRBT Cut timestamp is required in 00:00 format (e.g., 00:45).`;
+      }
+      if (!isValidCrbtCut(crbt)) {
+        return `${label}: Enter CRBT Cut in strict 00:00 (MM:SS) format (e.g., 00:45 or 01:15).`;
+      }
       const hasAudio = Boolean(t.audioUrl.trim());
       const drive = t.driveLink.trim();
       const hasDrive = Boolean(drive);
@@ -1888,6 +1917,32 @@ export function NewReleaseWizard({
                   </select>
                 </label>
                 <label className="block">
+                  <span className="text-xs font-medium text-[#a198ac]">CRBT Cut (00:00 Format) *</span>
+                  <input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    maxLength={5}
+                    value={track.crbtCut || ''}
+                    onChange={(e) =>
+                      updateTrack(idx, {
+                        crbtCut: formatCrbtInput(e.target.value, track.crbtCut || ''),
+                      })
+                    }
+                    placeholder="00:45"
+                    className="mt-1.5 w-full yume-input rounded-xl px-3.5 py-2.5 text-sm font-mono font-tabular"
+                  />
+                  {(track.crbtCut || '').trim().length > 0 && !isValidCrbtCut(track.crbtCut || '') ? (
+                    <span className="mt-1 block text-[11px] text-[#dfb0b3]">
+                      Use exact 00:00 (MM:SS) format, e.g. 00:45 or 01:20.
+                    </span>
+                  ) : (
+                    <span className="mt-1 block text-[11px] text-[#a198ac]">
+                      Compulsory caller tune start time (MM:SS)
+                    </span>
+                  )}
+                </label>
+                <label className="block">
                   <span className="text-xs font-medium text-[#a198ac]">ISRC (Optional)</span>
                   <input
                     type="text"
@@ -2142,6 +2197,9 @@ export function NewReleaseWizard({
                 <div className="flex items-center justify-between sm:justify-end gap-2 pl-5 sm:pl-0">
                   <span className="text-[11px] text-[#a198ac] truncate sm:hidden">
                     {t.audioFileName || (t.driveLink ? 'Drive link attached' : 'No file yet')}
+                  </span>
+                  <span className="text-xs text-[#c4d1ca] font-mono font-tabular shrink-0">
+                    CRBT: {t.crbtCut || '—'}
                   </span>
                   <span className="text-xs text-[#a198ac] font-tabular shrink-0">
                     {t.isrc.trim() ? `ISRC: ${t.isrc.trim().toUpperCase()}` : 'ISRC: Assigned by Admin'}

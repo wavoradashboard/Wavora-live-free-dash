@@ -63,7 +63,7 @@ create table if not exists public.wavora_releases (
   drive_file_id text not null default '',
   pitching_note text not null default '',
   tracks jsonb not null default '[]'::jsonb,
-  status text not null default 'Submitted' check (status in ('Submitted', 'Approved', 'Rejected', 'Live')),
+  status text not null default 'Submitted' check (status in ('Submitted', 'Processing', 'Approved', 'Rejected', 'Live')),
   reviewer_feedback text not null default '',
   submitted_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -188,3 +188,5 @@ alter table public.wavora_files add column if not exists kind text not null defa
 alter table public.wavora_files add column if not exists public_url text not null default '';
 alter table public.wavora_users drop constraint if exists wavora_users_plan_check;
 alter table public.wavora_users add constraint wavora_users_plan_check check (plan in ('Free', 'Pro'));
+alter table public.wavora_releases drop constraint if exists wavora_releases_status_check;
+alter table public.wavora_releases add constraint wavora_releases_status_check check (status in ('Submitted', 'Processing', 'Approved', 'Rejected', 'Live'));

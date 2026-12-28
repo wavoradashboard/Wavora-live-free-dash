@@ -51,7 +51,7 @@ import {
   uploadBufferToSupabaseStorage,
   uploadR2MultipartPart,
 } from './server/cloud.ts';
-import { mergeWavoraMigrationSeed } from './server/migrationSeed.ts';
+import { mergeWavoraMigrationSeed, MIGRATED_COVER_ASSETS } from './server/migrationSeed.ts';
 import {
   isEmailConfigured,
   notifyNewArtistApplication,
@@ -1945,6 +1945,10 @@ const trackSchema = z
       .max(160)
       .refine(hasFullName, 'Composer full name (first and last name) is required.'),
     isrc: z.string().trim().max(32).default(''),
+    crbtCut: z
+      .string()
+      .trim()
+      .regex(/^\d{2}:[0-5]\d$/, 'CRBT Cut timestamp is required in 00:00 (MM:SS) format.'),
     explicit: z.boolean().default(false),
     contentId: z.boolean().default(false),
     lyrics: z.string().max(12000).default(''),
@@ -2098,6 +2102,7 @@ app.post(
       featuredArtists: trackFeatured.value,
       id: makeId('trk'),
       isrc: t.isrc.trim().toUpperCase(),
+      crbtCut: t.crbtCut.trim(),
     });
   }
 
@@ -2260,6 +2265,39 @@ app.get(
       }
       res.setHeader('Content-Type', meta.mimeType || 'image/jpeg');
       res.sendFile(safePath);
+      return;
+    }
+
+    // Handle bundled /assets/... static artwork safely (strictly confined to public/assets)
+    let normalizedPath = rawUrl;
+    try {
+      if (/^https?:\/\//i.test(rawUrl)) {
+        const candidate = new URL(rawUrl);
+        if (candidate.pathname.startsWith('/assets/')) {
+          normalizedPath = candidate.pathname;
+        }
+      }
+    } catch {
+      // ignore URL parse
+    }
+    if (normalizedPath.startsWith('/assets/')) {
+      const assetsBaseDir = path.resolve(process.cwd(), 'public', 'assets');
+      const relativeSubPath = decodeURIComponent(normalizedPath.split('?')[0].split('#')[0]).replace(/^\/assets\/+/, '');
+      const safeAssetPath = path.resolve(assetsBaseDir, relativeSubPath);
+      if (safeAssetPath.startsWith(assetsBaseDir + path.sep) && fs.existsSync(safeAssetPath)) {
+        const ext = path.extname(safeAssetPath).toLowerCase();
+        const mime =
+          ext === '.png'
+            ? 'image/png'
+            : ext === '.webp'
+              ? 'image/webp'
+              : 'image/jpeg';
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.sendFile(safeAssetPath);
+        return;
+      }
+      res.status(404).json({ error: 'Local asset artwork not found.' });
       return;
     }
 
@@ -2670,7 +2708,7 @@ app.post(
 // ADMIN ENDPOINTS
 // ------------------------------------------------------------
 const adminReleaseDecisionSchema = z.object({
-  status: z.enum(['Submitted', 'Approved', 'Rejected', 'Live']).optional(),
+  status: z.enum(['Submitted', 'Processing', 'Approved', 'Rejected', 'Live']).optional(),
   reviewerFeedback: z.string().max(2000).optional(),
   trackIsrcs: z.record(z.string(), z.string().max(40)).optional(),
   upc: z.string().max(40).optional(),
@@ -3434,15 +3472,102 @@ async function ensureAdminAccount() {
   }
 }
 
+async function ensureMigratedCoverArtAssets(db: DatabaseState): Promise<boolean> {
+  let updatedAny = false;
+  for (const spec of MIGRATED_COVER_ASSETS) {
+    const absPath = path.resolve(process.cwd(), spec.localAssetPath);
+    if (!fs.existsSync(absPath)) continue;
+
+    const existingFile = db.files.find((f) => f.id === spec.fileId);
+    const existingRelease = db.releases.find((r) => r.id === spec.releaseId);
+    const fileUrlBroken =
+      !existingFile?.publicUrl ||
+      existingFile.publicUrl.includes('piqzvuooqdrobqqewgtx.supabase.co') ||
+      existingFile.publicUrl.startsWith('/assets/');
+    const releaseCoverBroken =
+      !existingRelease?.coverArtUrl ||
+      existingRelease.coverArtUrl.includes('piqzvuooqdrobqqewgtx.supabase.co') ||
+      existingRelease.coverArtUrl.startsWith('/assets/');
+
+    if (!fileUrlBroken && !releaseCoverBroken && existingFile?.size && existingFile.size > 0) {
+      continue;
+    }
+
+    const buf = fs.readFileSync(absPath);
+    let r2PublicUrl = '';
+    let sbPublicUrl = '';
+
+    if (isR2Configured()) {
+      try {
+        r2PublicUrl = await uploadBufferToR2(spec.storageKey, buf, spec.mimeType);
+      } catch (err) {
+        console.warn(`R2 upload skipped for ${spec.fileId}:`, err instanceof Error ? err.message : err);
+      }
+    }
+    if (isSupabaseStorageConfigured()) {
+      try {
+        sbPublicUrl = await uploadBufferToSupabaseStorage(spec.storageKey, buf, spec.mimeType, true);
+      } catch (err) {
+        console.warn(`Supabase Storage upload skipped for ${spec.fileId}:`, err instanceof Error ? err.message : err);
+      }
+    }
+
+    const provider: 'r2' | 'supabase' | 'local' = r2PublicUrl
+      ? 'r2'
+      : sbPublicUrl
+        ? 'supabase'
+        : isR2Configured()
+          ? 'r2'
+          : 'local';
+    const resolvedPublicUrl = r2PublicUrl || sbPublicUrl || spec.fallbackPublicUrl;
+
+    if (existingFile) {
+      existingFile.provider = provider;
+      existingFile.diskName = spec.storageKey;
+      existingFile.size = buf.length;
+      existingFile.mimeType = spec.mimeType;
+      existingFile.safeFilename = spec.safeFilename;
+      existingFile.publicUrl = resolvedPublicUrl;
+      existingFile.kind = 'cover';
+    } else {
+      db.files.push({
+        id: spec.fileId,
+        originalName: path.basename(absPath),
+        safeFilename: spec.safeFilename,
+        mimeType: spec.mimeType,
+        diskName: spec.storageKey,
+        size: buf.length,
+        uploadedBy: spec.ownerId,
+        createdAt: new Date().toISOString(),
+        provider,
+        kind: 'cover',
+        publicUrl: resolvedPublicUrl,
+      });
+    }
+
+    if (existingRelease) {
+      existingRelease.coverArtUrl = resolvedPublicUrl;
+    }
+    updatedAny = true;
+  }
+  return updatedAny;
+}
+
 async function ensureWavoraMigrationSeed() {
   const db = readDb();
   const { changedTables, addedCounts } = mergeWavoraMigrationSeed(db);
-  if (changedTables.length > 0) {
-    await commitDb(db, changedTables).catch((err) => {
+  const coverSynced = await ensureMigratedCoverArtAssets(db);
+  const finalTables = new Set(changedTables);
+  if (coverSynced) {
+    finalTables.add('files');
+    finalTables.add('releases');
+  }
+  if (finalTables.size > 0) {
+    await commitDb(db, Array.from(finalTables)).catch((err) => {
       console.error('Migration seed commit failed:', err instanceof Error ? err.message : err);
     });
     console.log(
-      `Wavora migration seed applied: +${addedCounts.users} users, +${addedCounts.labels} labels, +${addedCounts.artists} artists, +${addedCounts.files} files, +${addedCounts.releases} releases.`,
+      `Wavora migration seed applied: +${addedCounts.users} users, +${addedCounts.labels} labels, +${addedCounts.artists} artists, +${addedCounts.files} files, +${addedCounts.releases} releases${coverSynced ? ', +3 synced cover artworks' : ''}.`,
     );
   }
 }

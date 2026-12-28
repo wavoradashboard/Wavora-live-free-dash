@@ -101,6 +101,47 @@ const SPOTIFY_MAPPING_CARRIER_CATEGORY = '__SPOTIFY_MAPPING__';
 export const COVER_THUMB_CARRIER_CATEGORY = '__COVER_THUMB__';
 const USER_PLAN_CARRIER_CATEGORY = '__USER_PLAN__';
 const FILE_META_CARRIER_CATEGORY = '__FILE_META__';
+const RELEASE_STATUS_CARRIER_CATEGORY = '__RELEASE_STATUS__';
+
+function getReleaseStatusCarrierId(releaseId: string): string {
+  return `rstat_${releaseId}`;
+}
+
+interface ReleaseStatusCarrierPayload {
+  releaseId: string;
+  status: ReleaseRecord['status'];
+}
+
+function toSupabaseReleaseStatusCarrierTicketRow(r: ReleaseRecord) {
+  const payload: ReleaseStatusCarrierPayload = {
+    releaseId: r.id,
+    status: r.status,
+  };
+  return {
+    id: getReleaseStatusCarrierId(r.id),
+    user_id: r.userId,
+    artist_name: r.mainArtist || 'Artist',
+    artist_email: r.artistEmail || '',
+    subject: `Release Status: ${r.status}`,
+    category: RELEASE_STATUS_CARRIER_CATEGORY,
+    message: JSON.stringify(payload),
+    status: 'Resolved',
+    admin_reply: '',
+    created_at: r.submittedAt || new Date().toISOString(),
+    updated_at: r.updatedAt || new Date().toISOString(),
+  };
+}
+
+function isReleaseStatusCheckConstraintError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    code === '23514' ||
+    msg.includes('wavora_releases_status_check') ||
+    (msg.includes('check constraint') && msg.includes('status'))
+  );
+}
 
 export function getCoverThumbCarrierId(releaseId: string): string {
   return `cthumb_${releaseId}`;
@@ -401,6 +442,7 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
   const carrierThumbs = new Map<string, CoverThumbCarrierPayload>();
   const carrierPlans = new Map<string, 'Free' | 'Pro'>();
   const carrierFileMeta = new Map<string, FileMetaCarrierPayload>();
+  const carrierReleaseStatuses = new Map<string, ReleaseRecord['status']>();
   const tickets: SupportTicket[] = [];
   for (const r of ticketsRes.data || []) {
     const category = String((r as Record<string, unknown>).category || '');
@@ -448,6 +490,17 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
         // Ignore malformed carrier row
       }
     }
+    if (category === RELEASE_STATUS_CARRIER_CATEGORY) {
+      try {
+        const parsed = JSON.parse(String((r as Record<string, unknown>).message || '{}')) as ReleaseStatusCarrierPayload;
+        if (parsed && parsed.releaseId && parsed.status) {
+          carrierReleaseStatuses.set(parsed.releaseId, parsed.status);
+          continue;
+        }
+      } catch {
+        // Ignore malformed carrier row
+      }
+    }
     tickets.push({
       id: String((r as Record<string, unknown>).id),
       userId: String((r as Record<string, unknown>).user_id),
@@ -478,6 +531,10 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
       if (!rel.thumbnailFallbackUrl && carrier.thumbnailFallbackUrl) {
         rel.thumbnailFallbackUrl = carrier.thumbnailFallbackUrl;
       }
+    }
+    const carrierStatus = carrierReleaseStatuses.get(rel.id);
+    if (carrierStatus === 'Processing' && rel.status === 'Submitted') {
+      rel.status = 'Processing';
     }
   }
 
@@ -859,20 +916,40 @@ export async function pushDatabaseToSupabase(
     if (releaseRows.length > 0) {
       tasks.push(
         (async () => {
-          const { error } = await sb.from('wavora_releases').upsert(releaseRows, { onConflict: 'id' });
+          let usedStatusFallback = false;
+          let rowsToWrite: Record<string, unknown>[] = releaseRows;
+          let { error } = await sb.from('wavora_releases').upsert(rowsToWrite, { onConflict: 'id' });
+          if (error && isMissingReleaseThumbColumnError(error)) {
+            rowsToWrite = rowsToWrite.map((row) => {
+              const { thumbnail_url: _t, drive_file_id: _d, ...rest } = row;
+              return rest;
+            });
+            ({ error } = await sb.from('wavora_releases').upsert(rowsToWrite, { onConflict: 'id' }));
+          }
+          if (error && isReleaseStatusCheckConstraintError(error)) {
+            usedStatusFallback = true;
+            rowsToWrite = rowsToWrite.map((row) =>
+              row.status === 'Processing' ? { ...row, status: 'Submitted' } : row,
+            );
+            ({ error } = await sb.from('wavora_releases').upsert(rowsToWrite, { onConflict: 'id' }));
+          }
           if (error) {
-            if (isMissingReleaseThumbColumnError(error)) {
-              const strippedRows = releaseRows.map((row) => {
-                const { thumbnail_url: _t, drive_file_id: _d, ...rest } = row;
-                return rest;
-              });
-              const fallback = await sb.from('wavora_releases').upsert(strippedRows, { onConflict: 'id' });
-              if (fallback.error) {
-                throw new Error(`Supabase upsert wavora_releases error: ${fallback.error.message}`);
-              }
-            } else {
-              throw new Error(`Supabase upsert wavora_releases error: ${error.message}`);
+            throw new Error(`Supabase upsert wavora_releases error: ${error.message}`);
+          }
+          if (usedStatusFallback) {
+            const statusCarriers = db.releases.map(toSupabaseReleaseStatusCarrierTicketRow);
+            const sCarrierRes = await sb
+              .from('wavora_tickets')
+              .upsert(statusCarriers, { onConflict: 'id' });
+            if (sCarrierRes.error) {
+              console.warn('Supabase release status carrier upsert warning:', sCarrierRes.error.message);
             }
+          } else {
+            await sb
+              .from('wavora_tickets')
+              .delete()
+              .eq('category', RELEASE_STATUS_CARRIER_CATEGORY)
+              .then(() => {});
           }
           if (thumbCarriers.length > 0) {
             const carrierRes = await sb.from('wavora_tickets').upsert(thumbCarriers, { onConflict: 'id' });
@@ -1245,6 +1322,7 @@ export async function uploadBufferToSupabaseStorage(
   key: string,
   buffer: Buffer,
   contentType: string,
+  upsert = false,
 ): Promise<string> {
   const sb = getSupabase();
   const bucket = getSupabaseStorageBucket();
@@ -1253,7 +1331,7 @@ export async function uploadBufferToSupabaseStorage(
   }
   const { error } = await sb.storage.from(bucket).upload(key, buffer, {
     contentType,
-    upsert: false,
+    upsert,
   });
   if (error) {
     throw new Error(`Supabase Storage upload error: ${error.message}`);

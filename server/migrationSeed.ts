@@ -49,6 +49,50 @@ interface LegacyArtistSeed {
   createdAt: string;
 }
 
+export interface MigratedCoverAssetSpec {
+  releaseId: string;
+  fileId: string;
+  ownerId: string;
+  localAssetPath: string;
+  fallbackPublicUrl: string;
+  storageKey: string;
+  safeFilename: string;
+  mimeType: string;
+}
+
+export const MIGRATED_COVER_ASSETS: MigratedCoverAssetSpec[] = [
+  {
+    releaseId: '97d6b47f-63fd-4981-9a8c-68b16f4f70c8', // Gaadi Chale
+    fileId: 'fil_cov_97d6b47f-63f',
+    ownerId: 'c655100a-a530-402e-98e2-963cd02f216e',
+    localAssetPath: 'public/assets/aistudio/Picsart_26-11-18_12-11-36-424_jpg_3000x3000_1794984532287_7335daad.jpg',
+    fallbackPublicUrl: '/assets/aistudio/Picsart_26-11-18_12-11-36-424_jpg_3000x3000_1794984532287_7335daad.jpg',
+    storageKey: 'c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg',
+    safeFilename: 'Gaadi_Chale_cover.jpg',
+    mimeType: 'image/jpeg',
+  },
+  {
+    releaseId: '357c15be-8bec-47bb-a4b8-c4a391c22134', // take you high
+    fileId: 'fil_cov_357c15be-8be',
+    ownerId: '0934138d-4ee5-48d3-beea-836fdf2b3147',
+    localAssetPath: 'public/assets/aistudio/cover_1795107882039_61f0f879.jpg',
+    fallbackPublicUrl: '/assets/aistudio/cover_1795107882039_61f0f879.jpg',
+    storageKey: '0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg',
+    safeFilename: 'take_you_high_cover.jpg',
+    mimeType: 'image/jpeg',
+  },
+  {
+    releaseId: '2e59817e-2b08-4a94-9af9-983748c33d87', // WELCOME ME
+    fileId: 'fil_cov_2e59817e-2b0',
+    ownerId: '3928eb8f-ad33-4912-8936-13f969b26079',
+    localAssetPath: 'public/assets/aistudio/cover_1796715876010_d3ea14b4.jpeg',
+    fallbackPublicUrl: '/assets/aistudio/cover_1796715876010_d3ea14b4.jpeg',
+    storageKey: '3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/cover/cover_1796715876010.jpeg',
+    safeFilename: 'WELCOME_ME_cover.jpeg',
+    mimeType: 'image/jpeg',
+  },
+];
+
 interface LegacyFileSeed {
   id: string;
   ownerId: string;
@@ -581,11 +625,10 @@ const LEGACY_FILES: LegacyFileSeed[] = [
     provider: 'supabase',
     storageKey: '3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/cover/cover_1796715876010.jpeg',
     originalName: 'cover_1796715876010.jpeg',
-    safeFilename: 'cover_1796715876010.jpeg',
+    safeFilename: 'WELCOME_ME_cover.jpeg',
     mimeType: 'image/jpeg',
     kind: 'cover',
-    publicUrl:
-      'https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/cover/cover_1796715876010.jpeg',
+    publicUrl: '/assets/aistudio/cover_1796715876010_d3ea14b4.jpeg',
     sizeBytes: 0,
     createdAt: '2026-12-08T07:55:36.314+00:00',
   },
@@ -609,11 +652,10 @@ const LEGACY_FILES: LegacyFileSeed[] = [
     provider: 'supabase',
     storageKey: '0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg',
     originalName: 'cover_1795107882039.jpg',
-    safeFilename: 'cover_1795107882039.jpg',
+    safeFilename: 'take_you_high_cover.jpg',
     mimeType: 'image/jpeg',
     kind: 'cover',
-    publicUrl:
-      'https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg',
+    publicUrl: '/assets/aistudio/cover_1795107882039_61f0f879.jpg',
     sizeBytes: 0,
     createdAt: '2026-11-16T17:19:25.823+00:00',
   },
@@ -637,11 +679,10 @@ const LEGACY_FILES: LegacyFileSeed[] = [
     provider: 'supabase',
     storageKey: 'c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg',
     originalName: 'cover_1794293601058.jpg',
-    safeFilename: 'cover_1794293601058.jpg',
+    safeFilename: 'Gaadi_Chale_cover.jpg',
     mimeType: 'image/jpeg',
     kind: 'cover',
-    publicUrl:
-      'https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg',
+    publicUrl: '/assets/aistudio/Picsart_26-11-18_12-11-36-424_jpg_3000x3000_1794984532287_7335daad.jpg',
     sizeBytes: 0,
     createdAt: '2026-11-10T06:58:23.333+00:00',
   },
@@ -833,6 +874,7 @@ function normalizeReleaseStatus(status: string): ReleaseStatus {
   const lower = (status || '').trim().toLowerCase();
   if (lower === 'live') return 'Live';
   if (lower === 'approved') return 'Approved';
+  if (lower === 'processing') return 'Processing';
   if (lower === 'rejected') return 'Rejected';
   return 'Submitted';
 }

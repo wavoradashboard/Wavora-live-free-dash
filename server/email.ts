@@ -204,24 +204,42 @@ export async function notifyReleaseStatusChanged(
   newStatus: ReleaseStatus,
 ): Promise<void> {
   if (!isEmailConfigured()) return;
-  if (newStatus !== 'Approved' && newStatus !== 'Live' && newStatus !== 'Rejected') return;
+  if (
+    newStatus !== 'Processing' &&
+    newStatus !== 'Approved' &&
+    newStatus !== 'Live' &&
+    newStatus !== 'Rejected'
+  ) {
+    return;
+  }
 
   const { adminEmail } = getEmailConfig();
   const isRejected = newStatus === 'Rejected';
+  const isProcessing = newStatus === 'Processing';
   const isLive = newStatus === 'Live';
 
-  const badge = isRejected ? 'Needs Updates · Rejected' : isLive ? 'Out Now · Live' : 'Approved';
-  const badgeColor = isRejected ? '#dfb0b3' : '#c4d1ca';
+  const badge = isRejected
+    ? 'Needs Updates · Rejected'
+    : isProcessing
+      ? 'In Review · Processing'
+      : isLive
+        ? 'Out Now · Live'
+        : 'Approved';
+  const badgeColor = isRejected ? '#dfb0b3' : isProcessing ? '#edd2a4' : '#c4d1ca';
   const heading = isRejected
     ? `${release.releaseName} was rejected`
-    : isLive
-      ? `${release.releaseName} is now live`
-      : `${release.releaseName} is approved`;
+    : isProcessing
+      ? `${release.releaseName} is now processing`
+      : isLive
+        ? `${release.releaseName} is now live`
+        : `${release.releaseName} is approved`;
   const intro = isRejected
     ? `Your submission "${release.releaseName}" could not be approved as submitted. Review the feedback below, fix the details, and resubmit.`
-    : isLive
-      ? `Congratulations! "${release.releaseName}" is now live across Spotify, Apple Music, YouTube & Amazon Music.`
-      : `Good news! "${release.releaseName}" has been approved and queued for DSP delivery on your target release date.`;
+    : isProcessing
+      ? `Your release "${release.releaseName}" is now in Processing. Our team is checking audio masters, CRBT cut, and metadata before approval.`
+      : isLive
+        ? `Congratulations! "${release.releaseName}" is now live across Spotify, Apple Music, YouTube & Amazon Music.`
+        : `Good news! "${release.releaseName}" has been approved and queued for DSP delivery on your target release date.`;
 
   const isrcSummary =
     release.tracks
