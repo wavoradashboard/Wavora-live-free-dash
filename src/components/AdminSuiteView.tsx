@@ -1,9 +1,10 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   BadgeCheck,
   Bell,
   Building2,
   Check,
+  CloudUpload,
   Copy,
   Disc3,
   Download,
@@ -23,7 +24,16 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { apiRequest } from '../lib/api';
+import { apiRequest, getStoredToken } from '../lib/api';
+import {
+  connectGoogleDrive,
+  disconnectGoogleDrive,
+  generateSmallThumbnail,
+  getCachedDriveToken,
+  getConnectedDriveUser,
+  initGoogleDriveAuth,
+  uploadThumbnailToGoogleDrive,
+} from '../lib/googleDrive';
 import { formatCurrency, formatDate, formatMonth, severityClasses } from '../lib/format';
 import type {
   AdminTabId,
@@ -52,6 +62,26 @@ export function AdminSuiteView({
 }) {
   const [activeTab, setActiveTab] = useState<AdminTabId>(initialTab);
   const [syncing, setSyncing] = useState(false);
+
+  // Google Drive tiny cover-art backup state (in-memory token only)
+  const [driveConnectedEmail, setDriveConnectedEmail] = useState<string | null>(
+    () => getConnectedDriveUser()?.email || null,
+  );
+  const [driveTokenReady, setDriveTokenReady] = useState<boolean>(() =>
+    Boolean(getCachedDriveToken()),
+  );
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveProgressText, setDriveProgressText] = useState('');
+  const [driveLastError, setDriveLastError] = useState<string | null>(null);
+  const driveSyncingRef = useRef(false);
+  const driveAttemptedIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    return initGoogleDriveAuth((gUser, token) => {
+      setDriveConnectedEmail(gUser?.email || null);
+      setDriveTokenReady(Boolean(token));
+    });
+  }, []);
 
   // Release queue state
   const [queueFilter, setQueueFilter] = useState<ReleaseQueueFilter>('active');
@@ -293,6 +323,261 @@ export function AdminSuiteView({
     } catch {
       return { href: rawUrl, fileName };
     }
+  }
+
+  async function fetchCoverBlobForThumbnail(coverArtUrl: string): Promise<Blob> {
+    if (coverArtUrl.startsWith('data:')) {
+      const dataRes = await fetch(coverArtUrl);
+      return dataRes.blob();
+    }
+    const token = getStoredToken();
+    const proxyUrl = `/api/admin/proxy-image?url=${encodeURIComponent(coverArtUrl)}`;
+    const res = await fetch(proxyUrl, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const errJson = (await res.json()) as { error?: string };
+        if (errJson?.error) detail = errJson.error;
+      } catch {
+        // Ignore non-JSON response
+      }
+      throw new Error(detail || `Unable to fetch cover art (${res.status}).`);
+    }
+    return res.blob();
+  }
+
+  async function handleConnectDrive() {
+    setDriveBusy(true);
+    setDriveLastError(null);
+    try {
+      const { user: gUser, accessToken } = await connectGoogleDrive();
+      setDriveConnectedEmail(gUser.email || 'Connected');
+      setDriveTokenReady(true);
+      driveAttemptedIdsRef.current.clear();
+      onNotify('success', `Google Drive connected (${gUser.email || 'ready'}). Auto-sync enabled.`);
+      // Immediately auto-sync any missing covers without requiring a second click
+      await syncMissingCoversWithToken(accessToken, true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Drive connection failed.';
+      setDriveLastError(msg);
+      onNotify('error', msg);
+    } finally {
+      setDriveBusy(false);
+    }
+  }
+
+  async function handleDisconnectDrive() {
+    setDriveBusy(true);
+    try {
+      await disconnectGoogleDrive();
+      setDriveConnectedEmail(null);
+      setDriveTokenReady(false);
+      setDriveLastError(null);
+      driveAttemptedIdsRef.current.clear();
+      onNotify('success', 'Google Drive disconnected.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Could not disconnect Google Drive.');
+    } finally {
+      setDriveBusy(false);
+    }
+  }
+
+  async function backupSingleReleaseToDrive(
+    rel: ReleaseRecord,
+    accessToken: string,
+    onFallbackSaved?: () => void,
+  ): Promise<ReleaseRecord> {
+    const sourceBlob = await fetchCoverBlobForThumbnail(rel.coverArtUrl);
+    const tiny = await generateSmallThumbnail(sourceBlob, 160, 0.62);
+
+    let driveRes: Awaited<ReturnType<typeof uploadThumbnailToGoogleDrive>>;
+    try {
+      driveRes = await uploadThumbnailToGoogleDrive(tiny.blob, rel.releaseName, accessToken);
+    } catch (driveErr) {
+      // Protect the release immediately with the tiny 160x160 preview even if Google Drive rejects the upload
+      if (!rel.thumbnailFallbackUrl) {
+        try {
+          await apiRequest(`/api/releases/${rel.id}/thumbnail`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              thumbnailFallbackUrl: tiny.dataUrl,
+              thumbnailUrl: rel.thumbnailUrl || tiny.dataUrl,
+            }),
+          });
+          onFallbackSaved?.();
+        } catch {
+          // Keep the original Google Drive error visible
+        }
+      }
+      throw driveErr;
+    }
+
+    const updated = await apiRequest<{ ok: boolean; release: ReleaseRecord }>(
+      `/api/releases/${rel.id}/thumbnail`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          thumbnailUrl: driveRes.directEmbedUrl,
+          driveFileId: driveRes.fileId,
+          thumbnailFallbackUrl: tiny.dataUrl,
+        }),
+      },
+    );
+    return updated.release;
+  }
+
+  async function syncMissingCoversWithToken(token: string, silentIfNone = false) {
+    if (driveSyncingRef.current) return;
+    const candidates = snapshot.releases.filter(
+      (r) =>
+        Boolean(r.coverArtUrl && !r.driveFileId && !r.coverArtUrl.startsWith('/api/art/')) &&
+        (!silentIfNone || !driveAttemptedIdsRef.current.has(r.id)),
+    );
+    if (candidates.length === 0) {
+      if (!silentIfNone) {
+        setDriveLastError(null);
+        onNotify('success', 'All releases already have tiny Google Drive backups.');
+      }
+      return;
+    }
+    driveSyncingRef.current = true;
+    setDriveBusy(true);
+    setDriveLastError(null);
+    let successCount = 0;
+    let failCount = 0;
+    let fallbackSavedCount = 0;
+    let firstErrorMsg = '';
+    try {
+      for (let i = 0; i < candidates.length; i++) {
+        const rel = candidates[i];
+        driveAttemptedIdsRef.current.add(rel.id);
+        setDriveProgressText(`Auto-syncing ${i + 1}/${candidates.length}: ${rel.releaseName}`);
+        try {
+          await backupSingleReleaseToDrive(rel, token, () => {
+            fallbackSavedCount += 1;
+          });
+          successCount += 1;
+        } catch (err) {
+          failCount += 1;
+          const msg = err instanceof Error ? err.message : 'Unknown Google Drive sync error.';
+          if (!firstErrorMsg) {
+            firstErrorMsg = msg;
+          }
+          const lower = msg.toLowerCase();
+          if (lower.includes('session expired')) {
+            setDriveTokenReady(false);
+            break;
+          }
+          if (lower.includes('disabled') || lower.includes('permission was not granted')) {
+            break;
+          }
+        }
+      }
+      if (successCount > 0 || fallbackSavedCount > 0) {
+        await onRefresh();
+      }
+      if (failCount > 0) {
+        const displayError = firstErrorMsg || `Synced ${successCount} cover(s); ${failCount} failed.`;
+        setDriveLastError(displayError);
+        onNotify(
+          'error',
+          fallbackSavedCount > 0
+            ? `${displayError} (Saved ${fallbackSavedCount} tiny backup preview(s) in app DB.)`
+            : displayError,
+        );
+      } else if (successCount > 0) {
+        onNotify('success', `Auto-synced ${successCount} tiny cover thumbnail(s) to Google Drive.`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Drive sync stopped.';
+      setDriveLastError(msg);
+      onNotify('error', msg);
+    } finally {
+      driveSyncingRef.current = false;
+      setDriveBusy(false);
+      setDriveProgressText('');
+    }
+  }
+
+  // Automatically back up any newly arrived releases while Google Drive is connected
+  useEffect(() => {
+    if (!driveTokenReady) return;
+    const token = getCachedDriveToken();
+    if (!token || driveSyncingRef.current) return;
+    const hasPending = snapshot.releases.some(
+      (r) =>
+        Boolean(r.coverArtUrl && !r.driveFileId && !r.coverArtUrl.startsWith('/api/art/')) &&
+        !driveAttemptedIdsRef.current.has(r.id),
+    );
+    if (hasPending) {
+      void syncMissingCoversWithToken(token, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [driveTokenReady, snapshot.releases]);
+
+  async function handleBackupOneRelease(rel: ReleaseRecord) {
+    let token = getCachedDriveToken();
+    if (!token) {
+      try {
+        const res = await connectGoogleDrive();
+        token = res.accessToken;
+        setDriveConnectedEmail(res.user.email || 'Connected');
+        setDriveTokenReady(true);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Connect Google Drive first.';
+        setDriveLastError(msg);
+        onNotify('error', msg);
+        return;
+      }
+    }
+    setDriveBusy(true);
+    setDriveLastError(null);
+    setDriveProgressText(`Saving ${rel.releaseName}…`);
+    let savedFallback = false;
+    try {
+      const updated = await backupSingleReleaseToDrive(rel, token, () => {
+        savedFallback = true;
+      });
+      if (specsRelease?.id === rel.id) {
+        setSpecsRelease(updated);
+      }
+      await onRefresh();
+      onNotify('success', `Tiny thumbnail backed up to Google Drive for "${rel.releaseName}".`);
+    } catch (err) {
+      if (savedFallback) {
+        await onRefresh();
+      }
+      const msg = err instanceof Error ? err.message : 'Drive backup failed.';
+      const lower = msg.toLowerCase();
+      if (lower.includes('session expired')) {
+        setDriveTokenReady(false);
+      }
+      setDriveLastError(msg);
+      onNotify('error', savedFallback ? `${msg} (Saved tiny backup preview in app DB.)` : msg);
+    } finally {
+      setDriveBusy(false);
+      setDriveProgressText('');
+    }
+  }
+
+  async function handleSyncAllCoversToDrive() {
+    let token = getCachedDriveToken();
+    if (!token) {
+      try {
+        const res = await connectGoogleDrive();
+        token = res.accessToken;
+        setDriveConnectedEmail(res.user.email || 'Connected');
+        setDriveTokenReady(true);
+      } catch (err) {
+        onNotify('error', err instanceof Error ? err.message : 'Connect Google Drive first.');
+        return;
+      }
+    }
+    driveAttemptedIdsRef.current.clear();
+    await syncMissingCoversWithToken(token, false);
   }
 
   function downloadCover(rel: ReleaseRecord) {
@@ -711,27 +996,108 @@ export function AdminSuiteView({
           {/* 1. RELEASE INGESTION QUEUE */}
           {activeTab === 'releases' && (
             <div className="space-y-4">
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                {([
-                  { id: 'active', label: 'Active Queue' },
-                  { id: 'stage1', label: 'Stage 1 Audit' },
-                  { id: 'stage2', label: 'Stage 2 Ready' },
-                  { id: 'audit', label: 'Audit Log' },
-                ] as { id: ReleaseQueueFilter; label: string }[]).map((pill) => (
-                  <button
-                    key={pill.id}
-                    type="button"
-                    onClick={() => setQueueFilter(pill.id)}
-                    className={`shrink-0 min-h-[40px] px-4 py-2 rounded-full text-xs font-semibold cursor-pointer ${
-                      queueFilter === pill.id
-                        ? 'bg-[#cfa7b8] text-[#16141d]'
-                        : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]'
-                    }`}
-                  >
-                    {pill.label}
-                  </button>
-                ))}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  {([
+                    { id: 'active', label: 'Active Queue' },
+                    { id: 'stage1', label: 'Stage 1 Audit' },
+                    { id: 'stage2', label: 'Stage 2 Ready' },
+                    { id: 'audit', label: 'Audit Log' },
+                  ] as { id: ReleaseQueueFilter; label: string }[]).map((pill) => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setQueueFilter(pill.id)}
+                      className={`shrink-0 min-h-[40px] px-4 py-2 rounded-full text-xs font-semibold cursor-pointer ${
+                        queueFilter === pill.id
+                          ? 'bg-[#cfa7b8] text-[#16141d]'
+                          : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]'
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
               </div>
+
+              {/* Google Drive Tiny Cover Art Backup Bar */}
+              {(() => {
+                const totalWithCover = snapshot.releases.filter(
+                  (r) => Boolean(r.coverArtUrl && !r.coverArtUrl.startsWith('/api/art/')),
+                ).length;
+                const driveBackedCount = snapshot.releases.filter((r) => Boolean(r.driveFileId)).length;
+                const missingCount = Math.max(0, totalWithCover - driveBackedCount);
+                return (
+                  <div className="yume-card rounded-2xl p-3.5 sm:p-4 space-y-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <p className="text-xs font-bold text-[#e4dfe9] flex items-center gap-2">
+                          <CloudUpload className="w-4 h-4 text-[#c4d1ca] shrink-0" />
+                          <span>Google Drive Cover Backup (160×160 px)</span>
+                        </p>
+                        <p className="text-[11px] text-[#a198ac]">
+                          {driveBusy && driveProgressText
+                            ? driveProgressText
+                            : driveTokenReady
+                              ? `Connected as ${driveConnectedEmail} · ${driveBackedCount}/${totalWithCover} covers backed up`
+                              : `${driveBackedCount}/${totalWithCover} covers backed up to Drive · Keeps tiny previews visible even after Cloudflare cleanup.`}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {!driveTokenReady ? (
+                          <button
+                            type="button"
+                            disabled={driveBusy}
+                            onClick={handleConnectDrive}
+                            className="min-h-[40px] rounded-full px-4 py-2 text-xs font-semibold bg-white hover:bg-[#f1eee9] text-[#16141d] inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                          >
+                            <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                              <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"/>
+                              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.13 0-5.78-2.11-6.73-4.96H1.15v3.15C3.15 21.32 7.22 24 12 24z"/>
+                              <path fill="#FBBC05" d="M5.27 14.24c-.25-.72-.39-1.49-.39-2.24s.14-1.52.39-2.24V6.61H1.15C.42 8.09 0 9.77 0 12s.42 3.91 1.15 5.39l4.12-3.15z"/>
+                              <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.22 0 3.15 2.68 1.15 6.61l4.12 3.15c.95-2.85 3.6-4.96 6.73-4.96z"/>
+                            </svg>
+                            <span>{driveBusy ? 'Connecting…' : 'Connect Google Drive'}</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={driveBusy}
+                              onClick={handleSyncAllCoversToDrive}
+                              className="min-h-[40px] rounded-full px-4 py-2 text-xs font-bold bg-[#c4d1ca] text-[#16141d] hover:bg-[#d5e0da] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <CloudUpload className="w-3.5 h-3.5" />
+                              <span>
+                                {driveBusy
+                                  ? 'Syncing…'
+                                  : driveLastError
+                                    ? 'Retry Sync'
+                                    : missingCount > 0
+                                      ? `Sync ${missingCount} Missing`
+                                      : 'All Synced'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={driveBusy}
+                              onClick={handleDisconnectDrive}
+                              className="min-h-[40px] rounded-full px-3.5 py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 text-[#a198ac] hover:text-[#e4dfe9] cursor-pointer"
+                            >
+                              Disconnect
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    {driveLastError && (
+                      <div className="rounded-xl bg-[#dfb0b3]/10 border border-[#dfb0b3]/25 px-3 py-2 text-[11px] text-[#dfb0b3] leading-relaxed">
+                        {driveLastError}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {filteredReleases.length === 0 ? (
                 <div className="yume-card rounded-[28px] p-10 text-center text-sm text-[#a198ac]">
@@ -746,6 +1112,7 @@ export function AdminSuiteView({
                         <CoverArt
                           src={rel.coverArtUrl}
                           thumbnailUrl={rel.thumbnailUrl}
+                          fallbackUrl={rel.thumbnailFallbackUrl}
                           alt={rel.releaseName}
                           className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl shrink-0"
                         />
@@ -2171,6 +2538,7 @@ export function AdminSuiteView({
                   <CoverArt
                     src={specsRelease.coverArtUrl}
                     thumbnailUrl={specsRelease.thumbnailUrl}
+                    fallbackUrl={specsRelease.thumbnailFallbackUrl}
                     alt={specsRelease.releaseName}
                     className="w-16 h-16 rounded-xl shrink-0"
                   />
@@ -2201,6 +2569,27 @@ export function AdminSuiteView({
                             <Copy className="w-3 h-3" />
                             <span>Cover URL</span>
                           </button>
+                          {specsRelease.driveFileId ? (
+                            <a
+                              href={`https://drive.google.com/file/d/${specsRelease.driveFileId}/view`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[36px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-[#c4d1ca]/18 hover:bg-[#c4d1ca]/28 text-[#c4d1ca] inline-flex items-center gap-1"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              <span>Drive Thumb</span>
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={driveBusy}
+                              onClick={() => void handleBackupOneRelease(specsRelease)}
+                              className="min-h-[36px] rounded-full px-3 py-1.5 text-[11px] font-semibold bg-[#c4d1ca]/18 hover:bg-[#c4d1ca]/28 text-[#c4d1ca] inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                            >
+                              <CloudUpload className="w-3 h-3" />
+                              <span>{driveBusy ? 'Backing up…' : 'Backup to Drive'}</span>
+                            </button>
+                          )}
                         </>
                       )}
                     </div>

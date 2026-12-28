@@ -71,7 +71,8 @@ export function PosterGeneratorModal({
       artistName: artistTitle,
       releaseDate: release.releaseDate,
       badgeText,
-      coverArtUrl: customArtUrl || release.coverArtUrl,
+      coverArtUrl:
+        customArtUrl || release.coverArtUrl || release.thumbnailUrl || release.thumbnailFallbackUrl,
       showReleaseDate,
       siteUrlText: 'wavora.live',
     });

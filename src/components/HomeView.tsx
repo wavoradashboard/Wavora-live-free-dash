@@ -332,6 +332,7 @@ export function HomeView({
                   <CoverArt
                     src={rel.coverArtUrl}
                     thumbnailUrl={rel.thumbnailUrl}
+                    fallbackUrl={rel.thumbnailFallbackUrl}
                     alt={rel.releaseName}
                     className="w-12 h-12 rounded-xl"
                   />

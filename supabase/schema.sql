@@ -59,6 +59,8 @@ create table if not exists public.wavora_releases (
   p_line text not null,
   release_date text not null,
   cover_art_url text not null default '',
+  thumbnail_url text not null default '',
+  drive_file_id text not null default '',
   pitching_note text not null default '',
   tracks jsonb not null default '[]'::jsonb,
   status text not null default 'Submitted' check (status in ('Submitted', 'Approved', 'Rejected', 'Live')),
@@ -177,3 +179,7 @@ alter table public.wavora_files enable row level security;
 insert into public.wavora_labels (id, user_id, name, owner_name, is_global)
 values ('lbl_global_damn_studios', null, 'Damn Studios', 'Damn Studios', true)
 on conflict (id) do nothing;
+
+-- Safe migration for existing databases (optional; backend also auto-falls back if omitted)
+alter table public.wavora_releases add column if not exists thumbnail_url text not null default '';
+alter table public.wavora_releases add column if not exists drive_file_id text not null default '';

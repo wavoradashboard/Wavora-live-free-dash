@@ -152,6 +152,7 @@ export function CatalogueView({
                     <CoverArt
                       src={rel.coverArtUrl}
                       thumbnailUrl={rel.thumbnailUrl}
+                      fallbackUrl={rel.thumbnailFallbackUrl}
                       alt={rel.releaseName}
                       className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl"
                     />

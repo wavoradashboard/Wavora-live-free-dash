@@ -91,6 +91,52 @@ export async function pingSupabase(): Promise<{
 }
 
 const SPOTIFY_MAPPING_CARRIER_CATEGORY = '__SPOTIFY_MAPPING__';
+export const COVER_THUMB_CARRIER_CATEGORY = '__COVER_THUMB__';
+
+export function getCoverThumbCarrierId(releaseId: string): string {
+  return `cthumb_${releaseId}`;
+}
+
+interface CoverThumbCarrierPayload {
+  releaseId: string;
+  thumbnailUrl: string;
+  driveFileId: string;
+  thumbnailFallbackUrl: string;
+}
+
+function toSupabaseCoverThumbCarrierTicketRow(r: ReleaseRecord) {
+  const payload: CoverThumbCarrierPayload = {
+    releaseId: r.id,
+    thumbnailUrl: r.thumbnailUrl || '',
+    driveFileId: r.driveFileId || '',
+    thumbnailFallbackUrl: r.thumbnailFallbackUrl || '',
+  };
+  return {
+    id: getCoverThumbCarrierId(r.id),
+    user_id: r.userId,
+    artist_name: r.mainArtist || 'Artist',
+    artist_email: r.artistEmail || '',
+    subject: `Cover Thumb: ${r.releaseName || r.id}`,
+    category: COVER_THUMB_CARRIER_CATEGORY,
+    message: JSON.stringify(payload),
+    status: 'Resolved',
+    admin_reply: '',
+    created_at: r.submittedAt || new Date().toISOString(),
+    updated_at: r.updatedAt || new Date().toISOString(),
+  };
+}
+
+function isMissingReleaseThumbColumnError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    code === 'PGRST204' ||
+    code === '42703' ||
+    ((msg.includes('thumbnail_url') || msg.includes('drive_file_id')) &&
+      (msg.includes('column') || msg.includes('schema cache') || msg.includes('could not find')))
+  );
+}
 
 function isMissingRelationError(err: { code?: string; message?: string } | null | undefined): boolean {
   if (!err) return false;
@@ -218,6 +264,8 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     pLine: String(r.p_line),
     releaseDate: String(r.release_date),
     coverArtUrl: String(r.cover_art_url || '').startsWith('/api/art/') ? '' : String(r.cover_art_url || ''),
+    thumbnailUrl: r.thumbnail_url ? String(r.thumbnail_url) : undefined,
+    driveFileId: r.drive_file_id ? String(r.drive_file_id) : undefined,
     pitchingNote: String(r.pitching_note || ''),
     tracks: Array.isArray(r.tracks) ? (r.tracks as ReleaseRecord['tracks']) : [],
     status: (r.status as ReleaseRecord['status']) || 'Submitted',
@@ -255,6 +303,7 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
   }));
 
   const carrierMappings: SpotifyMappingRequest[] = [];
+  const carrierThumbs = new Map<string, CoverThumbCarrierPayload>();
   const tickets: SupportTicket[] = [];
   for (const r of ticketsRes.data || []) {
     const category = String((r as Record<string, unknown>).category || '');
@@ -263,6 +312,17 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
         const parsed = JSON.parse(String((r as Record<string, unknown>).message || '{}')) as SpotifyMappingRequest;
         if (parsed && parsed.id) {
           carrierMappings.push(parsed);
+          continue;
+        }
+      } catch {
+        // Ignore malformed carrier row
+      }
+    }
+    if (category === COVER_THUMB_CARRIER_CATEGORY) {
+      try {
+        const parsed = JSON.parse(String((r as Record<string, unknown>).message || '{}')) as CoverThumbCarrierPayload;
+        if (parsed && parsed.releaseId) {
+          carrierThumbs.set(parsed.releaseId, parsed);
           continue;
         }
       } catch {
@@ -282,6 +342,17 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
       createdAt: String((r as Record<string, unknown>).created_at),
       updatedAt: String((r as Record<string, unknown>).updated_at),
     });
+  }
+
+  for (const rel of releases) {
+    const carrier = carrierThumbs.get(rel.id);
+    if (carrier) {
+      if (!rel.thumbnailUrl && carrier.thumbnailUrl) rel.thumbnailUrl = carrier.thumbnailUrl;
+      if (!rel.driveFileId && carrier.driveFileId) rel.driveFileId = carrier.driveFileId;
+      if (!rel.thumbnailFallbackUrl && carrier.thumbnailFallbackUrl) {
+        rel.thumbnailFallbackUrl = carrier.thumbnailFallbackUrl;
+      }
+    }
   }
 
   const oacRequests: OACRequest[] = (oacRes.data || []).map((r: Record<string, unknown>) => ({
@@ -451,6 +522,8 @@ function toSupabaseReleaseRow(r: ReleaseRecord) {
     p_line: r.pLine,
     release_date: r.releaseDate,
     cover_art_url: r.coverArtUrl,
+    thumbnail_url: r.thumbnailUrl || '',
+    drive_file_id: r.driveFileId || '',
     pitching_note: r.pitchingNote,
     tracks: Array.isArray(r.tracks) ? r.tracks : [],
     status: r.status,
@@ -615,7 +688,38 @@ export async function pushDatabaseToSupabase(
     tasks.push(upsertTableRows(sb, 'wavora_artists', db.artists.map(toSupabaseArtistRow)));
   }
   if (want('releases')) {
-    tasks.push(upsertTableRows(sb, 'wavora_releases', db.releases.map(toSupabaseReleaseRow)));
+    const releaseRows = db.releases.map(toSupabaseReleaseRow);
+    const thumbCarriers = db.releases
+      .filter((r) => Boolean(r.thumbnailUrl || r.driveFileId || r.thumbnailFallbackUrl))
+      .map(toSupabaseCoverThumbCarrierTicketRow);
+
+    if (releaseRows.length > 0) {
+      tasks.push(
+        (async () => {
+          const { error } = await sb.from('wavora_releases').upsert(releaseRows, { onConflict: 'id' });
+          if (error) {
+            if (isMissingReleaseThumbColumnError(error)) {
+              const strippedRows = releaseRows.map((row) => {
+                const { thumbnail_url: _t, drive_file_id: _d, ...rest } = row;
+                return rest;
+              });
+              const fallback = await sb.from('wavora_releases').upsert(strippedRows, { onConflict: 'id' });
+              if (fallback.error) {
+                throw new Error(`Supabase upsert wavora_releases error: ${fallback.error.message}`);
+              }
+            } else {
+              throw new Error(`Supabase upsert wavora_releases error: ${error.message}`);
+            }
+          }
+          if (thumbCarriers.length > 0) {
+            const carrierRes = await sb.from('wavora_tickets').upsert(thumbCarriers, { onConflict: 'id' });
+            if (carrierRes.error) {
+              console.warn('Supabase cover thumbnail carrier upsert warning:', carrierRes.error.message);
+            }
+          }
+        })(),
+      );
+    }
   }
   if (want('statements')) {
     tasks.push(upsertTableRows(sb, 'wavora_statements', db.statements.map(toSupabaseStatementRow)));
@@ -700,6 +804,27 @@ function getR2Env() {
 export function isR2Configured(): boolean {
   const r2 = getR2Env();
   return Boolean(r2.accountId && r2.accessKeyId && r2.secretAccessKey && r2.bucket);
+}
+
+export function getAllowedStorageOrigins(): string[] {
+  const origins = new Set<string>();
+  const r2Public = getR2Env().publicUrl;
+  if (r2Public) {
+    try {
+      origins.add(new URL(r2Public).origin);
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  const sbUrl = getSupabaseEnv().url;
+  if (sbUrl) {
+    try {
+      origins.add(new URL(sbUrl).origin);
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  return Array.from(origins);
 }
 
 let s3Client: S3Client | null = null;

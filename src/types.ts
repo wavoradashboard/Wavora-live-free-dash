@@ -72,8 +72,9 @@ export interface ReleaseRecord {
   pLine: string;
   releaseDate: string;
   coverArtUrl: string;
-  thumbnailUrl?: string; // Ultra-compact low-px thumbnail (Google Drive / persistent fallback)
-  driveFileId?: string; // Associated Google Drive file ID
+  thumbnailUrl?: string; // Tiny px backup URL (Google Drive or persistent thumbnail)
+  driveFileId?: string; // Google Drive file ID for the tiny thumbnail
+  thumbnailFallbackUrl?: string; // Ultra-tiny (~4-8 KB) inline JPEG backup data URL
   pitchingNote: string;
   tracks: TrackItem[];
   status: ReleaseStatus;

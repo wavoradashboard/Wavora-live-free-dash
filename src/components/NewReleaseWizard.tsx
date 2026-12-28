@@ -15,7 +15,11 @@ import {
   Users,
 } from 'lucide-react';
 import { apiRequest, uploadMediaFile } from '../lib/api';
-import { generateSmallThumbnail, uploadThumbnailToGoogleDrive, getCachedDriveToken } from '../lib/googleDrive';
+import {
+  generateSmallThumbnail,
+  getCachedDriveToken,
+  uploadThumbnailToGoogleDrive,
+} from '../lib/googleDrive';
 import { CONTENT_TYPES, GENRES, LANGUAGES, SUB_GENRES_BY_GENRE } from '../lib/format';
 import type {
   ArtistProfile,
@@ -67,6 +71,7 @@ interface ReleaseDraft {
   coverArtUrl: string;
   thumbnailUrl?: string;
   driveFileId?: string;
+  thumbnailFallbackUrl?: string;
   pitchingNote: string;
   tracks: TrackItem[];
   savedAt: string;
@@ -197,6 +202,7 @@ export function NewReleaseWizard({
   const [coverArtUrl, setCoverArtUrl] = useState('');
   const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [driveFileId, setDriveFileId] = useState('');
+  const [thumbnailFallbackUrl, setThumbnailFallbackUrl] = useState('');
   const [pitchingNote, setPitchingNote] = useState('');
   const [tracks, setTracks] = useState<TrackItem[]>([
     createBlankTrack(firstRosterArtist, 'Pop', 'English'),
@@ -354,6 +360,10 @@ export function NewReleaseWizard({
       pLine: typeof raw.pLine === 'string' ? raw.pLine : `℗ ${currentYear} ${defaultLabel}`,
       releaseDate: typeof raw.releaseDate === 'string' ? raw.releaseDate : createDefaultReleaseDate(),
       coverArtUrl: cover,
+      thumbnailUrl: typeof raw.thumbnailUrl === 'string' ? raw.thumbnailUrl : undefined,
+      driveFileId: typeof raw.driveFileId === 'string' ? raw.driveFileId : undefined,
+      thumbnailFallbackUrl:
+        typeof raw.thumbnailFallbackUrl === 'string' ? raw.thumbnailFallbackUrl : undefined,
       pitchingNote: typeof raw.pitchingNote === 'string' ? raw.pitchingNote : '',
       tracks: rawTracks,
       savedAt: typeof raw.savedAt === 'string' ? raw.savedAt : new Date().toISOString(),
@@ -485,6 +495,9 @@ export function NewReleaseWizard({
       pLine: lockedPLine,
       releaseDate,
       coverArtUrl,
+      thumbnailUrl: thumbnailUrl || undefined,
+      driveFileId: driveFileId || undefined,
+      thumbnailFallbackUrl: thumbnailFallbackUrl || undefined,
       pitchingNote,
       tracks,
       savedAt,
@@ -537,6 +550,9 @@ export function NewReleaseWizard({
     setContentId(draft.contentId);
     setReleaseDate(draft.releaseDate || createDefaultReleaseDate());
     setCoverArtUrl(draft.coverArtUrl);
+    setThumbnailUrl(draft.thumbnailUrl || '');
+    setDriveFileId(draft.driveFileId || '');
+    setThumbnailFallbackUrl(draft.thumbnailFallbackUrl || '');
     setPitchingNote(draft.pitchingNote);
     setTracks(draft.tracks);
     setCurrentDraftId(draft.id);
@@ -625,6 +641,7 @@ export function NewReleaseWizard({
     setCoverArtUrl('');
     setThumbnailUrl('');
     setDriveFileId('');
+    setThumbnailFallbackUrl('');
     setPitchingNote('');
     setTracks([createBlankTrack(uniqueArtistNames[0] || '', 'Pop', 'English')]);
     setDraftSavedAt(null);
@@ -694,25 +711,32 @@ export function NewReleaseWizard({
       });
       setCoverArtUrl(res.url);
 
-      // Automatically generate low-px thumbnail and backup to Google Drive if token is available
+      // Always create a tiny 160x160 px JPEG backup (~4-8 KB) so artwork stays visible
+      // even if the high-res 3000x3000 master is deleted from Cloudflare R2.
       try {
-        const thumbRes = await generateSmallThumbnail(file, 240);
+        const tiny = await generateSmallThumbnail(file, 160, 0.62);
+        setThumbnailFallbackUrl(tiny.dataUrl);
         const driveToken = getCachedDriveToken();
         if (driveToken) {
-          const driveRes = await uploadThumbnailToGoogleDrive(
-            thumbRes.blob,
-            releaseName.trim() || file.name.replace(/\.[^.]+$/, ''),
-            driveToken,
-          );
-          setThumbnailUrl(driveRes.thumbnailLink);
-          setDriveFileId(driveRes.fileId);
-          onNotify('success', '3000×3000 cover uploaded + low-px Google Drive backup created.');
+          try {
+            const driveRes = await uploadThumbnailToGoogleDrive(
+              tiny.blob,
+              releaseName.trim() || file.name.replace(/\.[^.]+$/, ''),
+              driveToken,
+            );
+            setThumbnailUrl(driveRes.directEmbedUrl);
+            setDriveFileId(driveRes.fileId);
+            onNotify('success', 'Cover uploaded + tiny backup saved to Google Drive.');
+          } catch (driveErr) {
+            setThumbnailUrl(tiny.dataUrl);
+            console.warn('Google Drive thumbnail upload skipped:', driveErr);
+            onNotify('success', '3000 × 3000 JPG uploaded with tiny preview backup.');
+          }
         } else {
-          setThumbnailUrl(thumbRes.dataUrl);
-          onNotify('success', '3000 × 3000 JPG cover artwork uploaded.');
+          setThumbnailUrl(tiny.dataUrl);
+          onNotify('success', '3000 × 3000 JPG uploaded with tiny preview backup.');
         }
-      } catch (driveErr) {
-        console.warn('Google Drive thumbnail backup skipped:', driveErr);
+      } catch {
         onNotify('success', '3000 × 3000 JPG cover artwork uploaded.');
       }
     } catch (err) {
@@ -889,8 +913,9 @@ export function NewReleaseWizard({
           pLine: lockedPLine,
           releaseDate,
           coverArtUrl,
-          thumbnailUrl,
-          driveFileId,
+          thumbnailUrl: thumbnailUrl || undefined,
+          driveFileId: driveFileId || undefined,
+          thumbnailFallbackUrl: thumbnailFallbackUrl || undefined,
           pitchingNote,
           tracks,
         }),
@@ -1049,6 +1074,8 @@ export function NewReleaseWizard({
                     {d.coverArtUrl ? (
                       <CoverArt
                         src={d.coverArtUrl}
+                        thumbnailUrl={d.thumbnailUrl}
+                        fallbackUrl={d.thumbnailFallbackUrl}
                         alt={d.releaseName || 'Draft cover'}
                         className="w-11 h-11 rounded-xl shrink-0"
                       />
@@ -1175,7 +1202,13 @@ export function NewReleaseWizard({
             <div className="lg:col-span-4 space-y-3">
               <p className="text-xs font-medium text-[#a198ac]">Cover Artwork (3000 × 3000 JPG) *</p>
               <div className="yume-card rounded-3xl p-4 space-y-3 max-w-[290px] mx-auto lg:max-w-none">
-                <CoverArt src={coverArtUrl} alt="Release cover preview" className="w-full aspect-square rounded-2xl" />
+                <CoverArt
+                  src={coverArtUrl}
+                  thumbnailUrl={thumbnailUrl}
+                  fallbackUrl={thumbnailFallbackUrl}
+                  alt="Release cover preview"
+                  className="w-full aspect-square rounded-2xl"
+                />
                 <label className="flex items-center justify-center gap-2 w-full rounded-full min-h-[46px] py-2.5 px-4 bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-[#e4dfe9] cursor-pointer transition-colors">
                   <Upload className="w-4 h-4 text-[#cfa7b8]" />
                   <span>
@@ -1209,7 +1242,12 @@ export function NewReleaseWizard({
                 {coverArtUrl ? (
                   <button
                     type="button"
-                    onClick={() => setCoverArtUrl('')}
+                    onClick={() => {
+                      setCoverArtUrl('');
+                      setThumbnailUrl('');
+                      setDriveFileId('');
+                      setThumbnailFallbackUrl('');
+                    }}
                     className="w-full rounded-full py-2 px-4 text-xs font-semibold text-[#dfb0b3] bg-[#d49a9e]/10 hover:bg-[#d49a9e]/20 border border-[#d49a9e]/25 transition-colors cursor-pointer"
                   >
                     Remove Artwork
@@ -2026,7 +2064,13 @@ export function NewReleaseWizard({
         <div className="yume-panel rounded-[30px] p-6 sm:p-8 space-y-6">
           <h2 className="font-display text-2xl font-bold text-[#e4dfe9]">Confirm & Submit Release</h2>
           <div className="flex flex-col sm:flex-row gap-6 items-start">
-            <CoverArt src={coverArtUrl} alt={releaseName} className="w-36 h-36 rounded-2xl" />
+            <CoverArt
+              src={coverArtUrl}
+              thumbnailUrl={thumbnailUrl}
+              fallbackUrl={thumbnailFallbackUrl}
+              alt={releaseName}
+              className="w-36 h-36 rounded-2xl"
+            />
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-8 gap-y-4 text-sm flex-1">
               <div>
                 <p className="text-[11px] text-[#a198ac]">Release</p>

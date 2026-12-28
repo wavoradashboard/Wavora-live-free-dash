@@ -32,6 +32,8 @@ import {
   deleteRowsByColumnFromSupabase,
   extractR2KeyFromUrl,
   extractSupabaseKeyFromUrl,
+  getAllowedStorageOrigins,
+  getCoverThumbCarrierId,
   getR2PublicUrlForKey,
   getR2SignedDownloadUrl,
   getR2SignedUploadUrl,
@@ -1237,73 +1239,6 @@ app.post(
   }),
 );
 
-app.post(
-  '/api/auth/google',
-  asyncRoute(async (req, res) => {
-    const { email, name } = req.body || {};
-    if (!email || typeof email !== 'string') {
-      res.status(400).json({ error: 'Valid Google email is required.' });
-      return;
-    }
-    const cleanEmail = email.trim().toLowerCase();
-    const db = await readFreshDb();
-    let user = db.users.find((u) => u.email.toLowerCase() === cleanEmail);
-    if (!user) {
-      const now = new Date().toISOString();
-      const safeName = typeof name === 'string' && name.trim() ? name.trim() : cleanEmail.split('@')[0];
-      const newStoredUser: StoredUser = {
-        id: makeId('usr'),
-        email: cleanEmail,
-        passwordHash: hashPassword(makeId('pwd')),
-        name: safeName,
-        stageName: safeName,
-        role: cleanEmail === 'wavoradashboard@gmail.com' ? 'admin' : 'artist',
-        plan: 'Free',
-        status: 'approved',
-        planStartDate: now,
-        planEndDate: new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString(),
-        authorizedCLines: [`© ${new Date().getFullYear()} ${safeName}`],
-        authorizedPLines: [`℗ ${new Date().getFullYear()} ${safeName}`],
-        payoutDetails: {
-          preferredMethod: 'UPI',
-          upiId: '',
-          bankName: '',
-          accountNumber: '',
-          ifscCode: '',
-          accountHolderName: safeName,
-        },
-        createdAt: now,
-      };
-      db.users.push(newStoredUser);
-      await commitDb(db, ['users']);
-      user = newStoredUser;
-    }
-
-    const targetUser = user;
-    if (!targetUser) {
-      res.status(400).json({ error: 'User initialization failed.' });
-      return;
-    }
-
-    if (targetUser.role !== 'admin' && targetUser.status === 'pending') {
-      res.status(403).json({
-        error: 'Your account is pending admin approval.',
-      });
-      return;
-    }
-    if (targetUser.role !== 'admin' && targetUser.status === 'rejected') {
-      res.status(403).json({
-        error: 'Your account has been rejected.',
-      });
-      return;
-    }
-
-    const token = signToken(targetUser.id);
-    setSessionCookie(req, res, token);
-    res.json({ token, user: sanitizeUser(targetUser) });
-  }),
-);
-
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Enter your full name.').max(120),
   stageName: z.string().trim().min(2, 'Enter your artist / stage name.').max(120),
@@ -2034,8 +1969,9 @@ const releaseSchema = z.object({
   pLine: z.string().trim().max(200).default(''),
   releaseDate: z.string().trim().min(4, 'Target release date is required.').max(30),
   coverArtUrl: z.string().trim().min(1, '3000 × 3000 JPG cover artwork is required.').max(500),
-  thumbnailUrl: z.string().trim().max(100000).optional().default(''),
+  thumbnailUrl: z.string().trim().max(40000).optional().default(''),
   driveFileId: z.string().trim().max(200).optional().default(''),
+  thumbnailFallbackUrl: z.string().trim().max(40000).optional().default(''),
   pitchingNote: z.string().max(2000).default(''),
   tracks: z.array(trackSchema).min(1, 'Add at least one track.').max(30),
 });
@@ -2180,8 +2116,9 @@ app.post(
     pLine: lockedPLine,
     releaseDate: parsed.data.releaseDate,
     coverArtUrl: parsed.data.coverArtUrl || '',
-    thumbnailUrl: parsed.data.thumbnailUrl || '',
-    driveFileId: parsed.data.driveFileId || '',
+    thumbnailUrl: parsed.data.thumbnailUrl || undefined,
+    driveFileId: parsed.data.driveFileId || undefined,
+    thumbnailFallbackUrl: parsed.data.thumbnailFallbackUrl || undefined,
     pitchingNote: parsed.data.pitchingNote,
     tracks,
     status: 'Submitted',
@@ -2196,37 +2133,137 @@ app.post(
   }),
 );
 
+const thumbnailUpdateSchema = z.object({
+  thumbnailUrl: z.string().trim().max(40000).optional(),
+  driveFileId: z.string().trim().max(200).optional(),
+  thumbnailFallbackUrl: z.string().trim().max(40000).optional(),
+});
+
 app.patch(
   '/api/releases/:id/thumbnail',
   requireAuth,
   asyncRoute(async (req: AuthedRequest, res: Response) => {
-    const id = req.params.id;
-    const { thumbnailUrl, driveFileId } = req.body || {};
-    if (typeof thumbnailUrl !== 'string') {
-      res.status(400).json({ error: 'thumbnailUrl must be a string.' });
+    const parsed = thumbnailUpdateSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid thumbnail data.' });
       return;
     }
-    const db = await readFreshDb();
-    const release = db.releases.find((r) => r.id === id);
+    const db = req.freshDb ?? (await readFreshDb());
+    const release = db.releases.find((r) => r.id === req.params.id);
     if (!release) {
       res.status(404).json({ error: 'Release not found.' });
       return;
     }
-    if (!req.currentUser) {
-      res.status(401).json({ error: 'Unauthorized.' });
+    const current = req.currentUser;
+    if (!current || (current.role !== 'admin' && release.userId !== current.id)) {
+      res.status(403).json({ error: 'Not authorized to update this release thumbnail.' });
       return;
     }
-    if (req.currentUser.role !== 'admin' && release.userId !== req.currentUser.id) {
-      res.status(403).json({ error: 'Not allowed to modify this release thumbnail.' });
-      return;
+    if (typeof parsed.data.thumbnailUrl === 'string' && parsed.data.thumbnailUrl) {
+      release.thumbnailUrl = parsed.data.thumbnailUrl;
     }
-    release.thumbnailUrl = thumbnailUrl;
-    if (typeof driveFileId === 'string') {
-      release.driveFileId = driveFileId;
+    if (typeof parsed.data.driveFileId === 'string' && parsed.data.driveFileId) {
+      release.driveFileId = parsed.data.driveFileId;
+    }
+    if (typeof parsed.data.thumbnailFallbackUrl === 'string' && parsed.data.thumbnailFallbackUrl) {
+      release.thumbnailFallbackUrl = parsed.data.thumbnailFallbackUrl;
     }
     release.updatedAt = new Date().toISOString();
     await commitDb(db, ['releases']);
-    res.json({ success: true, release });
+    res.json({ ok: true, release });
+  }),
+);
+
+// SSRF-safe admin proxy to fetch existing cover artwork bytes for client-side tiny thumbnail generation
+app.get(
+  '/api/admin/proxy-image',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const rawUrl = String(req.query.url || '').trim();
+    if (!rawUrl) {
+      res.status(400).json({ error: 'Missing image url parameter.' });
+      return;
+    }
+
+    // Handle local/R2/Supabase /api/files/:id uploads (relative or absolute same-origin URL)
+    const apiFileMatch = rawUrl.match(/\/api\/files\/([^/?#]+)/);
+    if (apiFileMatch && apiFileMatch[1]) {
+      const db = req.freshDb ?? (await readFreshDb());
+      const meta = db.files.find((f) => f.id === apiFileMatch[1]);
+      if (!meta) {
+        res.status(404).json({ error: 'Artwork file not found.' });
+        return;
+      }
+      if (meta.provider === 'r2') {
+        const signed = await getR2SignedDownloadUrl(meta.diskName);
+        const upstream = await fetch(signed);
+        if (!upstream.ok) {
+          res.status(upstream.status).json({ error: 'Could not read artwork from Cloudflare R2.' });
+          return;
+        }
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        res.setHeader('Content-Type', upstream.headers.get('content-type') || meta.mimeType || 'image/jpeg');
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.send(buf);
+        return;
+      }
+      if (meta.provider === 'supabase') {
+        const signed = await getSupabaseSignedDownloadUrl(meta.diskName);
+        const upstream = await fetch(signed);
+        if (!upstream.ok) {
+          res.status(upstream.status).json({ error: 'Could not read artwork from Supabase Storage.' });
+          return;
+        }
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        res.setHeader('Content-Type', upstream.headers.get('content-type') || meta.mimeType || 'image/jpeg');
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.send(buf);
+        return;
+      }
+      const baseDir = path.resolve(UPLOADS_DIR);
+      const safePath = path.resolve(baseDir, path.basename(meta.diskName));
+      if (!safePath.startsWith(baseDir + path.sep) || !fs.existsSync(safePath)) {
+        res.status(404).json({ error: 'Local artwork file missing.' });
+        return;
+      }
+      res.setHeader('Content-Type', meta.mimeType || 'image/jpeg');
+      res.sendFile(safePath);
+      return;
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: 'Invalid artwork URL.' });
+      return;
+    }
+    if (parsedUrl.protocol !== 'https:') {
+      res.status(400).json({ error: 'Only HTTPS artwork URLs can be proxied.' });
+      return;
+    }
+
+    const allowedOrigins = getAllowedStorageOrigins();
+    const isAllowedOrigin = allowedOrigins.includes(parsedUrl.origin);
+    if (!isAllowedOrigin) {
+      res.status(403).json({ error: 'Artwork URL origin is not an authorized storage host.' });
+      return;
+    }
+
+    const upstream = await fetch(parsedUrl.toString());
+    if (!upstream.ok) {
+      res.status(upstream.status).json({ error: 'Artwork could not be fetched from storage.' });
+      return;
+    }
+    const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+    if (!contentType.toLowerCase().startsWith('image/')) {
+      res.status(400).json({ error: 'Target URL is not an image.' });
+      return;
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(buf);
   }),
 );
 
@@ -2751,6 +2788,7 @@ app.delete(
     if (isSupabaseConfigured()) {
       await Promise.all([
         deleteRowFromSupabase('wavora_releases', target.id),
+        deleteRowFromSupabase('wavora_tickets', getCoverThumbCarrierId(target.id)),
         ...Array.from(fileIdsToRemove).map((fid) => deleteRowFromSupabase('wavora_files', fid)),
       ]);
     }

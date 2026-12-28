@@ -1,83 +1,83 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   getAuth,
-  signInWithPopup,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithPopup,
   signOut,
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-// Initialize Firebase App once
-export const firebaseApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
-export const firebaseAuth = getAuth(firebaseApp);
+export const SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
 
-export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const DRIVE_FOLDER_NAME = 'Wavora Live Cover Thumbnails';
+
+const firebaseApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+const firebaseAuth = getAuth(firebaseApp);
 
 const googleProvider = new GoogleAuthProvider();
-googleProvider.addScope(DRIVE_FILE_SCOPE);
-// Request offline/drive access
+for (const scope of SCOPES) {
+  googleProvider.addScope(scope);
+}
 googleProvider.setCustomParameters({
-  prompt: 'select_account',
+  prompt: 'consent select_account',
 });
 
-// In-memory token cache (never stored in localStorage as per security rules)
+// Keep OAuth access token strictly in memory (never localStorage or sessionStorage)
 let cachedAccessToken: string | null = null;
+let cachedFolderId: string | null = null;
 let isSigningIn = false;
 
 export function getCachedDriveToken(): string | null {
   return cachedAccessToken;
 }
 
-export function setCachedDriveToken(token: string | null): void {
-  cachedAccessToken = token;
+export function getConnectedDriveUser(): User | null {
+  return firebaseAuth.currentUser;
 }
 
-/**
- * Initializes the Firebase auth state listener.
- */
-export function initGoogleAuth(
-  onSuccess?: (user: User, token: string | null) => void,
-  onFailure?: () => void,
-) {
-  return onAuthStateChanged(firebaseAuth, async (user: User | null) => {
-    if (user) {
-      if (onSuccess) onSuccess(user, cachedAccessToken);
-    } else {
+export function initGoogleDriveAuth(
+  onUpdate: (user: User | null, accessToken: string | null) => void,
+): () => void {
+  return onAuthStateChanged(firebaseAuth, (user) => {
+    if (!user) {
       cachedAccessToken = null;
-      if (onFailure) onFailure();
+      cachedFolderId = null;
+      onUpdate(null, null);
+      return;
+    }
+    if (cachedAccessToken) {
+      onUpdate(user, cachedAccessToken);
+    } else if (!isSigningIn) {
+      onUpdate(user, null);
     }
   });
 }
 
-/**
- * Trigger official Google Sign-In with Google Drive File scope
- */
-export async function signInWithGoogleDrive(): Promise<{ user: User; accessToken: string }> {
+export async function connectGoogleDrive(): Promise<{ user: User; accessToken: string }> {
   try {
     isSigningIn = true;
     const result = await signInWithPopup(firebaseAuth, googleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('Google Sign-In completed, but no Drive access token was returned.');
+      throw new Error('Google sign-in completed, but Drive permission was not granted.');
     }
     cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
+    cachedFolderId = null;
+    return { user: result.user, accessToken: credential.accessToken };
   } finally {
     isSigningIn = false;
   }
 }
 
-/**
- * Sign out of Google session
- */
-export async function signOutGoogle(): Promise<void> {
-  await signOut(firebaseAuth);
+export async function disconnectGoogleDrive(): Promise<void> {
   cachedAccessToken = null;
+  cachedFolderId = null;
+  await signOut(firebaseAuth);
 }
 
-export interface ThumbnailGenerationResult {
+export interface ThumbnailResult {
   blob: Blob;
   dataUrl: string;
   width: number;
@@ -85,88 +85,209 @@ export interface ThumbnailGenerationResult {
   sizeBytes: number;
 }
 
+function drawResizedToCanvas(
+  source: CanvasImageSource,
+  origW: number,
+  origH: number,
+  maxDimension: number,
+  quality: number,
+): Promise<ThumbnailResult> {
+  let targetW = maxDimension;
+  let targetH = maxDimension;
+  if (origW >= origH) {
+    targetW = Math.min(maxDimension, Math.max(1, origW));
+    targetH = Math.max(1, Math.round((origH / Math.max(1, origW)) * targetW));
+  } else {
+    targetH = Math.min(maxDimension, Math.max(1, origH));
+    targetW = Math.max(1, Math.round((origW / Math.max(1, origH)) * targetH));
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return Promise.reject(new Error('Could not initialize canvas for thumbnail generation.'));
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = '#16141d';
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.drawImage(source, 0, 0, targetW, targetH);
+
+  const dataUrl = canvas.toDataURL('image/jpeg', quality);
+
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          reject(new Error('Failed to encode JPEG thumbnail.'));
+          return;
+        }
+        resolve({
+          blob,
+          dataUrl,
+          width: targetW,
+          height: targetH,
+          sizeBytes: blob.size,
+        });
+      },
+      'image/jpeg',
+      quality,
+    );
+  });
+}
+
 /**
- * Generates an ultra-compact low-resolution thumbnail (default 240x240px)
- * from a File or image source. Resulting JPEG is typically ~10-18 KB,
- * preserving visual identity while using minimal storage.
+ * Generates an ultra-compact square JPEG thumbnail (default 160x160 px, ~4-8 KB).
+ * Uses createImageBitmap for Blobs/Files to avoid crossOrigin quirks on large 3000x3000 covers.
  */
 export async function generateSmallThumbnail(
-  source: File | string,
-  maxDimension = 240,
-): Promise<ThumbnailGenerationResult> {
+  source: File | Blob | string,
+  maxDimension = 160,
+  quality = 0.62,
+): Promise<ThumbnailResult> {
+  // Fast, CORS-safe path for Blob/File sources
+  if (typeof source !== 'string' && typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(source);
+      try {
+        return await drawResizedToCanvas(bitmap, bitmap.width, bitmap.height, maxDimension, quality);
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      // Fall through to HTMLImageElement decoder below
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
-
     let objectUrl: string | null = null;
+
     if (typeof source === 'string') {
+      if (!source.startsWith('data:') && !source.startsWith('blob:')) {
+        img.crossOrigin = 'anonymous';
+      }
       img.src = source;
     } else {
       objectUrl = URL.createObjectURL(source);
       img.src = objectUrl;
     }
 
-    img.onload = () => {
+    const cleanup = () => {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+        objectUrl = null;
+      }
+    };
+
+    img.onload = async () => {
       try {
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-
-        const origW = img.naturalWidth || img.width || 3000;
-        const origH = img.naturalHeight || img.height || 3000;
-
-        let targetW = origW;
-        let targetH = origH;
-
-        if (origW >= origH) {
-          targetW = maxDimension;
-          targetH = Math.max(1, Math.round((origH / origW) * maxDimension));
-        } else {
-          targetH = maxDimension;
-          targetW = Math.max(1, Math.round((origW / origH) * maxDimension));
-        }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = targetW;
-        canvas.height = targetH;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          throw new Error('Failed to create canvas 2D context for thumbnail.');
-        }
-
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, targetW, targetH);
-
-        // Export as 65% quality JPEG for minimum payload
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
-
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              reject(new Error('Failed to generate thumbnail blob.'));
-              return;
-            }
-            resolve({
-              blob,
-              dataUrl,
-              width: targetW,
-              height: targetH,
-              sizeBytes: blob.size,
-            });
-          },
-          'image/jpeg',
-          0.65,
+        const res = await drawResizedToCanvas(
+          img,
+          img.naturalWidth || img.width || 160,
+          img.naturalHeight || img.height || 160,
+          maxDimension,
+          quality,
         );
+        cleanup();
+        resolve(res);
       } catch (err) {
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        reject(err);
+        cleanup();
+        reject(err instanceof Error ? err : new Error('Failed to resize cover artwork.'));
       }
     };
 
     img.onerror = () => {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      reject(new Error('Failed to load image for thumbnail generation.'));
+      cleanup();
+      reject(new Error('Could not decode cover artwork image for thumbnail.'));
     };
   });
+}
+
+async function parseGoogleApiError(res: Response, fallback: string): Promise<string> {
+  const raw = await res.text().catch(() => '');
+  let msg = fallback;
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: { message?: string; status?: string; errors?: { reason?: string }[] };
+    };
+    const apiMsg = parsed.error?.message || '';
+    const reason = parsed.error?.errors?.[0]?.reason || '';
+    if (reason === 'accessNotConfigured' || apiMsg.toLowerCase().includes('has not been used in project')) {
+      return 'Google Drive API is disabled in your Google Cloud project. Enable Google Drive API in Cloud Console and try again.';
+    }
+    if (
+      reason === 'insufficientPermissions' ||
+      apiMsg.toLowerCase().includes('insufficient authentication scopes')
+    ) {
+      return 'Google Drive permission was not granted. Click Connect Google Drive and allow the Drive file checkbox.';
+    }
+    if (apiMsg) msg = apiMsg;
+  } catch {
+    if (raw.trim()) msg = raw.trim().slice(0, 180);
+  }
+  return msg;
+}
+
+async function getOrCreateThumbnailsFolder(accessToken: string): Promise<string | null> {
+  if (cachedFolderId) return cachedFolderId;
+
+  const q = encodeURIComponent(
+    `name = '${DRIVE_FOLDER_NAME}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+  );
+  const searchRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=1`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+  );
+
+  if (searchRes.status === 401) {
+    cachedAccessToken = null;
+    throw new Error('Google Drive session expired. Please reconnect Google Drive.');
+  }
+
+  if (!searchRes.ok) {
+    const errMsg = await parseGoogleApiError(searchRes, 'Unable to access Google Drive folder.');
+    throw new Error(errMsg);
+  }
+
+  const data = (await searchRes.json()) as { files?: { id: string }[] };
+  if (data.files && data.files[0]?.id) {
+    cachedFolderId = data.files[0].id;
+    return cachedFolderId;
+  }
+
+  const createRes = await fetch('https://www.googleapis.com/drive/v3/files?fields=id', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: DRIVE_FOLDER_NAME,
+      mimeType: 'application/vnd.google-apps.folder',
+    }),
+  });
+
+  if (createRes.status === 401) {
+    cachedAccessToken = null;
+    throw new Error('Google Drive session expired. Please reconnect Google Drive.');
+  }
+
+  if (!createRes.ok) {
+    return null;
+  }
+
+  const folder = (await createRes.json()) as { id?: string };
+  if (folder.id) {
+    cachedFolderId = folder.id;
+    return folder.id;
+  }
+  return null;
 }
 
 export interface DriveUploadResult {
@@ -178,63 +299,72 @@ export interface DriveUploadResult {
 }
 
 /**
- * Uploads a thumbnail blob to the connected user's Google Drive via Drive v3 API.
- * Sets permission so the thumbnail image can be read/viewed by artists and admins.
+ * Uploads the tiny JPEG thumbnail into "Wavora Live Cover Thumbnails" in Google Drive,
+ * grants anyone-with-link read access so both artists and admins can render it cleanly,
+ * and returns the direct CDN URL.
  */
 export async function uploadThumbnailToGoogleDrive(
   blob: Blob,
   releaseTitle: string,
   accessToken: string,
 ): Promise<DriveUploadResult> {
-  const boundary = '-------WAVORA_DRIVE_MULTIPART_BOUNDARY';
-  const cleanTitle = (releaseTitle || 'release')
+  let folderId: string | null = null;
+  try {
+    folderId = await getOrCreateThumbnailsFolder(accessToken);
+  } catch (err) {
+    // Propagate critical auth/API-disabled/permission errors immediately
+    const msg = err instanceof Error ? err.message : '';
+    if (
+      msg.includes('expired') ||
+      msg.includes('disabled') ||
+      msg.includes('permission was not granted')
+    ) {
+      throw err;
+    }
+    console.warn('Could not locate/create Drive folder, uploading to Drive root:', err);
+  }
+
+  const safeTitle = (releaseTitle || 'release')
     .replace(/[^a-zA-Z0-9_\- ]/g, '')
     .trim()
-    .replace(/\s+/g, '_');
-  const fileName = `wavora_thumb_${cleanTitle}_${Date.now()}.jpg`;
+    .replace(/\s+/g, '_')
+    .slice(0, 60);
+  const fileName = `wavora_thumb_${safeTitle || 'cover'}_${Date.now()}.jpg`;
 
-  const metadata = {
+  const metadata: Record<string, unknown> = {
     name: fileName,
     mimeType: 'image/jpeg',
-    description: `Wavora Live Low-Res Thumbnail for "${releaseTitle}". Backup to persist cover art display even if primary Cloudflare files are deleted.`,
+    description: `Wavora Live tiny cover art thumbnail for "${releaseTitle}". Keeps artwork visible even if high-res files are deleted from Cloudflare.`,
     appProperties: {
       app: 'WavoraLive',
       purpose: 'coverArtThumbnail',
-      uploadedAt: new Date().toISOString(),
     },
   };
+  if (folderId) {
+    metadata.parents = [folderId];
+  }
 
-  const metadataPart =
-    `--${boundary}\r\n` +
-    'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
-    JSON.stringify(metadata) +
-    '\r\n';
+  const boundary = `-------wavora_drive_${Math.random().toString(36).slice(2)}`;
+  const encoder = new TextEncoder();
+  const metaPart = encoder.encode(
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`,
+  );
+  const mediaHeader = encoder.encode(`--${boundary}\r\nContent-Type: image/jpeg\r\n\r\n`);
+  const mediaBytes = new Uint8Array(await blob.arrayBuffer());
+  const footer = encoder.encode(`\r\n--${boundary}--`);
 
-  const mediaHeader =
-    `--${boundary}\r\n` +
-    'Content-Type: image/jpeg\r\n\r\n';
-
-  const footer = `\r\n--${boundary}--`;
-
-  const blobArrayBuffer = await blob.arrayBuffer();
-  const textEncoder = new TextEncoder();
-  const metaBytes = textEncoder.encode(metadataPart);
-  const mediaHeaderBytes = textEncoder.encode(mediaHeader);
-  const footerBytes = textEncoder.encode(footer);
-
-  const fullPayload = new Uint8Array(
-    metaBytes.byteLength + mediaHeaderBytes.byteLength + blobArrayBuffer.byteLength + footerBytes.byteLength,
+  const body = new Uint8Array(
+    metaPart.byteLength + mediaHeader.byteLength + mediaBytes.byteLength + footer.byteLength,
   );
   let offset = 0;
-  fullPayload.set(metaBytes, offset);
-  offset += metaBytes.byteLength;
-  fullPayload.set(mediaHeaderBytes, offset);
-  offset += mediaHeaderBytes.byteLength;
-  fullPayload.set(new Uint8Array(blobArrayBuffer), offset);
-  offset += blobArrayBuffer.byteLength;
-  fullPayload.set(footerBytes, offset);
+  body.set(metaPart, offset);
+  offset += metaPart.byteLength;
+  body.set(mediaHeader, offset);
+  offset += mediaHeader.byteLength;
+  body.set(mediaBytes, offset);
+  offset += mediaBytes.byteLength;
+  body.set(footer, offset);
 
-  // 1. Upload file to Google Drive
   const uploadRes = await fetch(
     'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink,thumbnailLink',
     {
@@ -243,20 +373,21 @@ export async function uploadThumbnailToGoogleDrive(
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': `multipart/related; boundary=${boundary}`,
       },
-      body: fullPayload,
+      body,
     },
   );
 
+  if (uploadRes.status === 401) {
+    cachedAccessToken = null;
+    throw new Error('Google Drive session expired. Please reconnect Google Drive.');
+  }
+
   if (!uploadRes.ok) {
-    const errorText = await uploadRes.text();
-    let message = 'Failed to upload thumbnail to Google Drive.';
-    try {
-      const parsed = JSON.parse(errorText);
-      if (parsed.error?.message) message = parsed.error.message;
-    } catch {
-      // ignore
-    }
-    throw new Error(message);
+    const errMsg = await parseGoogleApiError(
+      uploadRes,
+      'Failed to upload cover thumbnail to Google Drive.',
+    );
+    throw new Error(errMsg);
   }
 
   const fileData = (await uploadRes.json()) as {
@@ -266,7 +397,7 @@ export async function uploadThumbnailToGoogleDrive(
     thumbnailLink?: string;
   };
 
-  // 2. Set permission to reader for anyone with link, so the thumbnail renders in <img> tags
+  // Allow read-only link viewing so both artists and admins see the thumbnail in <img>
   try {
     await fetch(`https://www.googleapis.com/drive/v3/files/${fileData.id}/permissions`, {
       method: 'POST',
@@ -274,17 +405,13 @@ export async function uploadThumbnailToGoogleDrive(
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        role: 'reader',
-        type: 'anyone',
-      }),
+      body: JSON.stringify({ role: 'reader', type: 'anyone' }),
     });
-  } catch (err) {
-    console.warn('Could not set public permission on Google Drive file:', err);
+  } catch {
+    // Non-fatal; Google Drive upload still succeeded
   }
 
-  // Google's direct CDN image rendering endpoint for Drive files
-  const directEmbedUrl = `https://lh3.googleusercontent.com/d/${fileData.id}=w400`;
+  const directEmbedUrl = `https://lh3.googleusercontent.com/d/${fileData.id}=w240`;
 
   return {
     fileId: fileData.id,

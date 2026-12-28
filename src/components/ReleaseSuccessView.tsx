@@ -482,6 +482,8 @@ export function ReleaseSuccessView({
           <div className="flex items-center gap-3.5 min-w-0">
             <CoverArt
               src={release.coverArtUrl}
+              thumbnailUrl={release.thumbnailUrl}
+              fallbackUrl={release.thumbnailFallbackUrl}
               alt={activeTrack?.trackName || release.releaseName}
               className="w-14 h-14 rounded-2xl shrink-0"
             />
@@ -625,6 +627,8 @@ export function ReleaseSuccessView({
             {/* Cover Art */}
             <CoverArt
               src={release.coverArtUrl}
+              thumbnailUrl={release.thumbnailUrl}
+              fallbackUrl={release.thumbnailFallbackUrl}
               alt={release.releaseName}
               className="relative z-10 w-40 h-40 sm:w-52 sm:h-52 rounded-[24px] shadow-2xl border border-white/20"
             />
