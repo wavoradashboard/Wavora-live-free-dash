@@ -46,7 +46,7 @@ import type {
 } from '../types';
 import { CoverArt, Modal, StatusBadge } from './ui';
 
-type ReleaseQueueFilter = 'active' | 'stage1' | 'stage2' | 'audit';
+type ReleaseQueueFilter = 'active' | 'stage1' | 'stage2' | 'live' | 'rejected';
 
 export function AdminSuiteView({
   snapshot,
@@ -171,15 +171,43 @@ export function AdminSuiteView({
     }
   }
 
+  const releaseQueueCounts = useMemo(() => {
+    let active = 0;
+    let stage1 = 0;
+    let stage2 = 0;
+    let live = 0;
+    let rejected = 0;
+    for (const r of snapshot.releases) {
+      if (r.status === 'Submitted') {
+        stage1 += 1;
+        active += 1;
+      } else if (r.status === 'Approved') {
+        stage2 += 1;
+        active += 1;
+      } else if (r.status === 'Live') {
+        live += 1;
+      } else if (r.status === 'Rejected') {
+        rejected += 1;
+      }
+    }
+    return { active, stage1, stage2, live, rejected };
+  }, [snapshot.releases]);
+
   // Filter releases by queue stage
   const filteredReleases = useMemo(() => {
+    const sortByRecentUpdate = (list: ReleaseRecord[]) =>
+      [...list].sort((a, b) =>
+        (b.updatedAt || b.submittedAt).localeCompare(a.updatedAt || a.submittedAt),
+      );
     switch (queueFilter) {
       case 'stage1':
         return snapshot.releases.filter((r) => r.status === 'Submitted');
       case 'stage2':
         return snapshot.releases.filter((r) => r.status === 'Approved');
-      case 'audit':
-        return snapshot.releases.filter((r) => r.status === 'Live' || r.status === 'Rejected');
+      case 'live':
+        return sortByRecentUpdate(snapshot.releases.filter((r) => r.status === 'Live'));
+      case 'rejected':
+        return sortByRecentUpdate(snapshot.releases.filter((r) => r.status === 'Rejected'));
       default:
         return snapshot.releases.filter((r) => r.status === 'Submitted' || r.status === 'Approved');
     }
@@ -1079,26 +1107,47 @@ export function AdminSuiteView({
           {activeTab === 'releases' && (
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                <div className="flex flex-wrap items-center gap-2">
                   {([
-                    { id: 'active', label: 'Active Queue' },
-                    { id: 'stage1', label: 'Stage 1 Audit' },
-                    { id: 'stage2', label: 'Stage 2 Ready' },
-                    { id: 'audit', label: 'Audit Log' },
-                  ] as { id: ReleaseQueueFilter; label: string }[]).map((pill) => (
-                    <button
-                      key={pill.id}
-                      type="button"
-                      onClick={() => setQueueFilter(pill.id)}
-                      className={`shrink-0 min-h-[40px] px-4 py-2 rounded-full text-xs font-semibold cursor-pointer ${
-                        queueFilter === pill.id
-                          ? 'bg-[#cfa7b8] text-[#16141d]'
-                          : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]'
-                      }`}
-                    >
-                      {pill.label}
-                    </button>
-                  ))}
+                    { id: 'active', label: 'Active Queue', count: releaseQueueCounts.active },
+                    { id: 'stage1', label: 'Stage 1 Audit', count: releaseQueueCounts.stage1 },
+                    { id: 'stage2', label: 'Stage 2 Ready', count: releaseQueueCounts.stage2 },
+                    { id: 'live', label: 'Live Log', count: releaseQueueCounts.live },
+                    { id: 'rejected', label: 'Rejected Log', count: releaseQueueCounts.rejected },
+                  ] as { id: ReleaseQueueFilter; label: string; count: number }[]).map((pill) => {
+                    const isSelected = queueFilter === pill.id;
+                    const activeClass =
+                      pill.id === 'live'
+                        ? 'bg-[#c4d1ca] text-[#16141d]'
+                        : pill.id === 'rejected'
+                          ? 'bg-[#dfb0b3] text-[#16141d]'
+                          : 'bg-[#cfa7b8] text-[#16141d]';
+                    const idleClass =
+                      pill.id === 'live'
+                        ? 'bg-[#c4d1ca]/10 text-[#c4d1ca] hover:bg-[#c4d1ca]/18 border border-[#c4d1ca]/25'
+                        : pill.id === 'rejected'
+                          ? 'bg-[#dfb0b3]/10 text-[#dfb0b3] hover:bg-[#dfb0b3]/18 border border-[#dfb0b3]/25'
+                          : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]';
+                    return (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        onClick={() => setQueueFilter(pill.id)}
+                        className={`shrink-0 min-h-[40px] px-3.5 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                          isSelected ? activeClass : idleClass
+                        }`}
+                      >
+                        <span>{pill.label}</span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold font-tabular ${
+                            isSelected ? 'bg-[#16141d]/18 text-[#16141d]' : 'bg-white/10 text-current'
+                          }`}
+                        >
+                          {pill.count}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1184,7 +1233,11 @@ export function AdminSuiteView({
 
               {filteredReleases.length === 0 ? (
                 <div className="yume-card rounded-[28px] p-10 text-center text-sm text-[#a198ac]">
-                  No releases in this queue view.
+                  {queueFilter === 'live'
+                    ? 'No live releases logged yet.'
+                    : queueFilter === 'rejected'
+                      ? 'No rejected releases logged yet.'
+                      : 'No releases in this queue view.'}
                 </div>
               ) : (
                 filteredReleases.map((rel) => (

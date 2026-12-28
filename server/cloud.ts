@@ -100,9 +100,55 @@ export async function pingSupabase(): Promise<{
 const SPOTIFY_MAPPING_CARRIER_CATEGORY = '__SPOTIFY_MAPPING__';
 export const COVER_THUMB_CARRIER_CATEGORY = '__COVER_THUMB__';
 const USER_PLAN_CARRIER_CATEGORY = '__USER_PLAN__';
+const FILE_META_CARRIER_CATEGORY = '__FILE_META__';
 
 export function getCoverThumbCarrierId(releaseId: string): string {
   return `cthumb_${releaseId}`;
+}
+
+export function getFileMetaCarrierId(fileId: string): string {
+  return `fmeta_${fileId}`;
+}
+
+interface FileMetaCarrierPayload {
+  fileId: string;
+  safeFilename?: string;
+  kind?: 'cover' | 'audio';
+  publicUrl?: string;
+}
+
+function toSupabaseFileMetaCarrierTicketRow(f: StoredFileMeta) {
+  const payload: FileMetaCarrierPayload = {
+    fileId: f.id,
+    safeFilename: f.safeFilename || '',
+    kind: f.kind,
+    publicUrl: f.publicUrl || '',
+  };
+  return {
+    id: getFileMetaCarrierId(f.id),
+    user_id: f.uploadedBy,
+    artist_name: f.kind || 'file',
+    artist_email: '',
+    subject: `File Meta: ${f.safeFilename || f.originalName}`,
+    category: FILE_META_CARRIER_CATEGORY,
+    message: JSON.stringify(payload),
+    status: 'Resolved',
+    admin_reply: '',
+    created_at: f.createdAt || new Date().toISOString(),
+    updated_at: f.createdAt || new Date().toISOString(),
+  };
+}
+
+function isMissingFileMetaColumnError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    code === 'PGRST204' ||
+    code === '42703' ||
+    ((msg.includes('public_url') || msg.includes('safe_filename') || msg.includes('kind')) &&
+      (msg.includes('column') || msg.includes('schema cache') || msg.includes('could not find')))
+  );
 }
 
 export function getUserPlanCarrierId(userId: string): string {
@@ -267,6 +313,7 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
       ifscCode: '',
       accountHolderName: String(r.name),
     },
+    emailVerified: true,
     passwordHash: String(r.password_hash),
     createdAt: String(r.created_at),
   }));
@@ -353,6 +400,7 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
   const carrierMappings: SpotifyMappingRequest[] = [];
   const carrierThumbs = new Map<string, CoverThumbCarrierPayload>();
   const carrierPlans = new Map<string, 'Free' | 'Pro'>();
+  const carrierFileMeta = new Map<string, FileMetaCarrierPayload>();
   const tickets: SupportTicket[] = [];
   for (const r of ticketsRes.data || []) {
     const category = String((r as Record<string, unknown>).category || '');
@@ -383,6 +431,17 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
         const parsed = JSON.parse(String((r as Record<string, unknown>).message || '{}')) as UserPlanCarrierPayload;
         if (parsed && parsed.userId && (parsed.plan === 'Pro' || parsed.plan === 'Free')) {
           carrierPlans.set(parsed.userId, parsed.plan);
+          continue;
+        }
+      } catch {
+        // Ignore malformed carrier row
+      }
+    }
+    if (category === FILE_META_CARRIER_CATEGORY) {
+      try {
+        const parsed = JSON.parse(String((r as Record<string, unknown>).message || '{}')) as FileMetaCarrierPayload;
+        if (parsed && parsed.fileId) {
+          carrierFileMeta.set(parsed.fileId, parsed);
           continue;
         }
       } catch {
@@ -471,21 +530,32 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     createdAt: String(r.created_at),
   }));
 
-  const files: StoredFileMeta[] = (filesRes.data || []).map((r: Record<string, unknown>) => ({
-    id: String(r.id),
-    originalName: String(r.original_name),
-    mimeType: String(r.mime_type),
-    diskName: String(r.storage_key),
-    size: Number(r.size || 0),
-    uploadedBy: String(r.uploaded_by),
-    createdAt: String(r.created_at),
-    provider:
-      r.storage_provider === 'r2'
-        ? 'r2'
-        : r.storage_provider === 'supabase'
-          ? 'supabase'
-          : 'local',
-  }));
+  const files: StoredFileMeta[] = (filesRes.data || []).map((r: Record<string, unknown>) => {
+    const id = String(r.id);
+    const carrier = carrierFileMeta.get(id);
+    const safeFilename = (r.safe_filename ? String(r.safe_filename) : '') || carrier?.safeFilename || undefined;
+    const rawKind = (r.kind ? String(r.kind) : '') || carrier?.kind || '';
+    const kind = rawKind === 'cover' || rawKind === 'audio' ? rawKind : undefined;
+    const publicUrl = (r.public_url ? String(r.public_url) : '') || carrier?.publicUrl || undefined;
+    return {
+      id,
+      originalName: String(r.original_name),
+      ...(safeFilename ? { safeFilename } : {}),
+      mimeType: String(r.mime_type),
+      diskName: String(r.storage_key),
+      size: Number(r.size || 0),
+      uploadedBy: String(r.uploaded_by),
+      createdAt: String(r.created_at),
+      provider:
+        r.storage_provider === 'r2'
+          ? 'r2'
+          : r.storage_provider === 'supabase'
+            ? 'supabase'
+            : 'local',
+      ...(kind ? { kind } : {}),
+      ...(publicUrl ? { publicUrl } : {}),
+    };
+  });
 
   return {
     users,
@@ -736,11 +806,14 @@ function toSupabaseFileRow(f: StoredFileMeta) {
   return {
     id: f.id,
     original_name: f.originalName,
+    safe_filename: f.safeFilename || '',
     mime_type: f.mimeType,
     storage_key: f.diskName,
     storage_provider: f.provider || 'local',
     size: f.size,
     uploaded_by: f.uploadedBy,
+    kind: f.kind || '',
+    public_url: f.publicUrl || '',
     created_at: f.createdAt,
   };
 }
@@ -766,10 +839,11 @@ export async function pushDatabaseToSupabase(
   const includeAll = !tables || tables.length === 0;
   const want = (k: DbCollectionKey) => includeAll || tables!.includes(k);
 
-  const tasks: Promise<void>[] = [];
   if (want('users')) {
-    tasks.push(upsertUsersWithPlanFallback(sb, db.users));
+    await upsertUsersWithPlanFallback(sb, db.users);
   }
+
+  const tasks: Promise<void>[] = [];
   if (want('labels')) {
     tasks.push(upsertTableRows(sb, 'wavora_labels', db.labels.map(toSupabaseLabelRow)));
   }
@@ -849,7 +923,38 @@ export async function pushDatabaseToSupabase(
     tasks.push(upsertTableRows(sb, 'wavora_broadcasts', db.broadcasts.map(toSupabaseBroadcastRow)));
   }
   if (want('files')) {
-    tasks.push(upsertTableRows(sb, 'wavora_files', db.files.map(toSupabaseFileRow)));
+    const fileRows = db.files.map(toSupabaseFileRow);
+    const metaCarriers = db.files
+      .filter((f) => Boolean(f.publicUrl || f.safeFilename || f.kind))
+      .map(toSupabaseFileMetaCarrierTicketRow);
+
+    if (fileRows.length > 0) {
+      tasks.push(
+        (async () => {
+          const { error } = await sb.from('wavora_files').upsert(fileRows, { onConflict: 'id' });
+          if (error) {
+            if (isMissingFileMetaColumnError(error)) {
+              const strippedRows = fileRows.map((row) => {
+                const { safe_filename: _s, kind: _k, public_url: _p, ...rest } = row;
+                return rest;
+              });
+              const fallback = await sb.from('wavora_files').upsert(strippedRows, { onConflict: 'id' });
+              if (fallback.error) {
+                throw new Error(`Supabase upsert wavora_files error: ${fallback.error.message}`);
+              }
+            } else {
+              throw new Error(`Supabase upsert wavora_files error: ${error.message}`);
+            }
+          }
+          if (metaCarriers.length > 0) {
+            const carrierRes = await sb.from('wavora_tickets').upsert(metaCarriers, { onConflict: 'id' });
+            if (carrierRes.error) {
+              console.warn('Supabase file meta carrier upsert warning:', carrierRes.error.message);
+            }
+          }
+        })(),
+      );
+    }
   }
 
   await Promise.all(tasks);

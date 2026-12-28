@@ -28,12 +28,15 @@ export interface StoredUser extends UserProfile {
 export interface StoredFileMeta {
   id: string;
   originalName: string;
+  safeFilename?: string;
   mimeType: string;
   diskName: string;
   size: number;
   uploadedBy: string;
   createdAt: string;
   provider?: 'local' | 'r2' | 'supabase';
+  kind?: 'cover' | 'audio';
+  publicUrl?: string;
 }
 
 export interface DatabaseState {
@@ -57,7 +60,6 @@ const DB_PATH = path.join(DATA_DIR, 'db.json');
 
 export const ADMIN_EMAILS = new Set([
   'admin@g.g',
-  'wavoradashboard@gmail.com',
   'admin@yume.fm',
 ]);
 
@@ -119,9 +121,18 @@ export function hashPassword(password: string): string {
 
 export function verifyPassword(password: string, stored: string): boolean {
   const parts = stored.split(':');
-  if (parts.length !== 2) return false;
-  const [salt, expectedHex] = parts;
-  if (!salt || !expectedHex) return false;
+  let salt = '';
+  let expectedHex = '';
+  if (parts.length === 3 && parts[0] === 'scrypt') {
+    salt = parts[1];
+    expectedHex = parts[2];
+  } else if (parts.length === 2) {
+    salt = parts[0];
+    expectedHex = parts[1];
+  } else {
+    return false;
+  }
+  if (!salt || !expectedHex || !/^[0-9a-f]+$/i.test(expectedHex)) return false;
   const derived = crypto.scryptSync(password, salt, 64);
   const expected = Buffer.from(expectedHex, 'hex');
   if (derived.length !== expected.length) return false;
@@ -133,6 +144,7 @@ export function sanitizeUser(user: StoredUser): UserProfile {
   return {
     ...profile,
     plan: user.plan === 'Pro' ? 'Pro' : 'Free',
+    emailVerified: user.emailVerified ?? true,
   };
 }
 

@@ -183,5 +183,8 @@ on conflict (id) do nothing;
 -- Safe migration for existing databases (optional; backend also auto-falls back if omitted)
 alter table public.wavora_releases add column if not exists thumbnail_url text not null default '';
 alter table public.wavora_releases add column if not exists drive_file_id text not null default '';
+alter table public.wavora_files add column if not exists safe_filename text not null default '';
+alter table public.wavora_files add column if not exists kind text not null default '';
+alter table public.wavora_files add column if not exists public_url text not null default '';
 alter table public.wavora_users drop constraint if exists wavora_users_plan_check;
 alter table public.wavora_users add constraint wavora_users_plan_check check (plan in ('Free', 'Pro'));

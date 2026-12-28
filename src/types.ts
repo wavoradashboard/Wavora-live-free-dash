@@ -24,6 +24,8 @@ export interface UserProfile {
   authorizedCLines: string[];
   authorizedPLines: string[];
   payoutDetails: PayoutDetails;
+  emailVerified?: boolean;
+  applicationNote?: string;
   createdAt: string;
 }
 

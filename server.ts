@@ -51,6 +51,7 @@ import {
   uploadBufferToSupabaseStorage,
   uploadR2MultipartPart,
 } from './server/cloud.ts';
+import { mergeWavoraMigrationSeed } from './server/migrationSeed.ts';
 import {
   isEmailConfigured,
   notifyNewArtistApplication,
@@ -443,64 +444,82 @@ app.get(
       res.status(404).json({ error: 'File not found.' });
       return;
     }
-  const rawBaseName = path.basename(meta.originalName || meta.diskName || 'download');
-  const existingExt = path.extname(rawBaseName).replace(/[^a-zA-Z0-9.]/g, '').toLowerCase();
-  const diskExt = path.extname(meta.diskName || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase();
-  const mimeFallbackExt =
-    meta.mimeType === 'audio/wav'
-      ? '.wav'
-      : meta.mimeType === 'audio/mpeg'
-        ? '.mp3'
-        : meta.mimeType === 'audio/flac'
-          ? '.flac'
-          : meta.mimeType === 'image/png'
-            ? '.png'
-            : meta.mimeType === 'image/webp'
-              ? '.webp'
-              : meta.mimeType === 'image/jpeg'
-                ? '.jpg'
-                : '';
-  const finalExt = existingExt || diskExt || mimeFallbackExt;
-  const baseWithoutExt = (existingExt ? rawBaseName.slice(0, -existingExt.length) : rawBaseName)
-    .replace(/[^a-zA-Z0-9._-]/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 140) || 'wavora-file';
-  const cleanName = `${baseWithoutExt}${finalExt}`;
-  if (meta.provider === 'r2' && isR2Configured()) {
-    try {
-      const signed = await getR2SignedDownloadUrl(
-        meta.diskName,
-        req.query.download === '1' ? cleanName : undefined,
-      );
-      res.redirect(302, signed);
-      return;
-    } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to fetch file from R2.' });
-      return;
+    const rawBaseName = path.basename(
+      meta.safeFilename || meta.originalName || meta.diskName || 'download',
+    );
+    const existingExt = path.extname(rawBaseName).replace(/[^a-zA-Z0-9.]/g, '').toLowerCase();
+    const diskExt = path.extname(meta.diskName || '').replace(/[^a-zA-Z0-9.]/g, '').toLowerCase();
+    const mimeFallbackExt =
+      meta.mimeType === 'audio/wav'
+        ? '.wav'
+        : meta.mimeType === 'audio/mpeg'
+          ? '.mp3'
+          : meta.mimeType === 'audio/flac'
+            ? '.flac'
+            : meta.mimeType === 'image/png'
+              ? '.png'
+              : meta.mimeType === 'image/webp'
+                ? '.webp'
+                : meta.mimeType === 'image/jpeg'
+                  ? '.jpg'
+                  : '';
+    const finalExt = existingExt || diskExt || mimeFallbackExt;
+    const baseWithoutExt = (existingExt ? rawBaseName.slice(0, -existingExt.length) : rawBaseName)
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 140) || 'wavora-file';
+    const cleanName = `${baseWithoutExt}${finalExt}`;
+    const preferredDownloadName = meta.safeFilename?.trim() || cleanName;
+    if (meta.publicUrl && /^https?:\/\//i.test(meta.publicUrl)) {
+      try {
+        const targetUrl = new URL(meta.publicUrl);
+        if (
+          req.query.download === '1' &&
+          /\/storage\/v1\/object\/(?:public|sign)\//.test(targetUrl.pathname)
+        ) {
+          targetUrl.searchParams.set('download', preferredDownloadName);
+        }
+        res.redirect(302, targetUrl.toString());
+        return;
+      } catch {
+        // Fall back to provider lookup if malformed
+      }
     }
-  }
-  if (meta.provider === 'supabase' && isSupabaseStorageConfigured()) {
-    try {
-      if (req.query.download === '1') {
-        const signed = await getSupabaseSignedDownloadUrl(meta.diskName, cleanName);
+    if (meta.provider === 'r2' && isR2Configured()) {
+      try {
+        const signed = await getR2SignedDownloadUrl(
+          meta.diskName,
+          req.query.download === '1' ? cleanName : undefined,
+        );
         res.redirect(302, signed);
         return;
-      }
-      const pubUrl = getSupabaseStoragePublicUrl(meta.diskName);
-      if (pubUrl) {
-        res.redirect(302, pubUrl);
+      } catch (err) {
+        res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to fetch file from R2.' });
         return;
       }
-      const signed = await getSupabaseSignedDownloadUrl(meta.diskName);
-      res.redirect(302, signed);
-      return;
-    } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : 'Unable to fetch file from Supabase Storage.',
-      });
-      return;
     }
-  }
+    if (meta.provider === 'supabase' && isSupabaseStorageConfigured()) {
+      try {
+        if (req.query.download === '1') {
+          const signed = await getSupabaseSignedDownloadUrl(meta.diskName, cleanName);
+          res.redirect(302, signed);
+          return;
+        }
+        const pubUrl = getSupabaseStoragePublicUrl(meta.diskName);
+        if (pubUrl) {
+          res.redirect(302, pubUrl);
+          return;
+        }
+        const signed = await getSupabaseSignedDownloadUrl(meta.diskName);
+        res.redirect(302, signed);
+        return;
+      } catch (err) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Unable to fetch file from Supabase Storage.',
+        });
+        return;
+      }
+    }
   const baseDir = path.resolve(UPLOADS_DIR);
   const safePath = path.resolve(baseDir, path.basename(meta.diskName));
   if (!safePath.startsWith(baseDir + path.sep) || !fs.existsSync(safePath)) {
@@ -2185,13 +2204,26 @@ app.get(
       return;
     }
 
+    const db = req.freshDb ?? (await readFreshDb());
+
     // Handle local/R2/Supabase /api/files/:id uploads (relative or absolute same-origin URL)
     const apiFileMatch = rawUrl.match(/\/api\/files\/([^/?#]+)/);
     if (apiFileMatch && apiFileMatch[1]) {
-      const db = req.freshDb ?? (await readFreshDb());
       const meta = db.files.find((f) => f.id === apiFileMatch[1]);
       if (!meta) {
         res.status(404).json({ error: 'Artwork file not found.' });
+        return;
+      }
+      if (meta.publicUrl && /^https?:\/\//i.test(meta.publicUrl)) {
+        const upstream = await fetch(meta.publicUrl);
+        if (!upstream.ok) {
+          res.status(upstream.status).json({ error: 'Could not read artwork from storage URL.' });
+          return;
+        }
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        res.setHeader('Content-Type', upstream.headers.get('content-type') || meta.mimeType || 'image/jpeg');
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.send(buf);
         return;
       }
       if (meta.provider === 'r2') {
@@ -2243,8 +2275,17 @@ app.get(
       return;
     }
 
-    const allowedOrigins = getAllowedStorageOrigins();
-    const isAllowedOrigin = allowedOrigins.includes(parsedUrl.origin);
+    const allowedOrigins = new Set(getAllowedStorageOrigins());
+    for (const fileMeta of db.files) {
+      if (fileMeta.publicUrl) {
+        try {
+          allowedOrigins.add(new URL(fileMeta.publicUrl).origin);
+        } catch {
+          // ignore invalid publicUrl
+        }
+      }
+    }
+    const isAllowedOrigin = allowedOrigins.has(parsedUrl.origin);
     if (!isAllowedOrigin) {
       res.status(403).json({ error: 'Artwork URL origin is not an authorized storage host.' });
       return;
@@ -2736,7 +2777,9 @@ app.delete(
           if (meta.provider === 'r2') {
             r2KeysToDelete.add(meta.diskName);
           } else if (meta.provider === 'supabase') {
-            supabaseKeysToDelete.add(meta.diskName);
+            if (!meta.publicUrl || extractSupabaseKeyFromUrl(meta.publicUrl)) {
+              supabaseKeysToDelete.add(meta.diskName);
+            }
           } else {
             localFilesToDelete.add(meta.diskName);
           }
@@ -3029,8 +3072,11 @@ app.delete(
       if (f.uploadedBy === target.id && !sharedFileIds.has(f.id)) {
         fileIdsToRemove.add(f.id);
         if (f.provider === 'r2') r2KeysToDelete.add(f.diskName);
-        else if (f.provider === 'supabase') supabaseKeysToDelete.add(f.diskName);
-        else localFilesToDelete.add(f.diskName);
+        else if (f.provider === 'supabase') {
+          if (!f.publicUrl || extractSupabaseKeyFromUrl(f.publicUrl)) {
+            supabaseKeysToDelete.add(f.diskName);
+          }
+        } else localFilesToDelete.add(f.diskName);
       }
     }
 
@@ -3388,6 +3434,19 @@ async function ensureAdminAccount() {
   }
 }
 
+async function ensureWavoraMigrationSeed() {
+  const db = readDb();
+  const { changedTables, addedCounts } = mergeWavoraMigrationSeed(db);
+  if (changedTables.length > 0) {
+    await commitDb(db, changedTables).catch((err) => {
+      console.error('Migration seed commit failed:', err instanceof Error ? err.message : err);
+    });
+    console.log(
+      `Wavora migration seed applied: +${addedCounts.users} users, +${addedCounts.labels} labels, +${addedCounts.artists} artists, +${addedCounts.files} files, +${addedCounts.releases} releases.`,
+    );
+  }
+}
+
 let readyPromise: Promise<void> | null = null;
 
 export function ensureServerReady(): Promise<void> {
@@ -3412,6 +3471,7 @@ export function ensureServerReady(): Promise<void> {
         }
       }
       await ensureAdminAccount();
+      await ensureWavoraMigrationSeed();
     })();
   }
   return readyPromise;
