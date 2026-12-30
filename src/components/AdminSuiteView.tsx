@@ -34,7 +34,6 @@ import {
   initGoogleDriveAuth,
   uploadThumbnailToGoogleDrive,
 } from '../lib/googleDrive';
-import { resizeImageForPearReview } from '../lib/pearImage';
 import { formatCurrency, formatDate, formatMonth, getPlanConfig, severityClasses } from '../lib/format';
 import type {
   AdminTabId,
@@ -45,7 +44,6 @@ import type {
   ReleaseRecord,
   UserProfile,
 } from '../types';
-import { PearMark } from './PearAssistant';
 import { CoverArt, Modal, StatusBadge } from './ui';
 
 type ReleaseQueueFilter = 'active' | 'stage1' | 'processing' | 'stage2' | 'live' | 'rejected';
@@ -142,7 +140,6 @@ export function AdminSuiteView({
   const [confirmDeleteBrd, setConfirmDeleteBrd] = useState<string | null>(null);
   const [confirmDeleteRelId, setConfirmDeleteRelId] = useState<string | null>(null);
   const [deletingRelId, setDeletingRelId] = useState<string | null>(null);
-  const [pearScanningRelId, setPearScanningRelId] = useState<string | null>(null);
   const [confirmDeleteMemberId, setConfirmDeleteMemberId] = useState<string | null>(null);
   const [deletingMemberId, setDeletingMemberId] = useState<string | null>(null);
 
@@ -688,57 +685,6 @@ export function AdminSuiteView({
     document.body.appendChild(a);
     a.click();
     a.remove();
-  }
-
-  async function handlePearScanRelease(rel: ReleaseRecord) {
-    if (!rel.coverArtUrl || pearScanningRelId) return;
-    setPearScanningRelId(rel.id);
-    try {
-      const sourceBlob = await fetchCoverBlobForThumbnail(rel.coverArtUrl);
-      const resized = await resizeImageForPearReview(sourceBlob, 576, 0.74);
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 10500);
-      let res: { release: ReleaseRecord; review: NonNullable<ReleaseRecord['pearCoverReview']> };
-      try {
-        res = await apiRequest<{
-          release: ReleaseRecord;
-          review: NonNullable<ReleaseRecord['pearCoverReview']>;
-        }>(`/api/admin/releases/${encodeURIComponent(rel.id)}/pear-review`, {
-          method: 'POST',
-          signal: controller.signal,
-          body: JSON.stringify({
-            imageBase64: resized.base64,
-            mimeType: resized.mimeType,
-          }),
-        });
-      } finally {
-        window.clearTimeout(timer);
-      }
-      if (specsRelease?.id === rel.id) {
-        setSpecsRelease(res.release);
-      }
-      await onRefresh();
-      const aiLabel =
-        res.review.aiGeneratedLikelihood === 'likely_ai'
-          ? 'Likely AI-Generated'
-          : res.review.aiGeneratedLikelihood === 'likely_human'
-            ? 'Likely Human-Made'
-            : 'Uncertain (AI vs Human)';
-      onNotify(
-        'success',
-        `Pear scan complete: ${aiLabel} (${res.review.aiConfidence ?? 50}% confidence).`,
-      );
-    } catch (err) {
-      const msg =
-        err instanceof DOMException && err.name === 'AbortError'
-          ? 'Pear scan timed out. Please retry.'
-          : err instanceof Error
-            ? err.message
-            : 'Pear could not scan this cover art.';
-      onNotify('error', msg);
-    } finally {
-      setPearScanningRelId(null);
-    }
   }
 
   async function handleProvisionUser(e: FormEvent) {
@@ -1331,38 +1277,6 @@ export function AdminSuiteView({
                           <p className="text-xs text-[#a198ac]/80 truncate">
                             {rel.cLine} / {rel.pLine}
                           </p>
-                          {rel.pearCoverReview && (
-                            <div className="pt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold border ${
-                                  rel.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
-                                    ? 'bg-[#e3c38f]/15 border-[#e3c38f]/40 text-[#edd2a4]'
-                                    : rel.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
-                                      ? 'bg-[#c4d1ca]/14 border-[#c4d1ca]/35 text-[#c4d1ca]'
-                                      : 'bg-white/8 border-white/15 text-[#d6cde0]'
-                                }`}
-                              >
-                                <PearMark className="w-3 h-3" />
-                                <span>
-                                  {rel.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
-                                    ? `AI-Generated (${rel.pearCoverReview.aiConfidence ?? 0}%)`
-                                    : rel.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
-                                      ? `Human-Made (${rel.pearCoverReview.aiConfidence ?? 0}%)`
-                                      : `AI Uncertain (${rel.pearCoverReview.aiConfidence ?? 0}%)`}
-                                </span>
-                              </span>
-                              {!rel.pearCoverReview.approved && (
-                                <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold bg-[#d49a9e]/15 border border-[#d49a9e]/35 text-[#dfb0b3]">
-                                  Cover Flagged
-                                </span>
-                              )}
-                              {rel.pearCoverReview.aiSignals?.[0] && (
-                                <span className="text-[#a198ac] truncate max-w-[300px]" title={rel.pearCoverReview.aiSignals.join(' · ')}>
-                                  {rel.pearCoverReview.aiSignals[0]}
-                                </span>
-                              )}
-                            </div>
-                          )}
                         </div>
                       </div>
 
@@ -1443,24 +1357,6 @@ export function AdminSuiteView({
                               <span>Sync Drive</span>
                             </button>
                           ) : null}
-                          {rel.coverArtUrl && (
-                            <button
-                              type="button"
-                              disabled={pearScanningRelId === rel.id}
-                              onClick={() => void handlePearScanRelease(rel)}
-                              title="Scan cover art with Pear for AI-generation & compliance rules"
-                              className="min-h-[42px] sm:min-h-[38px] rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-[#e3c38f]/15 hover:bg-[#e3c38f]/25 border border-[#e3c38f]/35 text-[#edd2a4] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                            >
-                              <PearMark className={`w-3.5 h-3.5 ${pearScanningRelId === rel.id ? 'animate-pulse' : ''}`} />
-                              <span>
-                                {pearScanningRelId === rel.id
-                                  ? 'Scanning…'
-                                  : rel.pearCoverReview
-                                    ? 'Re-scan AI'
-                                    : 'Pear Scan'}
-                              </span>
-                            </button>
-                          )}
                           {rel.coverArtUrl && (
                             <button
                               type="button"
@@ -2907,67 +2803,6 @@ export function AdminSuiteView({
 
           return (
             <div className="space-y-5">
-              {/* Pear AI-Generated Cover Check (Admin Only) */}
-              {specsRelease.pearCoverReview && (
-                <div className="rounded-2xl bg-[#14121b]/70 border border-white/10 p-4 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <PearMark className="w-4 h-4 text-[#c4d1ca]" />
-                      <span className="text-xs font-bold text-[#e4dfe9]">Pear Cover Authenticity &amp; Rules</span>
-                    </div>
-                    <span
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-bold border ${
-                        specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
-                          ? 'bg-[#e3c38f]/18 border-[#e3c38f]/45 text-[#edd2a4]'
-                          : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
-                            ? 'bg-[#c4d1ca]/16 border-[#c4d1ca]/35 text-[#c4d1ca]'
-                            : 'bg-white/10 border-white/20 text-[#e4dfe9]'
-                      }`}
-                    >
-                      {specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
-                        ? `Likely AI-Generated · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`
-                        : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
-                          ? `Likely Human-Made · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`
-                          : `Uncertain · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#a198ac]">{specsRelease.pearCoverReview.summary}</p>
-                  {specsRelease.pearCoverReview.aiSignals && specsRelease.pearCoverReview.aiSignals.length > 0 && (
-                    <ul className="list-disc pl-5 space-y-1 text-xs text-[#e4dfe9]/90">
-                      {specsRelease.pearCoverReview.aiSignals.map((sig, i) => (
-                        <li key={i}>{sig}</li>
-                      ))}
-                    </ul>
-                  )}
-                  <div className="flex flex-wrap gap-1.5 text-[10px]">
-                    {[
-                      { label: 'Song Name', ok: specsRelease.pearCoverReview.checks.hasSongName },
-                      { label: 'Artist Name', ok: specsRelease.pearCoverReview.checks.hasArtistName },
-                      { label: 'Feat / Ft Prefix', ok: specsRelease.pearCoverReview.checks.featuredPrefixOk },
-                      { label: 'No Company Logo', ok: specsRelease.pearCoverReview.checks.noCompanyLogo },
-                      { label: 'No Phone No.', ok: specsRelease.pearCoverReview.checks.noNumbers },
-                    ].map((item) => (
-                      <span
-                        key={item.label}
-                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 border font-semibold ${
-                          item.ok
-                            ? 'bg-[#c4d1ca]/12 border-[#c4d1ca]/25 text-[#c4d1ca]'
-                            : 'bg-[#d49a9e]/15 border-[#d49a9e]/35 text-[#dfb0b3]'
-                        }`}
-                      >
-                        {item.ok ? <Check className="w-2.5 h-2.5" /> : <X className="w-2.5 h-2.5" />}
-                        {item.label}
-                      </span>
-                    ))}
-                    {specsRelease.pearCoverReview.checks.hasParentalAdvisory && (
-                      <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 bg-white/10 border border-white/15 text-[#e4dfe9] font-semibold">
-                        Parental Advisory (Allowed)
-                      </span>
-                    )}
-                  </div>
-                </div>
-              )}
-
               {/* Header bar with Cover + Copy All */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl bg-[#14121b]/60 border border-white/10 p-4">
                 <div className="flex items-center gap-3.5 min-w-0">
