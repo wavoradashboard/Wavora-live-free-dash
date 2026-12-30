@@ -35,6 +35,7 @@ import { LoginWelcomeAnimation } from './components/LoginWelcomeAnimation';
 import { ManageArtistsView } from './components/ManageArtistsView';
 import { ManageLabelsView } from './components/ManageLabelsView';
 import { NewReleaseWizard } from './components/NewReleaseWizard';
+import { PearChatWorkspace, PearMark, PearQuickDrawer } from './components/PearAssistant';
 import { PosterGeneratorModal } from './components/PosterGeneratorModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { ProfileModal } from './components/ProfileModal';
@@ -87,6 +88,7 @@ const VIEW_TITLES: Record<AppViewId, string> = {
   catalogue: 'Music Catalogue',
   revenue: 'Revenue Reports',
   'spotify-mapping': 'Spotify Profile Mapping',
+  pear: 'Pear AI',
   support: 'Help & Support',
   'admin-suite': 'Administration Suite',
   'admin-spotify-mapping': 'Spotify Mapping Queue',
@@ -117,6 +119,7 @@ export default function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [revenueModalOpen, setRevenueModalOpen] = useState(false);
   const [factOpen, setFactOpen] = useState(false);
+  const [pearOpen, setPearOpen] = useState(false);
   const [posterRelease, setPosterRelease] = useState<ReleaseRecord | null>(null);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -513,6 +516,28 @@ export default function App() {
             {!collapsed && <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />}
           </a>
 
+          {/* Dedicated Pear AI Section (Visible to both Artists & Admins) */}
+          <div className="pt-4 mt-2 border-t border-white/8 space-y-1.5">
+            {!collapsed && (
+              <p className="px-3 text-[11px] font-semibold text-[#c4d1ca]/90 pb-1">
+                Pear AI
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => navigateTo('pear')}
+              title={collapsed ? 'Pear AI Chat' : 'Pear AI — Music & Distribution Assistant'}
+              className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer border ${
+                activeView === 'pear'
+                  ? 'bg-[#c4d1ca] text-[#16141d] border-[#c4d1ca] shadow-lg shadow-[#c4d1ca]/25 font-bold'
+                  : 'bg-[#c4d1ca]/10 text-[#d8e3dd] border-[#c4d1ca]/25 hover:bg-[#c4d1ca]/18 hover:border-[#c4d1ca]/45'
+              }`}
+            >
+              <PearMark className={`w-4 h-4 shrink-0 ${collapsed ? '' : 'mr-3'}`} />
+              {!collapsed && <span className="truncate">Pear AI Chat</span>}
+            </button>
+          </div>
+
           {showAdminLinks && (
             <div className="pt-5 space-y-1.5">
               {!collapsed && (
@@ -704,6 +729,25 @@ export default function App() {
                     <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />
                   </a>
 
+                  {/* Dedicated Pear AI Section (Mobile Drawer) */}
+                  <div className="pt-3 space-y-1 border-t border-white/8 mt-3">
+                    <p className="px-3 text-[10px] font-bold text-[#c4d1ca]/90 uppercase tracking-wider pb-1">
+                      Pear AI
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('pear')}
+                      className={`w-full flex items-center px-3.5 py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer min-h-[46px] border ${
+                        activeView === 'pear'
+                          ? 'bg-[#c4d1ca] text-[#16141d] border-[#c4d1ca] shadow-md shadow-[#c4d1ca]/20 font-bold'
+                          : 'bg-[#c4d1ca]/10 text-[#d8e3dd] border-[#c4d1ca]/25 hover:bg-[#c4d1ca]/18 active:bg-[#c4d1ca]/24'
+                      }`}
+                    >
+                      <PearMark className="w-4 h-4 shrink-0 mr-3" />
+                      <span className="truncate">Pear AI Chat</span>
+                    </button>
+                  </div>
+
                   {showAdminLinks && (
                     <div className="pt-3 space-y-1 border-t border-white/6 mt-3">
                       <p className="px-3 text-[10px] font-bold text-[#c4d1ca]/80 uppercase tracking-wider pb-1">
@@ -822,6 +866,16 @@ export default function App() {
               className="w-11 h-11 sm:w-9 sm:h-9 rounded-full bg-white/8 hover:bg-white/16 border border-white/10 flex items-center justify-center text-[#c4d1ca] transition-colors cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-4 h-4 ${loadingSnapshot ? 'animate-spin' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPearOpen(true)}
+              title="Ask Pear AI"
+              aria-label="Ask Pear AI"
+              className="w-11 h-11 sm:w-9 sm:h-9 rounded-full bg-[#c4d1ca]/14 hover:bg-[#c4d1ca]/24 border border-[#c4d1ca]/35 flex items-center justify-center text-[#c4d1ca] transition-colors cursor-pointer"
+            >
+              <PearMark className="w-4 h-4" />
             </button>
 
             <button
@@ -985,6 +1039,16 @@ export default function App() {
                     onNotify={showNotice}
                   />
                 )}
+                {activeView === 'pear' && (
+                  <PearChatWorkspace
+                    scopeKey={snapshotScopeKey}
+                    isAdminFullView={showAdminLinks}
+                    impersonatingUserId={impersonatedUser?.id || null}
+                    user={effectiveUser}
+                    snapshot={snapshot}
+                    onNotify={showNotice}
+                  />
+                )}
                 {activeView === 'support' && (
                   <SupportView
                     user={effectiveUser}
@@ -1126,6 +1190,30 @@ export default function App() {
           </div>
         </div>
       </Modal>
+
+      <PearQuickDrawer
+        open={pearOpen}
+        onClose={() => setPearOpen(false)}
+        onOpenFullView={() => navigateTo('pear')}
+        scopeKey={snapshotScopeKey}
+        isAdminFullView={showAdminLinks}
+        impersonatingUserId={impersonatedUser?.id || null}
+        user={effectiveUser}
+        snapshot={snapshot}
+        onNotify={showNotice}
+      />
+
+      {activeView !== 'pear' && !pearOpen && (
+        <button
+          type="button"
+          onClick={() => setPearOpen(true)}
+          aria-label="Open Pear AI assistant"
+          className="hidden lg:inline-flex fixed bottom-6 right-6 z-40 items-center gap-2 rounded-full pl-3.5 pr-4 py-2.5 bg-[#1f2624]/95 hover:bg-[#27312e] border border-[#c4d1ca]/40 text-[#c4d1ca] shadow-xl shadow-black/40 backdrop-blur-md transition-colors cursor-pointer"
+        >
+          <PearMark className="w-5 h-5" />
+          <span className="text-xs font-bold tracking-wide text-[#e4dfe9]">Ask Pear</span>
+        </button>
+      )}
 
       <ToastNotice notice={notice} onDismiss={() => setNotice(null)} />
       <OfflineIndicator />
