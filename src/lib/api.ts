@@ -6,11 +6,9 @@ const CACHED_SNAPSHOT_PREFIX = 'wavora_cached_snapshot_v1:';
 
 export class ApiError extends Error {
   status: number;
-  data?: unknown;
-  constructor(message: string, status: number, data?: unknown) {
+  constructor(message: string, status: number) {
     super(message);
     this.status = status;
-    this.data = data;
   }
 }
 
@@ -204,7 +202,7 @@ export async function apiRequest<T>(
         data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
           ? (data as { error: string }).error
           : `Request failed (${response.status}).`;
-      throw new ApiError(message, response.status, data);
+      throw new ApiError(message, response.status);
     }
 
     return data as T;

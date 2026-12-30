@@ -55,32 +55,6 @@ export interface TrackItem {
   driveLink: string;
 }
 
-export interface PearCoverReviewChecks {
-  hasSongName: boolean;
-  hasArtistName: boolean;
-  featuredPrefixOk: boolean;
-  noCompanyLogo: boolean;
-  noNumbers: boolean;
-  hasParentalAdvisory: boolean;
-}
-
-export type PearAiLikelihood = 'likely_ai' | 'uncertain' | 'likely_human';
-
-export interface PearCoverReview {
-  approved: boolean;
-  summary: string;
-  reasons: string[];
-  checks: PearCoverReviewChecks;
-  detectedTitle?: string;
-  detectedArtist?: string;
-  // Admin-only AI-generated detection fields (stripped for non-admin responses)
-  aiGeneratedLikelihood?: PearAiLikelihood;
-  aiConfidence?: number;
-  aiSignals?: string[];
-  checkedAt: string;
-  source?: 'upload' | 'admin-scan' | 'manual-fallback';
-}
-
 export interface ReleaseRecord {
   id: string;
   userId: string;
@@ -104,7 +78,6 @@ export interface ReleaseRecord {
   thumbnailUrl?: string; // Tiny px backup URL (Google Drive or persistent thumbnail)
   driveFileId?: string; // Google Drive file ID for the tiny thumbnail
   thumbnailFallbackUrl?: string; // Ultra-tiny (~4-8 KB) inline JPEG backup data URL
-  pearCoverReview?: PearCoverReview;
   pitchingNote: string;
   tracks: TrackItem[];
   status: ReleaseStatus;
@@ -249,7 +222,6 @@ export type ArtistViewId =
   | 'catalogue'
   | 'revenue'
   | 'spotify-mapping'
-  | 'pear'
   | 'support';
 
 export type AdminViewId =
