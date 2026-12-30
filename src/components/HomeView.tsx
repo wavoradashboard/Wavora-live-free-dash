@@ -1,4 +1,4 @@
-import { ArrowRight, Bell, Disc3, ExternalLink, ShieldCheck, Timer, TrendingUp, UploadCloud } from 'lucide-react';
+import { ArrowRight, Bell, Disc3, ExternalLink, Pencil, ShieldCheck, Timer, TrendingUp, UploadCloud } from 'lucide-react';
 import {
   OFFICIAL_SMARTLINK_URL,
   formatCurrency,
@@ -24,6 +24,7 @@ export function HomeView({
   onNavigate,
   onOpenRevenueModal,
   onOpenPoster,
+  onEditRejected,
 }: {
   user: UserProfile;
   releases: ReleaseRecord[];
@@ -32,6 +33,7 @@ export function HomeView({
   onNavigate: (view: ArtistViewId) => void;
   onOpenRevenueModal: () => void;
   onOpenPoster: (release: ReleaseRecord) => void;
+  onEditRejected: (release: ReleaseRecord) => void;
 }) {
   const liveCount = releases.filter((r) => r.status === 'Live').length;
   const reviewCount = releases.filter(
@@ -361,11 +363,21 @@ export function HomeView({
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
                   <span className="hidden md:inline text-xs text-[#a198ac] font-tabular">
                     {formatDate(rel.submittedAt)}
                   </span>
-                  <StatusBadge status={rel.status} />
+                  {rel.status === 'Rejected' && (
+                    <button
+                      type="button"
+                      onClick={() => onEditRejected(rel)}
+                      className="rounded-full px-3 min-h-[34px] py-1 text-[11px] font-bold bg-[#d49a9e] hover:brightness-105 text-[#16141d] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                  <StatusBadge status={rel.status} resubmitted={rel.resubmitted} />
                 </div>
               </div>
             ))}

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { motion } from 'motion/react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -7,29 +9,35 @@ import {
   Lock,
   Music2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
+  ShieldCheck,
   Trash2,
   Upload,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
-import { apiRequest, uploadMediaFile } from '../lib/api';
+import { ApiError, apiRequest, uploadMediaFile } from '../lib/api';
 import {
   generateSmallThumbnail,
   getCachedDriveToken,
   uploadThumbnailToGoogleDrive,
 } from '../lib/googleDrive';
+import { resizeImageForPearReview } from '../lib/pearImage';
 import { CONTENT_TYPES, GENRES, LANGUAGES, SUB_GENRES_BY_GENRE, getPlanConfig } from '../lib/format';
 import type {
   ArtistProfile,
   ContentType,
   LabelRecord,
+  PearCoverReview,
   ReleaseRecord,
   ReleaseType,
   TrackItem,
   UserProfile,
 } from '../types';
+import { PearMark } from './PearAssistant';
 import { CoverArt, Modal } from './ui';
 import { ReleaseSuccessView } from './ReleaseSuccessView';
 
@@ -67,9 +75,14 @@ function formatCrbtInput(raw: string, prev: string): string {
   return cleaned.slice(0, 5);
 }
 
+function makePearMetaKey(title: string, main: string, feat: string): string {
+  const norm = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ');
+  return `${norm(title)}|${norm(main)}|${norm(feat)}`;
+}
+
 interface ReleaseDraft {
   id: string;
-  step: 1 | 2 | 3;
+  step: 1 | 2 | 3 | 4;
   releaseType: ReleaseType;
   releaseName: string;
   mainArtist: string;
@@ -89,6 +102,9 @@ interface ReleaseDraft {
   thumbnailUrl?: string;
   driveFileId?: string;
   thumbnailFallbackUrl?: string;
+  pearReview?: PearCoverReview | null;
+  pearReviewToken?: string;
+  pearCheckedMetaKey?: string;
   pitchingNote: string;
   tracks: TrackItem[];
   savedAt: string;
@@ -145,7 +161,10 @@ export function NewReleaseWizard({
   labels,
   artists,
   impersonatingUserId,
+  editingRelease = null,
   onCreated,
+  onUpdated,
+  onCancelEdit,
   onArtistAdded,
   onOpenPoster,
   onGoCatalogue,
@@ -156,7 +175,10 @@ export function NewReleaseWizard({
   labels: LabelRecord[];
   artists: ArtistProfile[];
   impersonatingUserId: string | null;
+  editingRelease?: ReleaseRecord | null;
   onCreated: (release: ReleaseRecord) => void;
+  onUpdated?: (release: ReleaseRecord) => void;
+  onCancelEdit?: () => void;
   onArtistAdded: (artist: ArtistProfile) => void;
   onOpenPoster: (release: ReleaseRecord) => void;
   onGoCatalogue: () => void;
@@ -190,7 +212,7 @@ export function NewReleaseWizard({
     'Damn Studios';
   const firstRosterArtist = uniqueArtistNames[0] || '';
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [submittedRelease, setSubmittedRelease] = useState<ReleaseRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
@@ -202,18 +224,20 @@ export function NewReleaseWizard({
   const [savedDrafts, setSavedDrafts] = useState<ReleaseDraft[]>([]);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
 
-  const [releaseType, setReleaseType] = useState<ReleaseType>('Single');
-  const [releaseName, setReleaseName] = useState('');
-  const [mainArtist, setMainArtist] = useState(firstRosterArtist);
-  const [featuredArtists, setFeaturedArtists] = useState('');
-  const [otherArtists, setOtherArtists] = useState('');
-  const [language, setLanguage] = useState('English');
-  const [contentType, setContentType] = useState<ContentType>('Original');
-  const [primaryGenre, setPrimaryGenre] = useState('Pop');
-  const [subGenre, setSubGenre] = useState('');
-  const [labelName, setLabelName] = useState(defaultLabel);
-  const [upc, setUpc] = useState('');
-  const [contentId, setContentId] = useState(true);
+  const [releaseType, setReleaseType] = useState<ReleaseType>(() => editingRelease?.releaseType || 'Single');
+  const [releaseName, setReleaseName] = useState(() => editingRelease?.releaseName || '');
+  const [mainArtist, setMainArtist] = useState(() => editingRelease?.mainArtist || firstRosterArtist);
+  const [featuredArtists, setFeaturedArtists] = useState(() => editingRelease?.featuredArtists || '');
+  const [otherArtists, setOtherArtists] = useState(() => editingRelease?.otherArtists || '');
+  const [language, setLanguage] = useState(() => editingRelease?.language || 'English');
+  const [contentType, setContentType] = useState<ContentType>(() => editingRelease?.contentType || 'Original');
+  const [primaryGenre, setPrimaryGenre] = useState(() => editingRelease?.primaryGenre || 'Pop');
+  const [subGenre, setSubGenre] = useState(() => editingRelease?.subGenre || '');
+  const [labelName, setLabelName] = useState(() => editingRelease?.labelName || defaultLabel);
+  const [upc, setUpc] = useState(() => editingRelease?.upc || '');
+  const [contentId, setContentId] = useState(() =>
+    editingRelease ? Boolean(editingRelease.contentId) : true,
+  );
   const lockedCLine = `© ${currentYear} ${labelName || defaultLabel}`;
   const lockedPLine = `℗ ${currentYear} ${labelName || defaultLabel}`;
   const planConfig = getPlanConfig(user.plan);
@@ -222,15 +246,61 @@ export function NewReleaseWizard({
     () => createDefaultReleaseDate(planConfig.releaseDays),
     [planConfig.releaseDays],
   );
-  const [releaseDate, setReleaseDate] = useState(() => createDefaultReleaseDate(defaultReleaseDays));
-  const [coverArtUrl, setCoverArtUrl] = useState('');
-  const [thumbnailUrl, setThumbnailUrl] = useState('');
-  const [driveFileId, setDriveFileId] = useState('');
-  const [thumbnailFallbackUrl, setThumbnailFallbackUrl] = useState('');
-  const [pitchingNote, setPitchingNote] = useState('');
-  const [tracks, setTracks] = useState<TrackItem[]>([
-    createBlankTrack(firstRosterArtist, 'Pop', 'English'),
-  ]);
+  const [releaseDate, setReleaseDate] = useState(
+    () => editingRelease?.releaseDate || createDefaultReleaseDate(defaultReleaseDays),
+  );
+  const [coverArtUrl, setCoverArtUrl] = useState(() =>
+    editingRelease?.coverArtUrl && !editingRelease.coverArtUrl.startsWith('/api/art/')
+      ? editingRelease.coverArtUrl
+      : '',
+  );
+  const [thumbnailUrl, setThumbnailUrl] = useState(() => editingRelease?.thumbnailUrl || '');
+  const [driveFileId, setDriveFileId] = useState(() => editingRelease?.driveFileId || '');
+  const [thumbnailFallbackUrl, setThumbnailFallbackUrl] = useState(
+    () => editingRelease?.thumbnailFallbackUrl || '',
+  );
+  const [reviewingCover, setReviewingCover] = useState(false);
+  const [pearReview, setPearReview] = useState<PearCoverReview | null>(
+    () => editingRelease?.pearCoverReview || null,
+  );
+  const [pearReviewToken, setPearReviewToken] = useState('');
+  const [pearCheckedMetaKey, setPearCheckedMetaKey] = useState(() =>
+    editingRelease?.pearCoverReview?.approved
+      ? makePearMetaKey(
+          editingRelease.releaseName,
+          editingRelease.mainArtist,
+          editingRelease.featuredArtists,
+        )
+      : '',
+  );
+  const [pearModalOpen, setPearModalOpen] = useState(false);
+  const [pearModalPhase, setPearModalPhase] = useState<'checking' | 'approved' | 'rejected' | 'error'>('checking');
+  const [pearModalError, setPearModalError] = useState('');
+  const [pearManualPermit, setPearManualPermit] = useState('');
+  const [pearScanStage, setPearScanStage] = useState<'primary' | 'backup'>('primary');
+  const [submittingManualCover, setSubmittingManualCover] = useState(false);
+  const [pearPendingFile, setPearPendingFile] = useState<File | null>(null);
+  const [pearPreviewUrl, setPearPreviewUrl] = useState('');
+  const [pearElapsedMs, setPearElapsedMs] = useState(0);
+  const [pearDurationMs, setPearDurationMs] = useState<number | null>(null);
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const pearPreviewUrlRef = useRef('');
+  const pearAttemptRef = useRef(0);
+  const pearAbortRef = useRef<AbortController | null>(null);
+  const [pitchingNote, setPitchingNote] = useState(() => editingRelease?.pitchingNote || '');
+  const [tracks, setTracks] = useState<TrackItem[]>(() =>
+    editingRelease?.tracks?.length
+      ? editingRelease.tracks.map((t) => ({
+          ...t,
+          crbtCut: t.crbtCut || '',
+          isrc: t.isrc || '',
+          lyrics: t.lyrics || '',
+          audioUrl: t.audioUrl || '',
+          audioFileName: t.audioFileName || '',
+          driveLink: t.driveLink || '',
+        }))
+      : [createBlankTrack(firstRosterArtist, 'Pop', 'English')],
+  );
 
   // Quick-add artist popup state
   const [addArtistOpen, setAddArtistOpen] = useState(false);
@@ -242,8 +312,22 @@ export function NewReleaseWizard({
   const [savingArtist, setSavingArtist] = useState(false);
 
   // Track custom sub-genre input mode when "Other (Custom)" is chosen
-  const [releaseCustomSubGenre, setReleaseCustomSubGenre] = useState(false);
-  const [trackCustomSubGenres, setTrackCustomSubGenres] = useState<Record<string, boolean>>({});
+  const [releaseCustomSubGenre, setReleaseCustomSubGenre] = useState(() => {
+    if (!editingRelease?.subGenre) return false;
+    const presets = SUB_GENRES_BY_GENRE[editingRelease.primaryGenre] || [];
+    return !presets.includes(editingRelease.subGenre);
+  });
+  const [trackCustomSubGenres, setTrackCustomSubGenres] = useState<Record<string, boolean>>(() => {
+    if (!editingRelease?.tracks) return {};
+    const next: Record<string, boolean> = {};
+    for (const t of editingRelease.tracks) {
+      const presets = SUB_GENRES_BY_GENRE[t.genre] || [];
+      if (t.subGenre && !presets.includes(t.subGenre)) {
+        next[t.id] = true;
+      }
+    }
+    return next;
+  });
 
   function openAddArtistModal(target: AddArtistTarget) {
     setAddArtistTarget(target);
@@ -356,7 +440,8 @@ export function NewReleaseWizard({
       raw.releaseType === 'Single' || raw.releaseType === 'EP' || raw.releaseType === 'Album'
         ? raw.releaseType
         : 'Single';
-    const validStep: 1 | 2 | 3 = raw.step === 1 || raw.step === 2 || raw.step === 3 ? raw.step : 1;
+    const validStep: 1 | 2 | 3 | 4 =
+      raw.step === 1 || raw.step === 2 || raw.step === 3 || raw.step === 4 ? raw.step : 1;
     const cover =
       typeof raw.coverArtUrl === 'string' && !raw.coverArtUrl.startsWith('/api/art/')
         ? raw.coverArtUrl
@@ -394,6 +479,9 @@ export function NewReleaseWizard({
       driveFileId: typeof raw.driveFileId === 'string' ? raw.driveFileId : undefined,
       thumbnailFallbackUrl:
         typeof raw.thumbnailFallbackUrl === 'string' ? raw.thumbnailFallbackUrl : undefined,
+      pearReview: raw.pearReview && typeof raw.pearReview === 'object' ? raw.pearReview : null,
+      pearReviewToken: typeof raw.pearReviewToken === 'string' ? raw.pearReviewToken : '',
+      pearCheckedMetaKey: typeof raw.pearCheckedMetaKey === 'string' ? raw.pearCheckedMetaKey : '',
       pitchingNote: typeof raw.pitchingNote === 'string' ? raw.pitchingNote : '',
       tracks: rawTracks,
       savedAt: typeof raw.savedAt === 'string' ? raw.savedAt : new Date().toISOString(),
@@ -529,6 +617,9 @@ export function NewReleaseWizard({
       thumbnailUrl: thumbnailUrl || undefined,
       driveFileId: driveFileId || undefined,
       thumbnailFallbackUrl: thumbnailFallbackUrl || undefined,
+      pearReview: pearReview || undefined,
+      pearReviewToken: pearReviewToken || undefined,
+      pearCheckedMetaKey: pearCheckedMetaKey || undefined,
       pitchingNote,
       tracks,
       savedAt,
@@ -584,6 +675,9 @@ export function NewReleaseWizard({
     setThumbnailUrl(draft.thumbnailUrl || '');
     setDriveFileId(draft.driveFileId || '');
     setThumbnailFallbackUrl(draft.thumbnailFallbackUrl || '');
+    setPearReview(draft.pearReview || null);
+    setPearReviewToken(draft.pearReviewToken || '');
+    setPearCheckedMetaKey(draft.pearCheckedMetaKey || '');
     setPitchingNote(draft.pitchingNote);
     setTracks(draft.tracks);
     setCurrentDraftId(draft.id);
@@ -613,9 +707,9 @@ export function NewReleaseWizard({
     }
   }
 
-  // Auto-save whenever user edits any field mid-distribution
+  // Auto-save whenever user edits any field mid-distribution (disabled while editing an existing rejected release)
   useEffect(() => {
-    if (hydratedDraftKeyRef.current !== draftsKey || submittedRelease) return;
+    if (hydratedDraftKeyRef.current !== draftsKey || submittedRelease || editingRelease) return;
     if (!hasDraftContent) return;
     const timer = window.setTimeout(() => {
       persistDraftNow(false);
@@ -625,6 +719,7 @@ export function NewReleaseWizard({
   }, [
     draftsKey,
     submittedRelease,
+    editingRelease,
     hasDraftContent,
     step,
     releaseType,
@@ -643,6 +738,9 @@ export function NewReleaseWizard({
     lockedPLine,
     releaseDate,
     coverArtUrl,
+    pearReview,
+    pearReviewToken,
+    pearCheckedMetaKey,
     pitchingNote,
     tracks,
   ]);
@@ -673,6 +771,18 @@ export function NewReleaseWizard({
     setThumbnailUrl('');
     setDriveFileId('');
     setThumbnailFallbackUrl('');
+    setPearReview(null);
+    setPearReviewToken('');
+    setPearCheckedMetaKey('');
+    setPearPendingFile(null);
+    setPearModalOpen(false);
+    setPearModalError('');
+    setPearDurationMs(null);
+    if (pearPreviewUrlRef.current) {
+      URL.revokeObjectURL(pearPreviewUrlRef.current);
+      pearPreviewUrlRef.current = '';
+    }
+    setPearPreviewUrl('');
     setPitchingNote('');
     setTracks([createBlankTrack(uniqueArtistNames[0] || '', 'Pop', 'English')]);
     setDraftSavedAt(null);
@@ -696,6 +806,315 @@ export function NewReleaseWizard({
 
   function updateTrack(index: number, patch: Partial<TrackItem>) {
     setTracks((prev) => prev.map((t, i) => (i === index ? { ...t, ...patch } : t)));
+  }
+
+  // Live 10-second countdown timer while Pear scans cover artwork in popup
+  useEffect(() => {
+    if (!pearModalOpen || pearModalPhase !== 'checking') return;
+    const startedAt = Date.now();
+    setPearElapsedMs(0);
+    const intervalId = window.setInterval(() => {
+      setPearElapsedMs(Math.min(10000, Date.now() - startedAt));
+    }, 100);
+    return () => window.clearInterval(intervalId);
+  }, [pearModalOpen, pearModalPhase, pearPendingFile]);
+
+  // Cleanup preview object URL and abort in-flight review on unmount
+  useEffect(() => {
+    return () => {
+      pearAbortRef.current?.abort();
+      if (pearPreviewUrlRef.current) {
+        URL.revokeObjectURL(pearPreviewUrlRef.current);
+        pearPreviewUrlRef.current = '';
+      }
+    };
+  }, []);
+
+  function setActivePearPreview(file: File) {
+    if (pearPreviewUrlRef.current) {
+      URL.revokeObjectURL(pearPreviewUrlRef.current);
+    }
+    const nextUrl = URL.createObjectURL(file);
+    pearPreviewUrlRef.current = nextUrl;
+    setPearPreviewUrl(nextUrl);
+  }
+
+  function triggerCoverFilePicker() {
+    if (uploadingCover || reviewingCover) return;
+    coverInputRef.current?.click();
+  }
+
+  async function runPearCoverCheck(file: File) {
+    const attemptId = ++pearAttemptRef.current;
+    pearAbortRef.current?.abort();
+    pearAbortRef.current = null;
+
+    // Immediately show popup and lock out old artwork/token until Pear approves
+    setPearPendingFile(file);
+    setActivePearPreview(file);
+    setPearModalOpen(true);
+    setPearModalPhase('checking');
+    setPearModalError('');
+    setPearManualPermit('');
+    setPearScanStage('primary');
+    setPearDurationMs(null);
+    setPearElapsedMs(0);
+    setReviewingCover(true);
+    setPearReview(null);
+    setPearReviewToken('');
+    setPearCheckedMetaKey('');
+    setCoverArtUrl('');
+    setThumbnailUrl('');
+    setDriveFileId('');
+    setThumbnailFallbackUrl('');
+
+    const currentMetaKey = makePearMetaKey(releaseName, mainArtist, featuredArtists);
+    const startedAt = Date.now();
+    let approvedToken = '';
+    try {
+      // Automatic dual-pass scan: Pass 1 (768px sharp OCR) -> silent Pass 2 (576px compact backup) on any transient failure
+      const passes: Array<{ size: number; quality: number; timeoutMs: number; stage: 'primary' | 'backup' }> = [
+        { size: 768, quality: 0.82, timeoutMs: 32000, stage: 'primary' },
+        { size: 576, quality: 0.76, timeoutMs: 28000, stage: 'backup' },
+      ];
+
+      let reviewRes: {
+        review: PearCoverReview;
+        reviewToken: string;
+        metaKey?: string;
+        manualFallbackPermit?: string;
+      } | null = null;
+      let lastErr: unknown = null;
+      let issuedPermit = '';
+
+      for (let i = 0; i < passes.length; i++) {
+        const pass = passes[i];
+        if (attemptId !== pearAttemptRef.current) return;
+        setPearScanStage(pass.stage);
+        const passController = new AbortController();
+        pearAbortRef.current = passController;
+        const timer = window.setTimeout(() => passController.abort(), pass.timeoutMs);
+
+        try {
+          const resized = await resizeImageForPearReview(file, pass.size, pass.quality);
+          if (attemptId !== pearAttemptRef.current) return;
+
+          reviewRes = await apiRequest<{
+            review: PearCoverReview;
+            reviewToken: string;
+            metaKey?: string;
+            manualFallbackPermit?: string;
+          }>(
+            '/api/pear/review-cover',
+            {
+              method: 'POST',
+              signal: passController.signal,
+              body: JSON.stringify({
+                imageBase64: resized.base64,
+                mimeType: resized.mimeType,
+                releaseName: releaseName.trim(),
+                mainArtist: mainArtist.trim(),
+                featuredArtists: featuredArtists.trim(),
+              }),
+            },
+          );
+          break;
+        } catch (passErr) {
+          lastErr = passErr;
+          if (
+            passErr instanceof ApiError &&
+            passErr.data &&
+            typeof passErr.data === 'object' &&
+            'manualFallbackPermit' in passErr.data &&
+            typeof (passErr.data as { manualFallbackPermit?: unknown }).manualFallbackPermit === 'string'
+          ) {
+            issuedPermit = (passErr.data as { manualFallbackPermit: string }).manualFallbackPermit;
+          }
+          // Stop retrying immediately if user cancelled/replaced upload, API key auth failed, or server hit rate limits
+          if (attemptId !== pearAttemptRef.current) return;
+          if (passErr instanceof ApiError && (passErr.status === 403 || passErr.status === 429)) break;
+          if (i < passes.length - 1) {
+            await new Promise((r) => window.setTimeout(r, 350));
+          }
+        } finally {
+          window.clearTimeout(timer);
+        }
+      }
+
+      if (attemptId !== pearAttemptRef.current) return;
+      if (!reviewRes) {
+        if (issuedPermit) {
+          setPearManualPermit(issuedPermit);
+        }
+        throw lastErr || new Error('Pear could not finish the cover scan. Please retry.');
+      }
+
+      const elapsed = Date.now() - startedAt;
+      setPearDurationMs(elapsed);
+      setPearReview(reviewRes.review);
+
+      if (!reviewRes.review.approved) {
+        setPearReviewToken('');
+        setPearCheckedMetaKey('');
+        setPearManualPermit(reviewRes.manualFallbackPermit || '');
+        setPearModalPhase('rejected');
+        onNotify(
+          'error',
+          reviewRes.review.reasons[0] ||
+            'Pear rejected this cover art. Upload a compliant cover or submit for manual review.',
+        );
+        return;
+      }
+
+      approvedToken = reviewRes.reviewToken;
+      if (!approvedToken) {
+        throw new Error('Pear verification token missing. Please click Retry Check.');
+      }
+      setPearManualPermit('');
+      setPearReviewToken(approvedToken);
+      setPearCheckedMetaKey(reviewRes.metaKey || currentMetaKey);
+      setPearModalPhase('approved');
+    } catch (err) {
+      if (attemptId !== pearAttemptRef.current) return;
+      const elapsed = Date.now() - startedAt;
+      setPearDurationMs(elapsed);
+      const msg =
+        err instanceof DOMException && err.name === 'AbortError'
+          ? 'Pear backup scan timed out. Please click Retry Check.'
+          : err instanceof Error
+            ? err.message
+            : 'Pear could not verify the cover art right now. Please click Retry Check.';
+      setPearReviewToken('');
+      setPearCheckedMetaKey('');
+      setPearModalError(msg);
+      setPearModalPhase('error');
+      onNotify('error', msg);
+      return;
+    } finally {
+      if (attemptId === pearAttemptRef.current) {
+        setReviewingCover(false);
+      }
+    }
+
+    await uploadCoverMaster(file, attemptId, false);
+  }
+
+  async function uploadCoverMaster(file: File, attemptId: number, isManualFallback: boolean) {
+    // Step B: Upload 3000x3000 JPG master to cloud storage
+    setUploadingCover(true);
+    setUploadCoverProgress(0);
+    try {
+      const res = await uploadMediaFile(file, {
+        onProgress: (pct) => setUploadCoverProgress(pct),
+        artistName: mainArtist || user.stageName || user.name,
+        songTitle: releaseName.trim() || file.name.replace(/\.[^.]+$/, ''),
+      });
+      if (attemptId !== pearAttemptRef.current) return;
+      setCoverArtUrl(res.url);
+
+      // Always create a tiny 160x160 px JPEG backup (~4-8 KB) so artwork stays visible
+      // even if the high-res 3000x3000 master is deleted from Cloudflare R2.
+      try {
+        const tiny = await generateSmallThumbnail(file, 160, 0.62);
+        setThumbnailFallbackUrl(tiny.dataUrl);
+        const driveToken = getCachedDriveToken();
+        if (driveToken) {
+          try {
+            const driveRes = await uploadThumbnailToGoogleDrive(
+              tiny.blob,
+              releaseName.trim() || file.name.replace(/\.[^.]+$/, ''),
+              driveToken,
+            );
+            setThumbnailUrl(driveRes.directEmbedUrl);
+            setDriveFileId(driveRes.fileId);
+            onNotify(
+              'success',
+              isManualFallback
+                ? 'Cover uploaded for manual admin review + backup saved.'
+                : 'Pear verified cover + saved backup to Google Drive.',
+            );
+          } catch (driveErr) {
+            setThumbnailUrl(tiny.dataUrl);
+            console.warn('Google Drive thumbnail upload skipped:', driveErr);
+            onNotify(
+              'success',
+              isManualFallback
+                ? 'Cover uploaded for manual admin review.'
+                : 'Pear verified & uploaded 3000 × 3000 JPG cover.',
+            );
+          }
+        } else {
+          setThumbnailUrl(tiny.dataUrl);
+          onNotify(
+            'success',
+            isManualFallback
+              ? 'Cover uploaded for manual admin review.'
+              : 'Pear verified & uploaded 3000 × 3000 JPG cover.',
+          );
+        }
+      } catch {
+        onNotify(
+          'success',
+          isManualFallback
+            ? 'Cover uploaded for manual admin review.'
+            : 'Pear verified & uploaded 3000 × 3000 JPG cover.',
+        );
+      }
+    } catch (err) {
+      if (attemptId !== pearAttemptRef.current) return;
+      const uploadErr = err instanceof Error ? err.message : 'Cover upload failed.';
+      setPearModalError(uploadErr);
+      onNotify('error', uploadErr);
+    } finally {
+      if (attemptId === pearAttemptRef.current) {
+        setUploadingCover(false);
+        setUploadCoverProgress(0);
+      }
+    }
+  }
+
+  async function submitCoverForManualReview() {
+    if (!pearPendingFile || !pearManualPermit || submittingManualCover || uploadingCover) return;
+    const attemptId = ++pearAttemptRef.current;
+    const currentMetaKey = makePearMetaKey(releaseName, mainArtist, featuredArtists);
+    setPearModalOpen(true);
+    setSubmittingManualCover(true);
+    setPearModalError('');
+    try {
+      const manualRes = await apiRequest<{
+        review: PearCoverReview;
+        reviewToken: string;
+        metaKey?: string;
+      }>('/api/pear/manual-review-token', {
+        method: 'POST',
+        body: JSON.stringify({
+          releaseName: releaseName.trim(),
+          mainArtist: mainArtist.trim(),
+          featuredArtists: featuredArtists.trim(),
+          manualFallbackPermit: pearManualPermit,
+          rejectedSummary:
+            pearReview && !pearReview.approved ? pearReview.summary : undefined,
+          rejectedReasons:
+            pearReview && !pearReview.approved ? pearReview.reasons : undefined,
+        }),
+      });
+      if (attemptId !== pearAttemptRef.current) return;
+      setPearManualPermit('');
+      setPearReview(manualRes.review);
+      setPearReviewToken(manualRes.reviewToken);
+      setPearCheckedMetaKey(manualRes.metaKey || currentMetaKey);
+      setPearModalPhase('approved');
+      await uploadCoverMaster(pearPendingFile, attemptId, true);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not submit cover art for manual review. Please retry.';
+      setPearModalError(msg);
+      onNotify('error', msg);
+    } finally {
+      setSubmittingManualCover(false);
+    }
   }
 
   async function handleCoverUpload(e: ChangeEvent<HTMLInputElement>) {
@@ -732,50 +1151,7 @@ export function NewReleaseWizard({
       e.target.value = '';
     }
 
-    setUploadingCover(true);
-    setUploadCoverProgress(0);
-    try {
-      const res = await uploadMediaFile(file, {
-        onProgress: (pct) => setUploadCoverProgress(pct),
-        artistName: mainArtist || user.stageName || user.name,
-        songTitle: releaseName.trim() || file.name.replace(/\.[^.]+$/, ''),
-      });
-      setCoverArtUrl(res.url);
-
-      // Always create a tiny 160x160 px JPEG backup (~4-8 KB) so artwork stays visible
-      // even if the high-res 3000x3000 master is deleted from Cloudflare R2.
-      try {
-        const tiny = await generateSmallThumbnail(file, 160, 0.62);
-        setThumbnailFallbackUrl(tiny.dataUrl);
-        const driveToken = getCachedDriveToken();
-        if (driveToken) {
-          try {
-            const driveRes = await uploadThumbnailToGoogleDrive(
-              tiny.blob,
-              releaseName.trim() || file.name.replace(/\.[^.]+$/, ''),
-              driveToken,
-            );
-            setThumbnailUrl(driveRes.directEmbedUrl);
-            setDriveFileId(driveRes.fileId);
-            onNotify('success', 'Cover uploaded + tiny backup saved to Google Drive.');
-          } catch (driveErr) {
-            setThumbnailUrl(tiny.dataUrl);
-            console.warn('Google Drive thumbnail upload skipped:', driveErr);
-            onNotify('success', '3000 × 3000 JPG uploaded with tiny preview backup.');
-          }
-        } else {
-          setThumbnailUrl(tiny.dataUrl);
-          onNotify('success', '3000 × 3000 JPG uploaded with tiny preview backup.');
-        }
-      } catch {
-        onNotify('success', '3000 × 3000 JPG cover artwork uploaded.');
-      }
-    } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Cover upload failed.');
-    } finally {
-      setUploadingCover(false);
-      setUploadCoverProgress(0);
-    }
+    await runPearCoverCheck(file);
   }
 
   async function handleAudioUpload(index: number, e: ChangeEvent<HTMLInputElement>) {
@@ -821,12 +1197,34 @@ export function NewReleaseWizard({
     }
   }
 
+  const editInitialMetaKey = editingRelease
+    ? makePearMetaKey(
+        editingRelease.releaseName,
+        editingRelease.mainArtist,
+        editingRelease.featuredArtists,
+      )
+    : '';
+  const currentPearMetaKey = makePearMetaKey(releaseName, mainArtist, featuredArtists);
+  const canReuseExistingPearReview = Boolean(
+    editingRelease &&
+      !pearReviewToken &&
+      coverArtUrl.trim() &&
+      coverArtUrl.trim() === (editingRelease.coverArtUrl || '').trim() &&
+      editingRelease.pearCoverReview?.approved &&
+      currentPearMetaKey === editInitialMetaKey,
+  );
+  const isPearMetaStale = Boolean(
+    (pearReviewToken && pearCheckedMetaKey && pearCheckedMetaKey !== currentPearMetaKey) ||
+      (editingRelease &&
+        !pearReviewToken &&
+        coverArtUrl.trim() &&
+        coverArtUrl.trim() === (editingRelease.coverArtUrl || '').trim() &&
+        currentPearMetaKey !== editInitialMetaKey),
+  );
+
   function validateStep1(): string | null {
     if (uniqueArtistNames.length === 0) {
       return 'Add at least one artist in Manage Artists first.';
-    }
-    if (!coverArtUrl.trim()) {
-      return 'Upload a 3000 × 3000 JPG cover artwork before continuing.';
     }
     if (!releaseName.trim()) {
       return 'Release name is required.';
@@ -846,7 +1244,29 @@ export function NewReleaseWizard({
     return null;
   }
 
-  function validateStep2(): string | null {
+  function validateStep2Cover(): string | null {
+    if (reviewingCover) {
+      return 'Wait a moment — Pear is reviewing your cover artwork.';
+    }
+    if (uploadingCover) {
+      return 'Wait a moment — cover artwork is still uploading.';
+    }
+    if (pearReview && !pearReview.approved) {
+      return 'Cover art was rejected by Pear. Upload a compliant 3000 × 3000 JPG first.';
+    }
+    if (!coverArtUrl.trim()) {
+      return 'Upload a 3000 × 3000 JPG cover artwork before continuing.';
+    }
+    if (isPearMetaStale) {
+      return 'Song title or artist name changed after Pear check. Please upload/re-verify your cover art.';
+    }
+    if (!pearReviewToken && !canReuseExistingPearReview) {
+      return 'Pear cover art verification is required. Re-upload your 3000 × 3000 JPG so Pear can verify it.';
+    }
+    return null;
+  }
+
+  function validateStep3Tracks(): string | null {
     if (uniqueArtistNames.length === 0) {
       return 'Add at least one artist in Manage Artists first.';
     }
@@ -908,12 +1328,21 @@ export function NewReleaseWizard({
   }
 
   function nextFromStep2() {
-    const err = validateStep2();
+    const err = validateStep2Cover();
     if (err) {
       onNotify('error', err);
       return;
     }
     setStep(3);
+  }
+
+  function nextFromStep3() {
+    const err = validateStep3Tracks();
+    if (err) {
+      onNotify('error', err);
+      return;
+    }
+    setStep(4);
   }
 
   async function handleSubmit() {
@@ -923,53 +1352,85 @@ export function NewReleaseWizard({
       setStep(1);
       return;
     }
-    const step2Err = validateStep2();
+    const step2Err = validateStep2Cover();
     if (step2Err) {
       onNotify('error', step2Err);
       setStep(2);
       return;
     }
+    const step3Err = validateStep3Tracks();
+    if (step3Err) {
+      onNotify('error', step3Err);
+      setStep(3);
+      return;
+    }
     setSubmitting(true);
     try {
-      const res = await apiRequest<{ release: ReleaseRecord }>('/api/releases', {
-        method: 'POST',
-        body: JSON.stringify({
-          asUserId: impersonatingUserId || undefined,
-          releaseName,
-          releaseType,
-          mainArtist,
-          featuredArtists,
-          otherArtists,
-          language,
-          contentType,
-          primaryGenre,
-          subGenre,
-          labelName,
-          upc,
-          contentId,
-          cLine: lockedCLine,
-          pLine: lockedPLine,
-          releaseDate,
-          coverArtUrl,
-          thumbnailUrl: thumbnailUrl || undefined,
-          driveFileId: driveFileId || undefined,
-          thumbnailFallbackUrl: thumbnailFallbackUrl || undefined,
-          pitchingNote,
-          tracks,
-        }),
-      });
-      if (activeDraftIdRef.current) {
-        const nextDrafts = savedDraftsRef.current.filter((d) => d.id !== activeDraftIdRef.current);
-        updateSavedDrafts(nextDrafts);
+      const payload = {
+        asUserId: impersonatingUserId || undefined,
+        releaseName,
+        releaseType,
+        mainArtist,
+        featuredArtists,
+        otherArtists,
+        language,
+        contentType,
+        primaryGenre,
+        subGenre,
+        labelName,
+        upc,
+        contentId,
+        cLine: lockedCLine,
+        pLine: lockedPLine,
+        releaseDate,
+        coverArtUrl,
+        thumbnailUrl: thumbnailUrl || undefined,
+        driveFileId: driveFileId || undefined,
+        thumbnailFallbackUrl: thumbnailFallbackUrl || undefined,
+        pearReviewToken: pearReviewToken || undefined,
+        pitchingNote,
+        tracks,
+      };
+
+      if (editingRelease) {
+        const res = await apiRequest<{ release: ReleaseRecord }>(
+          `/api/releases/${editingRelease.id}`,
+          {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+          },
+        );
+        setSubmittedRelease(res.release);
+        onUpdated?.(res.release);
+        onNotify(
+          'success',
+          `Release updated and re-submitted for ${planConfig.releaseDays}-day review.`,
+        );
+      } else {
+        const res = await apiRequest<{ release: ReleaseRecord }>('/api/releases', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (activeDraftIdRef.current) {
+          const nextDrafts = savedDraftsRef.current.filter((d) => d.id !== activeDraftIdRef.current);
+          updateSavedDrafts(nextDrafts);
+        }
+        setCurrentDraftId(null);
+        setDraftSavedAt(null);
+        setRestoredFromDraft(false);
+        setSubmittedRelease(res.release);
+        onCreated(res.release);
+        onNotify('success', `Release submitted for ${planConfig.releaseDays}-day release review.`);
       }
-      setCurrentDraftId(null);
-      setDraftSavedAt(null);
-      setRestoredFromDraft(false);
-      setSubmittedRelease(res.release);
-      onCreated(res.release);
-      onNotify('success', `Release submitted for ${planConfig.releaseDays}-day release review.`);
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Could not submit release.');
+      onNotify(
+        'error',
+        err instanceof Error
+          ? err.message
+          : editingRelease
+            ? 'Could not resubmit release.'
+            : 'Could not submit release.',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -982,7 +1443,11 @@ export function NewReleaseWizard({
         user={user}
         onSubmitAnother={() => {
           setSubmittedRelease(null);
-          resetWizard(false);
+          if (editingRelease) {
+            onCancelEdit?.();
+          } else {
+            resetWizard(false);
+          }
         }}
         onViewCatalogue={onGoCatalogue}
         onNotify={onNotify}
@@ -994,17 +1459,18 @@ export function NewReleaseWizard({
     <div className="space-y-4 sm:space-y-6">
       {/* Stepper */}
       <div className="yume-card rounded-[22px] sm:rounded-[26px] p-3.5 sm:p-5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 sm:gap-4">
-        <div className="grid grid-cols-3 sm:flex sm:items-center gap-1.5 sm:gap-3 w-full sm:w-auto">
+        <div className="grid grid-cols-4 sm:flex sm:items-center gap-1.5 sm:gap-2.5 w-full sm:w-auto">
           {[
             { num: 1 as const, shortLabel: 'Details', label: 'Release Details' },
-            { num: 2 as const, shortLabel: 'Tracks', label: 'Tracklist & Masters' },
-            { num: 3 as const, shortLabel: 'Review', label: 'Review & Submit' },
+            { num: 2 as const, shortLabel: 'Cover', label: 'Cover Art' },
+            { num: 3 as const, shortLabel: 'Tracks', label: 'Tracklist & Masters' },
+            { num: 4 as const, shortLabel: 'Review', label: editingRelease ? 'Review & Resubmit' : 'Review & Submit' },
           ].map((s) => (
             <button
               key={s.num}
               type="button"
               onClick={() => s.num < step && setStep(s.num)}
-              className={`min-h-[44px] sm:min-h-[40px] px-2 sm:px-3.5 py-2 rounded-xl sm:rounded-full text-xs font-semibold transition-all whitespace-nowrap cursor-pointer text-center ${
+              className={`min-h-[44px] sm:min-h-[40px] px-1.5 sm:px-3.5 py-2 rounded-xl sm:rounded-full text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap cursor-pointer text-center ${
                 step === s.num
                   ? 'bg-[#cfa7b8] text-[#16141d]'
                   : step > s.num
@@ -1018,7 +1484,7 @@ export function NewReleaseWizard({
           ))}
         </div>
         <div className="flex flex-col xs:flex-row sm:flex-row sm:flex-wrap items-start xs:items-center justify-between sm:justify-end gap-2 sm:gap-3 text-xs text-[#a198ac]">
-          {draftSavedAt && (
+          {!editingRelease && draftSavedAt && (
             <span className="inline-flex items-center gap-1.5 text-[#c4d1ca] font-medium">
               <Save className="w-3.5 h-3.5 shrink-0" />
               <span>
@@ -1027,12 +1493,22 @@ export function NewReleaseWizard({
               </span>
             </span>
           )}
-          {!draftSavedAt && (
+          {(editingRelease || !draftSavedAt) && (
             <span className="text-[11px] sm:text-xs leading-snug">
               {planConfig.badgeLabel} · {planConfig.releaseTimeText} · {planConfig.royaltyText}
             </span>
           )}
-          {(hasDraftContent || activeDraftId !== null) && (
+          {editingRelease && onCancelEdit && (
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="w-full xs:w-auto inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 min-h-[44px] sm:min-h-[36px] py-1.5 text-xs sm:text-[11px] font-semibold bg-white/8 hover:bg-white/14 border border-white/12 text-[#e4dfe9] cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Cancel Edit</span>
+            </button>
+          )}
+          {!editingRelease && (hasDraftContent || activeDraftId !== null) && (
             <button
               type="button"
               onClick={startNewRelease}
@@ -1045,8 +1521,36 @@ export function NewReleaseWizard({
         </div>
       </div>
 
+      {/* Rejected Release Edit Banner */}
+      {editingRelease && (
+        <div className="rounded-2xl bg-[#d49a9e]/12 border border-[#d49a9e]/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-[#e4dfe9] min-w-0">
+            <AlertCircle className="w-4 h-4 text-[#dfb0b3] shrink-0 mt-0.5" />
+            <div className="space-y-1 min-w-0">
+              <p className="font-bold text-[#dfb0b3]">
+                Editing Rejected Release: {editingRelease.releaseName}
+              </p>
+              <p className="text-[#e4dfe9]/90 leading-relaxed break-words">
+                {editingRelease.reviewerFeedback
+                  ? `Rejection Reason: ${editingRelease.reviewerFeedback}`
+                  : 'Update the metadata, cover art, or track audio and re-submit to send it back to Admin review.'}
+              </p>
+            </div>
+          </div>
+          {onCancelEdit && (
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="shrink-0 min-h-[38px] rounded-full px-4 py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+            >
+              Back to Catalogue
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Active Draft Editing Banner */}
-      {restoredFromDraft && activeDraftId && (
+      {!editingRelease && restoredFromDraft && activeDraftId && (
         <div className="rounded-2xl bg-[#c4d1ca]/10 border border-[#c4d1ca]/25 p-3.5 sm:px-4 sm:py-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
           <div className="flex items-start sm:items-center gap-2.5 text-xs text-[#e4dfe9] min-w-0">
             <Save className="w-4 h-4 text-[#c4d1ca] shrink-0 mt-0.5 sm:mt-0" />
@@ -1086,7 +1590,7 @@ export function NewReleaseWizard({
       )}
 
       {/* Saved Drafts List — allows releasing more tracks while drafts stay saved */}
-      {savedDrafts.length > 0 && (
+      {!editingRelease && savedDrafts.length > 0 && (
         <div className="yume-card rounded-[24px] p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -1217,7 +1721,7 @@ export function NewReleaseWizard({
             <div>
               <h2 className="font-display text-xl sm:text-2xl font-bold text-[#e4dfe9]">Release Format & Metadata</h2>
               <p className="text-xs text-[#a198ac] mt-1">
-                Choose Single, EP, or Album and complete your rights and artwork details.
+                Choose Single, EP, or Album and fill your song &amp; artist details first so Pear can match your cover art next.
               </p>
             </div>
             <div className="flex items-center gap-1 p-1 rounded-2xl bg-[#14121b]/70 border border-white/10 w-full sm:w-auto">
@@ -1238,80 +1742,9 @@ export function NewReleaseWizard({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
-            {/* Cover Art Upload */}
-            <div className="lg:col-span-4 space-y-2.5">
-              <p className="text-xs font-medium text-[#a198ac]">Cover Artwork (3000 × 3000 JPG) *</p>
-              <div className="yume-card rounded-3xl p-4 space-y-3 w-full">
-                <CoverArt
-                  src={coverArtUrl}
-                  thumbnailUrl={thumbnailUrl}
-                  fallbackUrl={thumbnailFallbackUrl}
-                  alt="Release cover preview"
-                  className="w-full max-w-[220px] sm:max-w-[250px] lg:max-w-none mx-auto aspect-square rounded-2xl"
-                />
-                <label className="flex items-center justify-center gap-2 w-full rounded-full min-h-[46px] py-2.5 px-4 bg-white/10 hover:bg-white/18 border border-white/12 text-xs font-semibold text-[#e4dfe9] cursor-pointer transition-colors">
-                  <Upload className="w-4 h-4 text-[#cfa7b8]" />
-                  <span>
-                    {uploadingCover
-                      ? `Uploading ${uploadCoverProgress}%`
-                      : coverArtUrl
-                        ? 'Replace 3000×3000 JPG'
-                        : 'Upload 3000×3000 JPG'}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/jpeg,.jpg,.jpeg"
-                    disabled={uploadingCover}
-                    onChange={handleCoverUpload}
-                    className="sr-only"
-                  />
-                </label>
-                {uploadingCover && (
-                  <div className="space-y-1">
-                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                      <div
-                        className="h-full bg-[#cfa7b8] transition-all duration-150"
-                        style={{ width: `${uploadCoverProgress}%` }}
-                      />
-                    </div>
-                    <p className="text-[11px] text-center text-[#c4d1ca] font-tabular">
-                      Uploading cover art… {uploadCoverProgress}%
-                    </p>
-                  </div>
-                )}
-                {coverArtUrl ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCoverArtUrl('');
-                      setThumbnailUrl('');
-                      setDriveFileId('');
-                      setThumbnailFallbackUrl('');
-                    }}
-                    className="w-full min-h-[42px] sm:min-h-[36px] rounded-full py-2 px-4 text-xs font-semibold text-[#dfb0b3] bg-[#d49a9e]/10 hover:bg-[#d49a9e]/20 border border-[#d49a9e]/25 transition-colors cursor-pointer"
-                  >
-                    Remove Artwork
-                  </button>
-                ) : (
-                  <p className="text-[11px] text-center text-[#a198ac]">
-                    Exact 3000 × 3000 px JPG required.
-                  </p>
-                )}
-                <a
-                  href="https://imresizer.com/resize-image-to-3000x3000"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-center gap-1.5 w-full min-h-[42px] sm:min-h-[36px] rounded-xl bg-[#14121b]/65 hover:bg-[#14121b] border border-[#c4d1ca]/25 px-3 py-2 text-[11px] font-semibold text-[#c4d1ca] transition-colors"
-                >
-                  <span>Resize / Convert to 3000×3000 JPG</span>
-                  <ExternalLink className="w-3 h-3 shrink-0" />
-                </a>
-              </div>
-            </div>
-
-            {/* Metadata fields */}
-            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-5 sm:gap-6">
+            {/* Metadata fields (Full-width before Cover Art Step) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <label className="block sm:col-span-2">
                 <span className="text-xs font-medium text-[#a198ac]">Album / Release Name *</span>
                 <input
@@ -1627,17 +2060,358 @@ export function NewReleaseWizard({
           </div>
 
           <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => persistDraftNow(true)}
-              className="w-full sm:w-auto rounded-full px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 border border-white/10 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Save className="w-4 h-4 text-[#c4d1ca]" />
-              <span>Save Draft</span>
-            </button>
+            {!editingRelease ? (
+              <button
+                type="button"
+                onClick={() => persistDraftNow(true)}
+                className="w-full sm:w-auto rounded-full px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 border border-white/10 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Save className="w-4 h-4 text-[#c4d1ca]" />
+                <span>Save Draft</span>
+              </button>
+            ) : (
+              <div />
+            )}
             <button
               type="button"
               onClick={nextFromStep1}
+              className="w-full sm:w-auto yume-cta rounded-full px-6 min-h-[48px] py-3 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <span>Continue to Cover Art</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Step 2: Cover Art & Pear Verification (after Release Name & Artist are entered) */}
+      {step === 2 && (
+        <div className="yume-panel rounded-[24px] sm:rounded-[30px] p-4 sm:p-8 space-y-5 sm:space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-[#e4dfe9]">Cover Artwork &amp; Pear Check</h2>
+              <p className="text-xs text-[#a198ac] mt-1">
+                Pear matches your 3000 × 3000 JPG directly against the release title &amp; artists you entered in Step 1.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="self-start sm:self-auto inline-flex items-center gap-1.5 rounded-full bg-white/8 hover:bg-white/14 border border-white/10 px-3.5 min-h-[40px] py-1.5 text-xs font-semibold text-[#e4dfe9] cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Edit Details</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
+            {/* Artwork Upload Card */}
+            <div className="lg:col-span-5 space-y-3">
+              <div className="yume-card rounded-3xl p-4 sm:p-5 space-y-3.5 w-full">
+                <CoverArt
+                  src={coverArtUrl}
+                  thumbnailUrl={thumbnailUrl}
+                  fallbackUrl={thumbnailFallbackUrl}
+                  alt="Release cover preview"
+                  className="w-full max-w-[260px] sm:max-w-[300px] lg:max-w-none mx-auto aspect-square rounded-2xl"
+                />
+                <label className={`flex items-center justify-center gap-2 w-full rounded-full min-h-[48px] py-2.5 px-4 border text-xs font-bold transition-colors ${
+                  reviewingCover || uploadingCover
+                    ? 'bg-white/6 border-white/10 text-[#a198ac] cursor-wait'
+                    : (pearReview && !pearReview.approved) || isPearMetaStale
+                      ? 'bg-[#d49a9e]/20 hover:bg-[#d49a9e]/30 border-[#d49a9e]/45 text-[#dfb0b3] cursor-pointer'
+                      : 'bg-white/10 hover:bg-white/18 border-white/12 text-[#e4dfe9] cursor-pointer'
+                }`}>
+                  {reviewingCover ? (
+                    <PearMark className="w-4 h-4 text-[#c4d1ca] animate-pulse" />
+                  ) : (
+                    <Upload className="w-4 h-4 text-[#cfa7b8]" />
+                  )}
+                  <span>
+                    {reviewingCover
+                      ? 'Pear is checking cover…'
+                      : uploadingCover
+                        ? `Uploading ${uploadCoverProgress}%`
+                        : pearReview && !pearReview.approved
+                          ? 'Upload New Cover Art'
+                          : isPearMetaStale
+                            ? 'Upload / Re-verify Cover Art'
+                            : coverArtUrl
+                              ? 'Replace 3000×3000 JPG'
+                              : 'Upload 3000×3000 JPG'}
+                  </span>
+                  <input
+                    ref={coverInputRef}
+                    type="file"
+                    accept="image/jpeg,.jpg,.jpeg"
+                    disabled={uploadingCover || reviewingCover}
+                    onChange={handleCoverUpload}
+                    className="sr-only"
+                  />
+                </label>
+
+                {reviewingCover && (
+                  <button
+                    type="button"
+                    onClick={() => setPearModalOpen(true)}
+                    className="w-full text-[11px] text-center text-[#c4d1ca] underline underline-offset-2 cursor-pointer"
+                  >
+                    Pear is checking in popup… Tap to open
+                  </button>
+                )}
+
+                {uploadingCover && (
+                  <div className="space-y-1">
+                    <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-[#cfa7b8] transition-all duration-150"
+                        style={{ width: `${uploadCoverProgress}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] text-center text-[#c4d1ca] font-tabular">
+                      Uploading cover art… {uploadCoverProgress}%
+                    </p>
+                  </div>
+                )}
+
+                {isPearMetaStale && pearPendingFile && !reviewingCover && !uploadingCover && (
+                  <button
+                    type="button"
+                    onClick={() => void runPearCoverCheck(pearPendingFile)}
+                    className="w-full min-h-[44px] rounded-full py-2 px-4 text-xs font-bold text-[#16141d] bg-[#dfc28a] hover:bg-[#e8cfa0] inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Re-verify Current Artwork with Pear</span>
+                  </button>
+                )}
+
+                {coverArtUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoverArtUrl('');
+                      setThumbnailUrl('');
+                      setDriveFileId('');
+                      setThumbnailFallbackUrl('');
+                      setPearReview(null);
+                      setPearReviewToken('');
+                      setPearCheckedMetaKey('');
+                      setPearPendingFile(null);
+                      setPearDurationMs(null);
+                      setPearModalError('');
+                      if (pearPreviewUrlRef.current) {
+                        URL.revokeObjectURL(pearPreviewUrlRef.current);
+                        pearPreviewUrlRef.current = '';
+                      }
+                      setPearPreviewUrl('');
+                    }}
+                    className="w-full min-h-[42px] sm:min-h-[38px] rounded-full py-2 px-4 text-xs font-semibold text-[#dfb0b3] bg-[#d49a9e]/10 hover:bg-[#d49a9e]/20 border border-[#d49a9e]/25 transition-colors cursor-pointer"
+                  >
+                    Remove Artwork
+                  </button>
+                )}
+
+                <a
+                  href="https://imresizer.com/resize-image-to-3000x3000"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-center gap-1.5 w-full min-h-[42px] sm:min-h-[38px] rounded-xl bg-[#14121b]/65 hover:bg-[#14121b] border border-[#c4d1ca]/25 px-3 py-2 text-[11px] font-semibold text-[#c4d1ca] transition-colors"
+                >
+                  <span>Resize / Convert to 3000×3000 JPG</span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                </a>
+              </div>
+            </div>
+
+            {/* Locked Metadata + Pear Checklist Column */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="yume-card rounded-3xl p-4 sm:p-5 space-y-3">
+                <div className="flex items-center gap-2 text-[#c4d1ca]">
+                  <PearMark className="w-4 h-4 shrink-0" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider">Pear Will Match Against</h3>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+                  <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3 min-w-0">
+                    <p className="text-[11px] text-[#a198ac]">Song / Release Name</p>
+                    <p className="font-bold text-[#e4dfe9] mt-0.5 break-words">{releaseName || '—'}</p>
+                  </div>
+                  <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3 min-w-0">
+                    <p className="text-[11px] text-[#a198ac]">Main Artist</p>
+                    <p className="font-bold text-[#cfa7b8] mt-0.5 break-words">{mainArtist || '—'}</p>
+                  </div>
+                  <div className="rounded-2xl bg-[#14121b]/60 border border-white/10 p-3 min-w-0">
+                    <p className="text-[11px] text-[#a198ac]">Featured Artist(s)</p>
+                    <p className="font-semibold text-[#e4dfe9] mt-0.5 break-words">
+                      {featuredArtists.trim() ? `feat. ${featuredArtists.trim()}` : 'None'}
+                    </p>
+                  </div>
+                </div>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[11px] text-[#a198ac]">
+                  <li className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> Exact 3000 × 3000 px JPG</li>
+                  <li className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> Main artist without ft. / feat. / featuring</li>
+                  <li className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> Featured artist requires ft. / feat. / featuring</li>
+                  <li className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> No company logos (Parental Advisory OK)</li>
+                  <li className="flex items-center gap-1.5 sm:col-span-2"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> Normal numbers OK — no phone / WhatsApp numbers, QR, or barcodes</li>
+                </ul>
+              </div>
+
+              {pearReview && !pearReview.approved && (
+                <div className="rounded-3xl bg-[#d49a9e]/12 border border-[#d49a9e]/35 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-[#dfb0b3]">
+                    <PearMark className="w-4 h-4 shrink-0" />
+                    <span className="text-sm font-bold">Pear Rejected Cover Art</span>
+                  </div>
+                  <p className="text-xs text-[#e4dfe9]/90 leading-snug">
+                    {pearReview.summary}
+                  </p>
+                  {pearReview.reasons.length > 0 && (
+                    <ul className="space-y-1.5 text-xs text-[#dfb0b3]">
+                      {pearReview.reasons.map((reason, idx) => (
+                        <li key={idx} className="flex items-start gap-2">
+                          <X className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span className="leading-snug">{reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 pt-1 text-[11px]">
+                    {[
+                      { label: 'Song Name', ok: pearReview.checks.hasSongName },
+                      { label: 'Artist Name', ok: pearReview.checks.hasArtistName },
+                      { label: 'Feat / Ft Prefix', ok: pearReview.checks.featuredPrefixOk },
+                      { label: 'No Company Logo', ok: pearReview.checks.noCompanyLogo },
+                      { label: 'No Phone No.', ok: pearReview.checks.noNumbers },
+                    ].map((item) => (
+                      <div
+                        key={item.label}
+                        className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 border ${
+                          item.ok
+                            ? 'bg-[#c4d1ca]/10 border-[#c4d1ca]/25 text-[#c4d1ca]'
+                            : 'bg-[#d49a9e]/15 border-[#d49a9e]/35 text-[#dfb0b3]'
+                        }`}
+                      >
+                        {item.ok ? <Check className="w-3.5 h-3.5 shrink-0" /> : <X className="w-3.5 h-3.5 shrink-0" />}
+                        <span className="truncate">{item.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 pt-1">
+                    {pearPendingFile && pearManualPermit && (
+                      <button
+                        type="button"
+                        disabled={submittingManualCover || uploadingCover}
+                        onClick={() => void submitCoverForManualReview()}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 min-h-[40px] py-1.5 text-xs font-bold bg-[#dfc28a]/18 hover:bg-[#dfc28a]/28 border border-[#dfc28a]/45 text-[#dfc28a] cursor-pointer disabled:opacity-60"
+                      >
+                        <AlertCircle className="w-3.5 h-3.5" />
+                        <span>{submittingManualCover ? 'Submitting…' : 'Submit for Manual Review'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={submittingManualCover || uploadingCover}
+                      onClick={triggerCoverFilePicker}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 min-h-[40px] py-1.5 text-xs font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] cursor-pointer disabled:opacity-60"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload New Cover Art</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {isPearMetaStale && (
+                <div className="rounded-3xl bg-[#dfc28a]/12 border border-[#dfc28a]/35 p-4 space-y-1.5">
+                  <div className="flex items-center gap-2 text-[#dfc28a]">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span className="text-sm font-bold">Re-verify Required</span>
+                  </div>
+                  <p className="text-xs text-[#e4dfe9]/90 leading-snug">
+                    You edited the song title or artist name after Pear checked this artwork. Re-verify so Pear matches the updated names.
+                  </p>
+                </div>
+              )}
+
+              {pearReview && pearReview.approved && coverArtUrl && !isPearMetaStale && (
+                pearReview.source === 'manual-fallback' ? (
+                  <div className="rounded-3xl bg-[#dfc28a]/12 border border-[#dfc28a]/35 p-4 space-y-2">
+                    <div className="flex items-center gap-2 text-[#dfc28a]">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span className="text-sm font-bold">Submitted for Manual Cover Review</span>
+                    </div>
+                    <p className="text-xs text-[#e4dfe9]/90 leading-snug">
+                      {pearReview.summary ||
+                        'Your cover artwork has been uploaded and queued for manual review by our team during release approval.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-3xl bg-[#c4d1ca]/10 border border-[#c4d1ca]/30 p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-[#c4d1ca]">
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                      <span className="text-sm font-bold">Pear Verified Cover Art</span>
+                    </div>
+                    <p className="text-xs text-[#e4dfe9]/85">
+                      Matched against <strong>{releaseName}</strong> by <strong>{mainArtist}</strong>
+                      {featuredArtists.trim() ? <> feat. <strong>{featuredArtists.trim()}</strong></> : null}.
+                    </p>
+                    <div className="flex flex-wrap gap-1.5 text-[11px] text-[#c4d1ca]">
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#c4d1ca]/12 px-2 py-1">
+                        <Check className="w-3 h-3" /> Title &amp; Artist Match
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#c4d1ca]/12 px-2 py-1">
+                        <Check className="w-3 h-3" /> No Logo
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#c4d1ca]/12 px-2 py-1">
+                        <Check className="w-3 h-3" /> No Phone No.
+                      </span>
+                      {pearReview.checks.hasParentalAdvisory && (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[#e4dfe9]">
+                          Parental Advisory OK
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )
+              )}
+
+              {coverArtUrl && !pearReviewToken && !canReuseExistingPearReview && !isPearMetaStale && !reviewingCover && (
+                <div className="rounded-3xl bg-[#dfc28a]/12 border border-[#dfc28a]/35 p-4 space-y-1.5">
+                  <div className="flex items-center gap-2 text-[#dfc28a]">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span className="text-sm font-bold">Pear Check Required</span>
+                  </div>
+                  <p className="text-xs text-[#e4dfe9]/85 leading-snug">
+                    This cover artwork needs Pear verification before submission. Upload a 3000 × 3000 JPG so Pear can approve it.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 pt-1">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="rounded-full px-4 sm:px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back</span>
+              </button>
+              {!editingRelease && (
+                <button
+                  type="button"
+                  onClick={() => persistDraftNow(true)}
+                  className="rounded-full px-4 sm:px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 border border-white/10 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Save className="w-4 h-4 text-[#c4d1ca]" />
+                  <span>Save Draft</span>
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={nextFromStep2}
               className="w-full sm:w-auto yume-cta rounded-full px-6 min-h-[48px] py-3 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <span>Continue to Tracks</span>
@@ -1647,8 +2421,8 @@ export function NewReleaseWizard({
         </div>
       )}
 
-      {/* Step 2: Tracks */}
-      {step === 2 && (
+      {/* Step 3: Tracklist & Audio Masters */}
+      {step === 3 && (
         <div className="space-y-4 sm:space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -2102,24 +2876,26 @@ export function NewReleaseWizard({
             <div className="grid grid-cols-2 sm:flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setStep(1)}
+                onClick={() => setStep(2)}
                 className="rounded-full px-4 sm:px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Back</span>
               </button>
-              <button
-                type="button"
-                onClick={() => persistDraftNow(true)}
-                className="rounded-full px-4 sm:px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 border border-white/10 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Save className="w-4 h-4 text-[#c4d1ca]" />
-                <span>Save Draft</span>
-              </button>
+              {!editingRelease && (
+                <button
+                  type="button"
+                  onClick={() => persistDraftNow(true)}
+                  className="rounded-full px-4 sm:px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 border border-white/10 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Save className="w-4 h-4 text-[#c4d1ca]" />
+                  <span>Save Draft</span>
+                </button>
+              )}
             </div>
             <button
               type="button"
-              onClick={nextFromStep2}
+              onClick={nextFromStep3}
               className="w-full sm:w-auto yume-cta rounded-full px-6 min-h-[48px] py-3 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <span>Review Submission</span>
@@ -2129,10 +2905,12 @@ export function NewReleaseWizard({
         </div>
       )}
 
-      {/* Step 3: Review */}
-      {step === 3 && (
+      {/* Step 4: Review */}
+      {step === 4 && (
         <div className="yume-panel rounded-[24px] sm:rounded-[30px] p-4 sm:p-8 space-y-5 sm:space-y-6">
-          <h2 className="font-display text-xl sm:text-2xl font-bold text-[#e4dfe9]">Confirm & Submit Release</h2>
+          <h2 className="font-display text-xl sm:text-2xl font-bold text-[#e4dfe9]">
+            {editingRelease ? 'Confirm & Re-Submit Release' : 'Confirm & Submit Release'}
+          </h2>
           <div className="flex flex-col sm:flex-row gap-5 sm:gap-6 items-start">
             <CoverArt
               src={coverArtUrl}
@@ -2213,20 +2991,22 @@ export function NewReleaseWizard({
             <div className="grid grid-cols-2 sm:flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setStep(2)}
+                onClick={() => setStep(3)}
                 className="rounded-full px-4 sm:px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Edit Tracks</span>
               </button>
-              <button
-                type="button"
-                onClick={() => persistDraftNow(true)}
-                className="rounded-full px-4 sm:px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 border border-white/10 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Save className="w-4 h-4 text-[#c4d1ca]" />
-                <span>Save Draft</span>
-              </button>
+              {!editingRelease && (
+                <button
+                  type="button"
+                  onClick={() => persistDraftNow(true)}
+                  className="rounded-full px-4 sm:px-5 min-h-[46px] py-3 text-sm font-semibold bg-white/8 hover:bg-white/14 border border-white/10 text-[#e4dfe9] inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Save className="w-4 h-4 text-[#c4d1ca]" />
+                  <span>Save Draft</span>
+                </button>
+              )}
             </div>
             <button
               type="button"
@@ -2235,14 +3015,387 @@ export function NewReleaseWizard({
               className="w-full sm:w-auto yume-cta rounded-full px-8 min-h-[48px] py-3 text-sm font-bold disabled:opacity-65 cursor-pointer"
             >
               {submitting
-                ? 'Submitting Release...'
+                ? editingRelease
+                  ? 'Re-Submitting Release...'
+                  : 'Submitting Release...'
                 : uploadingCover || uploadingTrackIdx !== null
                   ? 'Finishing Upload...'
-                  : 'Submit for Review'}
+                  : editingRelease
+                    ? 'Re-Submit for Review'
+                    : 'Submit for Review'}
             </button>
           </div>
         </div>
       )}
+
+      {/* Dedicated Pear Cover Art Verification Popup (Max 10s Live Scan) */}
+      <Modal
+        open={pearModalOpen}
+        onClose={() => {
+          if (pearModalPhase === 'checking' || uploadingCover) return;
+          setPearModalOpen(false);
+        }}
+        title={
+          pearModalPhase === 'checking'
+            ? 'Pear Cover Art Check'
+            : pearModalPhase === 'approved'
+              ? pearReview?.source === 'manual-fallback'
+                ? 'Manual Review Requested'
+                : 'Cover Art Approved by Pear'
+              : pearModalPhase === 'rejected'
+                ? 'Cover Art Rejected by Pear'
+                : 'Pear Check Interrupted'
+        }
+        subtitle={
+          pearModalPhase === 'checking'
+            ? 'Fast verification in under 10 seconds · Mandatory before upload'
+            : pearModalPhase === 'approved'
+              ? pearReview?.source === 'manual-fallback'
+                ? 'Pear could not complete the scan · Queued for admin cover approval'
+                : pearDurationMs
+                  ? `Verified in ${(pearDurationMs / 1000).toFixed(1)}s · All compliance rules passed`
+                  : 'All compliance rules passed'
+              : pearModalPhase === 'rejected'
+                ? 'Please fix the issues below and upload a fresh 3000×3000 JPG.'
+                : 'Retry Pear verification or submit your cover for manual admin review.'
+        }
+        maxWidth="max-w-lg"
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+            {/* Artwork Preview + Animated Scanline */}
+            <div className="sm:col-span-5">
+              <div className="relative aspect-square w-full max-w-[200px] sm:max-w-none mx-auto rounded-2xl overflow-hidden border border-white/15 bg-[#14121b]">
+                {pearPreviewUrl || coverArtUrl ? (
+                  <img
+                    src={pearPreviewUrl || coverArtUrl}
+                    alt="Cover art under Pear review"
+                    className={`w-full h-full object-cover transition-all duration-300 ${
+                      pearModalPhase === 'checking'
+                        ? 'brightness-90 scale-[1.01]'
+                        : pearModalPhase === 'rejected'
+                          ? 'grayscale-[35%] brightness-75'
+                          : ''
+                    }`}
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-[#a198ac]">
+                    <PearMark className="w-10 h-10 opacity-40" />
+                  </div>
+                )}
+
+                {pearModalPhase === 'checking' && (
+                  <>
+                    <div className="absolute inset-0 bg-[#14121b]/35" />
+                    <motion.div
+                      initial={{ top: '-10%' }}
+                      animate={{ top: '105%' }}
+                      transition={{ duration: 1.5, repeat: Infinity, ease: 'linear' }}
+                      className="absolute left-0 right-0 h-1 bg-gradient-to-r from-transparent via-[#c4d1ca] to-transparent shadow-[0_0_18px_rgba(196,209,202,0.9)]"
+                    />
+                    <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 rounded-xl bg-[#14121b]/85 border border-white/15 px-2.5 py-1.5 backdrop-blur-sm">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#c4d1ca]">
+                        <PearMark className="w-3.5 h-3.5 animate-pulse" />
+                        {pearScanStage === 'backup' ? 'Backup scan…' : 'Scanning…'}
+                      </span>
+                      <span className="text-[11px] font-bold font-tabular text-[#e4dfe9]">
+                        {pearScanStage === 'backup'
+                          ? `${(pearElapsedMs / 1000).toFixed(0)}s`
+                          : `${Math.max(0, Math.ceil((10000 - pearElapsedMs) / 1000))}s left`}
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                {pearModalPhase === 'approved' && (
+                  pearReview?.source === 'manual-fallback' ? (
+                    <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-[#2b2316]/90 border border-[#dfc28a]/50 px-2.5 py-1 text-[10px] font-bold text-[#dfc28a] backdrop-blur-sm">
+                      <AlertCircle className="w-3 h-3" />
+                      Manual Review
+                    </div>
+                  ) : (
+                    <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-[#16201c]/90 border border-[#c4d1ca]/50 px-2.5 py-1 text-[10px] font-bold text-[#c4d1ca] backdrop-blur-sm">
+                      <ShieldCheck className="w-3 h-3" />
+                      Passed
+                    </div>
+                  )
+                )}
+
+                {pearModalPhase === 'rejected' && (
+                  <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-[#2b171b]/90 border border-[#d49a9e]/50 px-2.5 py-1 text-[10px] font-bold text-[#dfb0b3] backdrop-blur-sm">
+                    <X className="w-3 h-3" />
+                    Rejected
+                  </div>
+                )}
+
+                {pearModalPhase === 'error' && (
+                  <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-[#2b2316]/90 border border-[#dfc28a]/50 px-2.5 py-1 text-[10px] font-bold text-[#dfc28a] backdrop-blur-sm">
+                    <AlertCircle className="w-3 h-3" />
+                    Retry Needed
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 5-Rule Live Checklist */}
+            <div className="sm:col-span-7 space-y-2.5">
+              {pearModalPhase === 'checking' && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#a198ac]">
+                    <span>
+                      {pearScanStage === 'backup'
+                        ? 'Pear Backup Scan (auto-retry)'
+                        : 'Pear AI Verification'}
+                    </span>
+                    <span className="font-tabular font-semibold text-[#c4d1ca]">
+                      {pearScanStage === 'backup'
+                        ? `${(pearElapsedMs / 1000).toFixed(1)}s`
+                        : `${(pearElapsedMs / 1000).toFixed(1)}s / 10.0s`}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#c4d1ca] to-[#cfa7b8] transition-all duration-100"
+                      style={{ width: `${Math.min(100, (pearElapsedMs / 10000) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                {[
+                  {
+                    label: 'Song name clearly visible',
+                    ok: pearReview?.checks.hasSongName,
+                  },
+                  {
+                    label: 'Main artist visible (no ft. / feat. / featuring)',
+                    ok: pearReview?.checks.hasArtistName,
+                  },
+                  {
+                    label: 'Featured artist has compulsory ft. / feat. / featuring',
+                    ok: pearReview?.checks.featuredPrefixOk,
+                  },
+                  {
+                    label: 'No company / brand logo (Parental Advisory OK)',
+                    ok: pearReview?.checks.noCompanyLogo,
+                  },
+                  {
+                    label: 'No phone / contact numbers (normal numbers OK)',
+                    ok: pearReview?.checks.noNumbers,
+                  },
+                ].map((rule) => {
+                  const isChecking = pearModalPhase === 'checking';
+                  const isError = pearModalPhase === 'error';
+                  const isManual = pearReview?.source === 'manual-fallback';
+                  const passed = !isChecking && !isError && !isManual && rule.ok === true;
+                  const failed = !isChecking && !isError && !isManual && rule.ok === false;
+                  return (
+                    <div
+                      key={rule.label}
+                      className={`flex items-center gap-2 rounded-xl px-3 py-2 border text-xs transition-colors ${
+                        passed
+                          ? 'bg-[#c4d1ca]/12 border-[#c4d1ca]/30 text-[#c4d1ca]'
+                          : failed
+                            ? 'bg-[#d49a9e]/15 border-[#d49a9e]/35 text-[#dfb0b3]'
+                            : 'bg-white/5 border-white/10 text-[#a198ac]'
+                      }`}
+                    >
+                      {isChecking ? (
+                        <span className="w-3.5 h-3.5 rounded-full border-2 border-[#c4d1ca]/40 border-t-[#c4d1ca] animate-spin shrink-0" />
+                      ) : passed ? (
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                      ) : failed ? (
+                        <X className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                      )}
+                      <span className="leading-snug">{rule.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {pearReview?.checks.hasParentalAdvisory && pearModalPhase !== 'checking' && (
+                <p className="text-[11px] text-[#c4d1ca] px-1">
+                  Parental Advisory badge detected — allowed.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Summary / Reasons / Upload Progress */}
+          {pearModalPhase === 'rejected' && pearReview && (
+            <div className="rounded-2xl bg-[#d49a9e]/12 border border-[#d49a9e]/35 p-3.5 space-y-2">
+              <p className="text-xs font-bold text-[#dfb0b3]">
+                {pearReview.summary || 'Pear rejected this cover art.'}
+              </p>
+              {pearReview.reasons.length > 0 && (
+                <ul className="space-y-1.5 text-xs text-[#e4dfe9]/90">
+                  {pearReview.reasons.map((reason, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <X className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#dfb0b3]" />
+                      <span className="leading-snug">{reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {pearModalPhase === 'error' && (
+            <div className="rounded-2xl bg-[#dfc28a]/12 border border-[#dfc28a]/35 p-3.5 space-y-1.5">
+              <p className="text-xs font-bold text-[#dfc28a]">Verification did not finish</p>
+              <p className="text-xs text-[#e4dfe9]/90 leading-snug">{pearModalError}</p>
+            </div>
+          )}
+
+          {pearModalPhase === 'approved' && (
+            <div
+              className={`rounded-2xl p-3.5 space-y-2 border ${
+                pearReview?.source === 'manual-fallback'
+                  ? 'bg-[#dfc28a]/12 border-[#dfc28a]/35'
+                  : 'bg-[#c4d1ca]/12 border-[#c4d1ca]/30'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`text-xs font-bold ${
+                    pearReview?.source === 'manual-fallback' ? 'text-[#dfc28a]' : 'text-[#c4d1ca]'
+                  }`}
+                >
+                  {uploadingCover
+                    ? `Uploading 3000×3000 JPG master… ${uploadCoverProgress}%`
+                    : coverArtUrl
+                      ? pearReview?.source === 'manual-fallback'
+                        ? 'Uploaded and queued for manual admin review.'
+                        : 'Cover art verified & uploaded successfully.'
+                      : pearModalError
+                        ? 'Verification passed, but file upload failed.'
+                        : 'Preparing secure upload…'}
+                </span>
+                {pearDurationMs !== null && pearReview?.source !== 'manual-fallback' && (
+                  <span className="text-[11px] font-tabular text-[#c4d1ca]/80 shrink-0">
+                    {(pearDurationMs / 1000).toFixed(1)}s
+                  </span>
+                )}
+              </div>
+              {uploadingCover && (
+                <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-150 ${
+                      pearReview?.source === 'manual-fallback' ? 'bg-[#dfc28a]' : 'bg-[#c4d1ca]'
+                    }`}
+                    style={{ width: `${uploadCoverProgress}%` }}
+                  />
+                </div>
+              )}
+              {!uploadingCover && !coverArtUrl && pearModalError && (
+                <p className="text-xs text-[#dfb0b3]">{pearModalError}</p>
+              )}
+            </div>
+          )}
+
+          {/* Action Buttons */}
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-1">
+            {pearModalPhase === 'checking' && (
+              <p className="text-[11px] text-[#a198ac] w-full text-center sm:text-left self-center">
+                Please keep this popup open — Pear checks every cover art before upload.
+              </p>
+            )}
+
+            {pearModalPhase === 'rejected' && (
+              <div className="flex flex-col sm:flex-row sm:flex-wrap justify-end gap-2 w-full">
+                <button
+                  type="button"
+                  disabled={submittingManualCover}
+                  onClick={() => setPearModalOpen(false)}
+                  className="rounded-full px-4 min-h-[44px] py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 text-[#a198ac] cursor-pointer disabled:opacity-60"
+                >
+                  Close
+                </button>
+                {pearPendingFile && pearManualPermit && (
+                  <button
+                    type="button"
+                    disabled={submittingManualCover}
+                    onClick={() => void submitCoverForManualReview()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 min-h-[44px] py-2 text-xs font-bold bg-[#dfc28a]/18 hover:bg-[#dfc28a]/28 border border-[#dfc28a]/45 text-[#dfc28a] cursor-pointer disabled:opacity-60"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    {submittingManualCover ? 'Submitting…' : 'Submit for Manual Review'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={submittingManualCover}
+                  onClick={triggerCoverFilePicker}
+                  className="yume-cta inline-flex items-center justify-center gap-2 rounded-full px-5 min-h-[44px] py-2 text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Upload New Cover Art
+                </button>
+              </div>
+            )}
+
+            {pearModalPhase === 'error' && (
+              <div className="flex flex-col sm:flex-row sm:flex-wrap justify-end gap-2 w-full">
+                <button
+                  type="button"
+                  disabled={submittingManualCover}
+                  onClick={triggerCoverFilePicker}
+                  className="rounded-full px-4 min-h-[44px] py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 text-[#e4dfe9] cursor-pointer disabled:opacity-60"
+                >
+                  Upload Different Cover
+                </button>
+                {pearPendingFile && pearManualPermit && (
+                  <button
+                    type="button"
+                    disabled={submittingManualCover}
+                    onClick={() => void submitCoverForManualReview()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 min-h-[44px] py-2 text-xs font-bold bg-[#dfc28a]/18 hover:bg-[#dfc28a]/28 border border-[#dfc28a]/45 text-[#dfc28a] cursor-pointer disabled:opacity-60"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    {submittingManualCover ? 'Submitting…' : 'Submit for Manual Review'}
+                  </button>
+                )}
+                {pearPendingFile && (
+                  <button
+                    type="button"
+                    disabled={submittingManualCover}
+                    onClick={() => void runPearCoverCheck(pearPendingFile)}
+                    className="yume-cta inline-flex items-center justify-center gap-2 rounded-full px-5 min-h-[44px] py-2 text-xs font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Retry Check
+                  </button>
+                )}
+              </div>
+            )}
+
+            {pearModalPhase === 'approved' && (
+              <>
+                {!uploadingCover && !coverArtUrl && pearPendingFile && (
+                  <button
+                    type="button"
+                    onClick={() => void runPearCoverCheck(pearPendingFile)}
+                    className="rounded-full px-4 min-h-[44px] py-2 text-xs font-semibold bg-white/10 hover:bg-white/16 text-[#e4dfe9] cursor-pointer"
+                  >
+                    Retry Upload
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={uploadingCover}
+                  onClick={() => setPearModalOpen(false)}
+                  className="yume-cta rounded-full px-6 min-h-[44px] py-2 text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {uploadingCover ? `Uploading ${uploadCoverProgress}%…` : 'Done'}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </Modal>
 
       {/* Compact Quick-Add Artist Popup (syncs directly to Manage Artists) */}
       <Modal

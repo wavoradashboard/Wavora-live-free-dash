@@ -281,8 +281,19 @@ async function parseGoogleApiError(res: Response, fallback: string): Promise<str
     ) {
       return 'Google Drive permission was not granted. Click Connect Google Drive and allow the Drive file checkbox.';
     }
+    if (
+      res.status === 429 ||
+      /rate[\s_-]*(?:limit|exceeded)|too many requests|userratelimitexceeded|quota[\s_-]*exceeded/i.test(
+        `${apiMsg} ${reason}`,
+      )
+    ) {
+      return 'Google Drive rate limit reached. Please wait a minute and try syncing again.';
+    }
     if (apiMsg) msg = apiMsg;
   } catch {
+    if (res.status === 429 || /rate[\s_-]*(?:limit|exceeded)/i.test(raw)) {
+      return 'Google Drive rate limit reached. Please wait a minute and try syncing again.';
+    }
     if (raw.trim()) msg = raw.trim().slice(0, 180);
   }
   return msg;

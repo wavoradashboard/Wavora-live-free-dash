@@ -12,13 +12,17 @@ import type {
 
 export function StatusBadge({
   status,
+  resubmitted = false,
   className = '',
 }: {
   status: ReleaseStatus | PayoutStatus | TicketStatus | OACStatus | AccountStatus;
+  resubmitted?: boolean;
   className?: string;
 }) {
-  const label =
-    status === 'approved'
+  const isResubmitted = status === 'Submitted' && Boolean(resubmitted);
+  const label = isResubmitted
+    ? 'Re-Submitted'
+    : status === 'approved'
       ? 'Approved'
       : status === 'pending'
         ? 'Pending'
@@ -26,9 +30,13 @@ export function StatusBadge({
           ? 'Rejected'
           : status;
 
+  const badgeStyle = isResubmitted
+    ? 'bg-[#b1a2c9]/22 text-[#e4dfe9] border border-[#b1a2c9]/50'
+    : statusBadgeClasses(status);
+
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wide whitespace-nowrap shrink-0 ${statusBadgeClasses(status)} ${className}`}
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wide whitespace-nowrap shrink-0 ${badgeStyle} ${className}`}
     >
       {label}
     </span>

@@ -6,10 +6,24 @@ const CACHED_SNAPSHOT_PREFIX = 'wavora_cached_snapshot_v1:';
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  data?: unknown;
+  constructor(message: string, status: number, data?: unknown) {
     super(message);
     this.status = status;
+    this.data = data;
   }
+}
+
+function normalizeHttpErrorMessage(rawMessage: string | null, status: number, rawBody: string): string {
+  const candidate = (rawMessage || '').trim();
+  const isRawRateLimit =
+    status === 429 ||
+    /^rate[\s_-]*(?:limit|exceeded)\.?$/i.test(candidate) ||
+    /^rate[\s_-]*(?:limit|exceeded)\.?$/i.test(rawBody.trim());
+  if (isRawRateLimit && (!candidate || /^rate[\s_-]*(?:limit|exceeded)\.?$/i.test(candidate))) {
+    return 'Too many requests right now — please wait a few seconds and try again.';
+  }
+  return candidate || `Request failed (${status}).`;
 }
 
 export function getStoredToken(): string | null {
@@ -182,10 +196,14 @@ export async function apiRequest<T>(
 
     if (
       method === 'GET' &&
-      (response.status === 502 || response.status === 503 || response.status === 504) &&
+      (response.status === 429 || response.status === 502 || response.status === 503 || response.status === 504) &&
       attempt < maxAttempts - 1
     ) {
-      await new Promise((r) => window.setTimeout(r, retryDelays[attempt] ?? 300));
+      const waitMs =
+        response.status === 429
+          ? 1200 + Math.floor(Math.random() * 400)
+          : retryDelays[attempt] ?? 300;
+      await new Promise((r) => window.setTimeout(r, waitMs));
       continue;
     }
 
@@ -198,11 +216,12 @@ export async function apiRequest<T>(
     }
 
     if (!response.ok) {
-      const message =
+      const rawError =
         data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
           ? (data as { error: string }).error
-          : `Request failed (${response.status}).`;
-      throw new ApiError(message, response.status);
+          : null;
+      const message = normalizeHttpErrorMessage(rawError, response.status, text);
+      throw new ApiError(message, response.status, data);
     }
 
     return data as T;
@@ -577,10 +596,11 @@ export async function uploadMediaFile(
         413,
       );
     }
-    const msg =
+    const rawMsg =
       parsed && typeof parsed === 'object' && 'error' in parsed && typeof (parsed as { error: unknown }).error === 'string'
         ? (parsed as { error: string }).error
-        : `Upload failed (${res.status}).`;
+        : null;
+    const msg = normalizeHttpErrorMessage(rawMsg, res.status, res.text || '');
     throw new ApiError(msg, res.status);
   }
 

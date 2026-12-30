@@ -34,9 +34,11 @@ import {
   extractSupabaseKeyFromUrl,
   getAllowedStorageOrigins,
   getCoverThumbCarrierId,
+  getPearCoverReviewCarrierId,
   getR2PublicUrlForKey,
   getR2SignedDownloadUrl,
   getR2SignedUploadUrl,
+  getReleaseResubmittedCarrierId,
   getSupabaseSignedDownloadUrl,
   getSupabaseStorageBucket,
   getSupabaseStoragePublicUrl,
@@ -60,6 +62,7 @@ import {
   notifyUserAccountStatusChanged,
   sendVerificationOtpEmail,
 } from './server/email.ts';
+import { askPear, buildPearContext, isPearConfigured, reviewCoverArtWithPear, streamPear, stripAdminPearFields } from './server/pear.ts';
 import type {
   ArtistProfile,
   BroadcastMessage,
@@ -73,6 +76,9 @@ import type {
   TrackItem,
 } from './src/types.ts';
 
+if (fs.existsSync('.env.local')) {
+  dotenv.config({ path: '.env.local' });
+}
 dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
@@ -176,6 +182,31 @@ function asyncRoute(fn: AsyncRouteHandler) {
   };
 }
 
+function formatUpstreamApiError(
+  err: unknown,
+  fallback: string,
+  defaultStatus = 502,
+): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const codeStatus =
+    (err as { status?: number; statusCode?: number; $metadata?: { httpStatusCode?: number } })?.status ||
+    (err as { statusCode?: number })?.statusCode ||
+    (err as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
+  if (
+    codeStatus === 429 ||
+    /\b429\b|RESOURCE_EXHAUSTED|SlowDown|rate[\s_-]*(?:limit|exceeded)|too many requests/i.test(raw)
+  ) {
+    return {
+      status: 429,
+      message: 'Service is receiving too many requests right now. Please wait a few seconds and retry.',
+    };
+  }
+  return {
+    status: codeStatus && codeStatus >= 400 && codeStatus < 600 ? codeStatus : defaultStatus,
+    message: raw.trim() || fallback,
+  };
+}
+
 async function getBearerUser(
   req: Request,
 ): Promise<{ user: StoredUser; db: DatabaseState } | null> {
@@ -201,6 +232,58 @@ const requireAuth = asyncRoute(async (req: AuthedRequest, res: Response, next: N
     return;
   }
   const { user, db } = resolved;
+  if (user.role !== 'admin' && user.status !== 'approved') {
+    res.status(403).json({
+      error:
+        user.status === 'rejected'
+          ? 'Your application was rejected. Contact support for help.'
+          : 'Your application is pending admin approval. Please check back once approved.',
+    });
+    return;
+  }
+  req.currentUser = user;
+  req.freshDb = db;
+  next();
+});
+
+// Fast auth path for latency-critical Pear AI endpoints: uses in-memory DB snapshot
+// (avoids ~320ms remote roundtrip on every message or cover scan), falling back to readFreshDb if unknown.
+let lastBgRefreshAt = 0;
+function triggerBackgroundDbRefresh() {
+  const now = Date.now();
+  if (now - lastBgRefreshAt < 20_000) return;
+  lastBgRefreshAt = now;
+  readFreshDb().catch(() => {
+    // Non-fatal background refresh
+  });
+}
+
+const requireAuthFast = asyncRoute(async (req: AuthedRequest, res: Response, next: NextFunction) => {
+  const authHeader = req.headers.authorization;
+  let token =
+    authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) {
+    token = readCookie(req, SESSION_COOKIE_NAME) || '';
+  }
+  const uid = token ? verifyToken(token) : null;
+  if (!uid) {
+    res.status(401).json({ error: 'Please sign in to access your dashboard.' });
+    return;
+  }
+
+  let db = readDb();
+  let user = db.users.find((u) => u.id === uid) ?? null;
+  if (!user) {
+    db = await readFreshDb();
+    user = db.users.find((u) => u.id === uid) ?? null;
+  } else {
+    triggerBackgroundDbRefresh();
+  }
+
+  if (!user) {
+    res.status(401).json({ error: 'Please sign in to access your dashboard.' });
+    return;
+  }
   if (user.role !== 'admin' && user.status !== 'approved') {
     res.status(403).json({
       error:
@@ -430,6 +513,7 @@ app.get(
       supabaseStorageConfigured: isSupabaseStorageConfigured(),
       supabaseStorageBucket: getSupabaseStorageBucket(),
       emailConfigured: isEmailConfigured(),
+      pearConfigured: isPearConfigured(),
     });
   }),
 );
@@ -766,9 +850,8 @@ app.post(
         contentType: normalizedMime,
       });
     } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : 'Unable to start multipart upload.',
-      });
+      const formatted = formatUpstreamApiError(err, 'Unable to start multipart upload.');
+      res.status(formatted.status).json({ error: formatted.message });
     }
   }),
 );
@@ -818,9 +901,8 @@ app.post(
       const eTag = await uploadR2MultipartPart(storageKey, uploadId, partNumber, req.body);
       res.json({ partNumber, eTag });
     } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : `Failed to upload chunk ${partNumber}.`,
-      });
+      const formatted = formatUpstreamApiError(err, `Failed to upload chunk ${partNumber}.`);
+      res.status(formatted.status).json({ error: formatted.message });
     }
   },
 );
@@ -903,9 +985,8 @@ app.post(
         provider: 'r2',
       });
     } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : 'Unable to finalize uploaded audio file.',
-      });
+      const formatted = formatUpstreamApiError(err, 'Unable to finalize uploaded audio file.');
+      res.status(formatted.status).json({ error: formatted.message });
     }
   }),
 );
@@ -1044,9 +1125,8 @@ app.post('/api/upload', requireAuth, (req: AuthedRequest, res: Response) => {
         provider,
       });
     } catch (uploadErr) {
-      res.status(502).json({
-        error: uploadErr instanceof Error ? uploadErr.message : 'File upload failed.',
-      });
+      const formatted = formatUpstreamApiError(uploadErr, 'File upload failed.');
+      res.status(formatted.status).json({ error: formatted.message });
     }
   });
 });
@@ -1837,6 +1917,11 @@ app.get(
       users: [sanitizeUser(targetUser)],
       releases: db.releases
         .filter((r) => r.userId === targetUser.id)
+        .map((r) =>
+          r.pearCoverReview
+            ? { ...r, pearCoverReview: stripAdminPearFields(r.pearCoverReview) }
+            : r,
+        )
         .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
       artists: db.artists.filter((a) => a.userId === targetUser.id),
       labels: db.labels.filter((l) => l.isGlobal || l.userId === targetUser.id),
@@ -1995,6 +2080,7 @@ const releaseSchema = z.object({
   thumbnailUrl: z.string().trim().max(40000).optional().default(''),
   driveFileId: z.string().trim().max(200).optional().default(''),
   thumbnailFallbackUrl: z.string().trim().max(40000).optional().default(''),
+  pearReviewToken: z.string().max(16000).optional().default(''),
   pitchingNote: z.string().max(2000).default(''),
   tracks: z.array(trackSchema).min(1, 'Add at least one track.').max(30),
 });
@@ -2120,6 +2206,37 @@ app.post(
   const lockedCLine = `© ${copyrightYear} ${finalLabelName}`;
   const lockedPLine = `℗ ${copyrightYear} ${finalLabelName}`;
 
+  const verifiedPear = parsed.data.pearReviewToken
+    ? verifyPearReviewToken(parsed.data.pearReviewToken)
+    : undefined;
+  const verifiedPearReview = verifiedPear?.review;
+  if (!verifiedPear || !verifiedPearReview) {
+    res.status(400).json({
+      error: 'Pear cover art verification is required. Please upload your cover art in Step 2 so Pear can verify it.',
+    });
+    return;
+  }
+  const expectedMetaKey = normalizePearMetaKey(
+    parsed.data.releaseName,
+    releaseMainArtist,
+    releaseFeatured.value,
+  );
+  if (verifiedPear.metaKey && verifiedPear.metaKey !== expectedMetaKey) {
+    res.status(400).json({
+      error:
+        'Song title or artist name changed after Pear verified your cover art. Please re-verify your cover art in Step 2.',
+    });
+    return;
+  }
+  if (!verifiedPearReview.approved) {
+    res.status(400).json({
+      error:
+        verifiedPearReview.reasons[0] ||
+        'Cover art failed Pear review. Please upload a compliant cover art.',
+    });
+    return;
+  }
+
   const record: ReleaseRecord = {
     id: makeId('rel'),
     userId: actor.id,
@@ -2143,6 +2260,7 @@ app.post(
     thumbnailUrl: parsed.data.thumbnailUrl || undefined,
     driveFileId: parsed.data.driveFileId || undefined,
     thumbnailFallbackUrl: parsed.data.thumbnailFallbackUrl || undefined,
+    pearCoverReview: verifiedPearReview || undefined,
     pitchingNote: parsed.data.pitchingNote,
     tracks,
     status: 'Submitted',
@@ -2153,7 +2271,254 @@ app.post(
   db.releases.unshift(record);
     await commitDb(db, ['releases']);
     await notifyReleaseSubmitted(record, actor.stageName || actor.name, actor.plan);
-    res.status(201).json({ release: record });
+    const responseRelease =
+      req.currentUser!.role === 'admin' && !parsed.data.asUserId
+        ? record
+        : {
+            ...record,
+            pearCoverReview: stripAdminPearFields(record.pearCoverReview),
+          };
+    res.status(201).json({ release: responseRelease });
+  }),
+);
+
+app.put(
+  '/api/releases/:id',
+  requireAuth,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = releaseSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check release details.' });
+      return;
+    }
+    const db = req.freshDb ?? (await readFreshDb());
+    const idx = db.releases.findIndex((r) => r.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Release not found.' });
+      return;
+    }
+    const existing = db.releases[idx];
+    const actor = resolveEffectiveUser(req, db, parsed.data.asUserId);
+    const isGlobalAdmin = req.currentUser!.role === 'admin' && !parsed.data.asUserId;
+    if (!isGlobalAdmin && existing.userId !== actor.id) {
+      res.status(403).json({ error: 'Not authorized to edit this release.' });
+      return;
+    }
+    if (actor.status !== 'approved' && req.currentUser!.role !== 'admin') {
+      res.status(403).json({ error: 'Your account must be approved before resubmitting releases.' });
+      return;
+    }
+    if (existing.status !== 'Rejected') {
+      res.status(400).json({ error: 'Only rejected releases can be edited and resubmitted.' });
+      return;
+    }
+
+    const owner = db.users.find((u) => u.id === existing.userId) || actor;
+    const roster = isGlobalAdmin
+      ? db.artists
+      : db.artists.filter((a) => a.userId === owner.id);
+    const allowedArtistMap = new Map<string, string>();
+    for (const a of roster) {
+      const trimmed = a.name.trim();
+      if (trimmed && !allowedArtistMap.has(trimmed.toLowerCase())) {
+        allowedArtistMap.set(trimmed.toLowerCase(), trimmed);
+      }
+    }
+    if (allowedArtistMap.size === 0) {
+      res.status(400).json({
+        error: 'Add at least one artist in Manage Artists before resubmitting a release.',
+      });
+      return;
+    }
+
+    const resolveRosterList = (raw: string, excludeLower?: string): { value: string; invalid?: string } => {
+      const parts = raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const resolved: string[] = [];
+      const seen = new Set<string>();
+      for (const part of parts) {
+        const lower = part.toLowerCase();
+        if (excludeLower && lower === excludeLower) continue;
+        const canonical = allowedArtistMap.get(lower);
+        if (!canonical) {
+          return { value: '', invalid: part };
+        }
+        if (!seen.has(lower)) {
+          seen.add(lower);
+          resolved.push(canonical);
+        }
+      }
+      return { value: resolved.join(', ') };
+    };
+
+    const releaseMainArtist = allowedArtistMap.get(parsed.data.mainArtist.trim().toLowerCase());
+    if (!releaseMainArtist) {
+      res.status(400).json({
+        error: `"${parsed.data.mainArtist}" is not in your Manage Artists roster.`,
+      });
+      return;
+    }
+    const releaseFeatured = resolveRosterList(
+      parsed.data.featuredArtists,
+      releaseMainArtist.toLowerCase(),
+    );
+    if (releaseFeatured.invalid) {
+      res.status(400).json({
+        error: `Featured artist "${releaseFeatured.invalid}" is not in your Manage Artists roster.`,
+      });
+      return;
+    }
+
+    const existingTrackIds = new Set(existing.tracks.map((t) => t.id));
+    const tracks: TrackItem[] = [];
+    for (const t of parsed.data.tracks) {
+      const rawTrackMain = t.mainArtist.trim() || releaseMainArtist;
+      const trackMainArtist = allowedArtistMap.get(rawTrackMain.toLowerCase());
+      if (!trackMainArtist) {
+        res.status(400).json({
+          error: `Track artist "${rawTrackMain}" is not in your Manage Artists roster.`,
+        });
+        return;
+      }
+      const trackFeatured = resolveRosterList(
+        t.featuredArtists,
+        trackMainArtist.toLowerCase(),
+      );
+      if (trackFeatured.invalid) {
+        res.status(400).json({
+          error: `Track featured artist "${trackFeatured.invalid}" is not in your Manage Artists roster.`,
+        });
+        return;
+      }
+      const trimmedId = (t.id || '').trim();
+      tracks.push({
+        ...t,
+        id: trimmedId && existingTrackIds.has(trimmedId) ? trimmedId : makeId('trk'),
+        mainArtist: trackMainArtist,
+        featuredArtists: trackFeatured.value,
+        isrc: t.isrc.trim().toUpperCase(),
+        crbtCut: t.crbtCut.trim(),
+      });
+    }
+
+    const allowedLabels = db.labels.filter(
+      (l) => l.isGlobal || l.userId === owner.id,
+    );
+    const requestedLabel = parsed.data.labelName.trim();
+    const matchedLabel = allowedLabels.find(
+      (l) => l.name.toLowerCase() === requestedLabel.toLowerCase(),
+    );
+    const finalLabelName = matchedLabel ? matchedLabel.name : 'Damn Studios';
+
+    const copyrightYear = new Date().getFullYear();
+    const lockedCLine = `© ${copyrightYear} ${finalLabelName}`;
+    const lockedPLine = `℗ ${copyrightYear} ${finalLabelName}`;
+
+    const expectedMetaKey = normalizePearMetaKey(
+      parsed.data.releaseName,
+      releaseMainArtist,
+      releaseFeatured.value,
+    );
+    const previousMetaKey = normalizePearMetaKey(
+      existing.releaseName,
+      existing.mainArtist,
+      existing.featuredArtists,
+    );
+    const coverChanged =
+      parsed.data.coverArtUrl.trim() !== (existing.coverArtUrl || '').trim();
+
+    let finalPearReview = existing.pearCoverReview;
+    if (parsed.data.pearReviewToken) {
+      const verifiedPear = verifyPearReviewToken(parsed.data.pearReviewToken);
+      const verifiedPearReview = verifiedPear?.review;
+      if (!verifiedPear || !verifiedPearReview) {
+        res.status(400).json({
+          error: 'Pear cover art verification expired or invalid. Please re-verify your cover art in Step 2.',
+        });
+        return;
+      }
+      if (verifiedPear.metaKey && verifiedPear.metaKey !== expectedMetaKey) {
+        res.status(400).json({
+          error: 'Song title or artist name changed after Pear verified your cover art. Please re-verify your cover art in Step 2.',
+        });
+        return;
+      }
+      if (!verifiedPearReview.approved) {
+        res.status(400).json({
+          error:
+            verifiedPearReview.reasons[0] ||
+            'Cover art failed Pear review. Please upload a compliant cover art.',
+        });
+        return;
+      }
+      finalPearReview = verifiedPearReview;
+    } else if (
+      coverChanged ||
+      !existing.pearCoverReview?.approved ||
+      previousMetaKey !== expectedMetaKey
+    ) {
+      res.status(400).json({
+        error:
+          'Pear cover art verification is required after updating cover art or song/artist names. Please re-verify in Step 2.',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const updatedRecord: ReleaseRecord = {
+      id: existing.id,
+      userId: existing.userId,
+      artistEmail: owner.email || existing.artistEmail,
+      releaseName: parsed.data.releaseName,
+      releaseType: parsed.data.releaseType,
+      mainArtist: releaseMainArtist,
+      featuredArtists: releaseFeatured.value,
+      otherArtists: parsed.data.otherArtists,
+      language: parsed.data.language,
+      contentType: parsed.data.contentType,
+      primaryGenre: parsed.data.primaryGenre,
+      subGenre: parsed.data.subGenre,
+      labelName: finalLabelName,
+      upc: parsed.data.upc,
+      contentId: parsed.data.contentId,
+      cLine: lockedCLine,
+      pLine: lockedPLine,
+      releaseDate: parsed.data.releaseDate,
+      coverArtUrl: parsed.data.coverArtUrl || '',
+      thumbnailUrl: coverChanged
+        ? parsed.data.thumbnailUrl || undefined
+        : parsed.data.thumbnailUrl || existing.thumbnailUrl,
+      driveFileId: coverChanged
+        ? parsed.data.driveFileId || undefined
+        : parsed.data.driveFileId || existing.driveFileId,
+      thumbnailFallbackUrl: coverChanged
+        ? parsed.data.thumbnailFallbackUrl || undefined
+        : parsed.data.thumbnailFallbackUrl || existing.thumbnailFallbackUrl,
+      pearCoverReview: finalPearReview || undefined,
+      pitchingNote: parsed.data.pitchingNote,
+      tracks,
+      status: 'Submitted',
+      resubmitted: true,
+      resubmittedAt: now,
+      reviewerFeedback: '',
+      submittedAt: existing.submittedAt || now,
+      updatedAt: now,
+    };
+
+    db.releases.splice(idx, 1);
+    db.releases.unshift(updatedRecord);
+    await commitDb(db, ['releases']);
+    await notifyReleaseSubmitted(updatedRecord, owner.stageName || owner.name, owner.plan);
+    const responseRelease =
+      req.currentUser!.role === 'admin' && !parsed.data.asUserId
+        ? updatedRecord
+        : {
+            ...updatedRecord,
+            pearCoverReview: stripAdminPearFields(updatedRecord.pearCoverReview),
+          };
+    res.json({ release: responseRelease });
   }),
 );
 
@@ -2744,7 +3109,12 @@ app.patch(
       return;
     }
 
-    if (parsed.data.status) target.status = parsed.data.status;
+    if (parsed.data.status) {
+      target.status = parsed.data.status;
+      if (parsed.data.status === 'Rejected' || parsed.data.status === 'Live') {
+        target.resubmitted = false;
+      }
+    }
     if (parsed.data.reviewerFeedback !== undefined) {
       target.reviewerFeedback = parsed.data.reviewerFeedback.trim();
     }
@@ -2870,6 +3240,8 @@ app.delete(
       await Promise.all([
         deleteRowFromSupabase('wavora_releases', target.id),
         deleteRowFromSupabase('wavora_tickets', getCoverThumbCarrierId(target.id)),
+        deleteRowFromSupabase('wavora_tickets', getPearCoverReviewCarrierId(target.id)),
+        deleteRowFromSupabase('wavora_tickets', getReleaseResubmittedCarrierId(target.id)),
         ...Array.from(fileIdsToRemove).map((fid) => deleteRowFromSupabase('wavora_files', fid)),
       ]);
     }
@@ -3395,12 +3767,401 @@ app.delete(
   }),
 );
 
+// Pear AI Assistant (music & Wavora Live distribution specialist, RBAC + impersonation scoped)
+const pearChatSchema = z.object({
+  message: z.string().trim().min(1, 'Type a message for Pear.').max(2000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().max(4000),
+      }),
+    )
+    .max(20)
+    .optional()
+    .default([]),
+  asUserId: z.string().max(120).optional(),
+});
+
+app.post(
+  '/api/pear/chat',
+  requireAuthFast,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = pearChatSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check your message.' });
+      return;
+    }
+
+    const db = req.freshDb ?? readDb();
+    const me = req.currentUser!;
+    const requestedAsUserId = (parsed.data.asUserId || '').trim();
+    const isImpersonating =
+      me.role === 'admin' && Boolean(requestedAsUserId) && requestedAsUserId !== me.id;
+    const targetUser = isImpersonating
+      ? db.users.find((u) => u.id === requestedAsUserId) ?? me
+      : me;
+    const isAdminFullView = me.role === 'admin' && !isImpersonating;
+
+    const contextJson = buildPearContext(db, me, targetUser, isAdminFullView);
+
+    try {
+      const result = await askPear({
+        message: parsed.data.message,
+        history: parsed.data.history,
+        contextJson,
+        isAdminFullView,
+      });
+      res.json({
+        model: 'Pear',
+        reply: result.reply,
+        scope: isAdminFullView ? 'admin' : 'artist',
+      });
+    } catch (err: unknown) {
+      const statusCode = (err as { statusCode?: number })?.statusCode || 502;
+      const message =
+        err instanceof Error ? err.message : 'Pear could not respond right now. Please retry.';
+      res.status(statusCode).json({ error: message });
+    }
+  }),
+);
+
+// Real-time SSE streaming chat endpoint for instant Pear replies
+app.post(
+  '/api/pear/chat/stream',
+  requireAuthFast,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = pearChatSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check your message.' });
+      return;
+    }
+
+    const db = req.freshDb ?? readDb();
+    const me = req.currentUser!;
+    const requestedAsUserId = (parsed.data.asUserId || '').trim();
+    const isImpersonating =
+      me.role === 'admin' && Boolean(requestedAsUserId) && requestedAsUserId !== me.id;
+    const targetUser = isImpersonating
+      ? db.users.find((u) => u.id === requestedAsUserId) ?? me
+      : me;
+    const isAdminFullView = me.role === 'admin' && !isImpersonating;
+
+    const contextJson = buildPearContext(db, me, targetUser, isAdminFullView);
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    };
+    req.on('close', onClose);
+
+    const writeEvent = (payload: Record<string, unknown>) => {
+      if (res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      await streamPear({
+        message: parsed.data.message,
+        history: parsed.data.history,
+        contextJson,
+        isAdminFullView,
+        abortSignal: abortController.signal,
+        onDelta: (chunk) => {
+          writeEvent({ type: 'delta', text: chunk });
+        },
+      });
+      writeEvent({ type: 'done' });
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Pear could not respond right now. Please retry.';
+      writeEvent({ type: 'error', error: message });
+    } finally {
+      req.off('close', onClose);
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  }),
+);
+
+function normalizePearMetaKey(
+  releaseName: string,
+  mainArtist: string,
+  featuredArtists: string,
+): string {
+  const norm = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ');
+  return `${norm(releaseName)}|${norm(mainArtist)}|${norm(featuredArtists)}`;
+}
+
+// HMAC helpers so cover review verdicts (including Admin-only AI signals & matched metadata) cannot be tampered with client-side
+function signPearReviewToken(
+  review: NonNullable<ReleaseRecord['pearCoverReview']>,
+  metaKey: string,
+): string {
+  const secret = getSessionSecret();
+  const payload = Buffer.from(JSON.stringify({ review, metaKey }), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(`pear_rev:${payload}`).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyPearReviewToken(
+  token: string,
+): { review: NonNullable<ReleaseRecord['pearCoverReview']>; metaKey: string } | undefined {
+  try {
+    const [payload, sig] = token.split('.');
+    if (!payload || !sig) return undefined;
+    const expected = crypto
+      .createHmac('sha256', getSessionSecret())
+      .update(`pear_rev:${payload}`)
+      .digest('base64url');
+    const a = Buffer.from(sig, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return undefined;
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      review?: NonNullable<ReleaseRecord['pearCoverReview']>;
+      metaKey?: string;
+    };
+    const review = parsed?.review;
+    if (!review || typeof review.approved !== 'boolean' || !review.checks) return undefined;
+    return {
+      review,
+      metaKey: typeof parsed.metaKey === 'string' ? parsed.metaKey : '',
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function signPearManualPermit(userId: string, metaKey: string): string {
+  const secret = getSessionSecret();
+  const payload = Buffer.from(
+    JSON.stringify({ uid: userId, metaKey, exp: Date.now() + 10 * 60 * 1000 }),
+    'utf8',
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(`pear_man_permit:${payload}`)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyPearManualPermit(token: string, userId: string, metaKey: string): boolean {
+  try {
+    const [payload, sig] = token.split('.');
+    if (!payload || !sig) return false;
+    const expected = crypto
+      .createHmac('sha256', getSessionSecret())
+      .update(`pear_man_permit:${payload}`)
+      .digest('base64url');
+    const a = Buffer.from(sig, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      uid?: string;
+      metaKey?: string;
+      exp?: number;
+    };
+    if (!parsed || parsed.uid !== userId || parsed.metaKey !== metaKey) return false;
+    if (typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const pearCoverReviewSchema = z.object({
+  imageBase64: z.string().min(100, 'Cover image data is missing.').max(6_500_000),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']).optional().default('image/jpeg'),
+  releaseName: z.string().trim().min(1, 'Enter Release Name in Step 1 before uploading cover art.').max(200),
+  mainArtist: z.string().trim().min(1, 'Select Main Artist in Step 1 before uploading cover art.').max(200),
+  featuredArtists: z.string().max(300).optional().default(''),
+});
+
+// Artist & Admin: Instant Pear cover art review on upload
+app.post(
+  '/api/pear/review-cover',
+  requireAuthFast,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = pearCoverReviewSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid cover image payload.' });
+      return;
+    }
+
+    const metaKey = normalizePearMetaKey(
+      parsed.data.releaseName,
+      parsed.data.mainArtist,
+      parsed.data.featuredArtists,
+    );
+
+    try {
+      const fullReview = await reviewCoverArtWithPear({
+        imageBase64: parsed.data.imageBase64,
+        mimeType: parsed.data.mimeType,
+        releaseName: parsed.data.releaseName,
+        mainArtist: parsed.data.mainArtist,
+        featuredArtists: parsed.data.featuredArtists,
+        source: 'upload',
+      });
+      const reviewToken = signPearReviewToken(fullReview, metaKey);
+      const manualFallbackPermit = !fullReview.approved
+        ? signPearManualPermit(req.currentUser!.id, metaKey)
+        : undefined;
+      const responseReview =
+        req.currentUser!.role === 'admin' ? fullReview : stripAdminPearFields(fullReview);
+      res.json({
+        review: responseReview,
+        reviewToken,
+        metaKey,
+        ...(manualFallbackPermit ? { manualFallbackPermit } : {}),
+      });
+    } catch (err: unknown) {
+      const statusCode = (err as { statusCode?: number })?.statusCode || 503;
+      const message =
+        err instanceof Error ? err.message : 'Pear could not review the cover art right now.';
+      const canUseManualFallback = statusCode >= 429 || statusCode === 403;
+      const manualFallbackPermit = canUseManualFallback
+        ? signPearManualPermit(req.currentUser!.id, metaKey)
+        : undefined;
+      res.status(statusCode).json({
+        error: message,
+        ...(manualFallbackPermit ? { manualFallbackPermit } : {}),
+      });
+    }
+  }),
+);
+
+// Artist fallback: strictly gated by a server-issued manualFallbackPermit from a failed multi-stage Pear scan
+const pearManualReviewSchema = z.object({
+  releaseName: z.string().trim().min(1, 'Enter Release Name in Step 1 first.').max(200),
+  mainArtist: z.string().trim().min(1, 'Select Main Artist in Step 1 first.').max(200),
+  featuredArtists: z.string().max(300).optional().default(''),
+  manualFallbackPermit: z.string().min(20, 'Pear must attempt cover art verification first.').max(2000),
+  rejectedSummary: z.string().trim().max(300).optional(),
+  rejectedReasons: z.array(z.string().trim().max(300)).max(6).optional(),
+});
+
+app.post(
+  '/api/pear/manual-review-token',
+  requireAuthFast,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = pearManualReviewSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check release details.' });
+      return;
+    }
+
+    const metaKey = normalizePearMetaKey(
+      parsed.data.releaseName,
+      parsed.data.mainArtist,
+      parsed.data.featuredArtists,
+    );
+    if (!verifyPearManualPermit(parsed.data.manualFallbackPermit, req.currentUser!.id, metaKey)) {
+      res.status(403).json({
+        error: 'Manual review is only available after Pear checks or attempts to check this cover art.',
+      });
+      return;
+    }
+
+    const cleanReasons = (parsed.data.rejectedReasons || []).filter(Boolean).slice(0, 4);
+    const hasRejectionContext = Boolean(parsed.data.rejectedSummary || cleanReasons.length > 0);
+
+    const fullReview: NonNullable<ReleaseRecord['pearCoverReview']> = {
+      approved: true,
+      summary: hasRejectionContext
+        ? 'Submitted for manual admin cover art review after Pear AI flagged issues.'
+        : 'Submitted for manual admin cover art review (Pear scan could not complete after failover retries).',
+      reasons: cleanReasons,
+      checks: {
+        hasSongName: false,
+        hasArtistName: false,
+        featuredPrefixOk: false,
+        noCompanyLogo: false,
+        noNumbers: false,
+        hasParentalAdvisory: false,
+      },
+      aiGeneratedLikelihood: 'uncertain',
+      aiConfidence: 0,
+      aiSignals: hasRejectionContext
+        ? [
+            'Manual cover review requested after Pear AI rejection',
+            ...(parsed.data.rejectedSummary ? [`Pear note: ${parsed.data.rejectedSummary}`] : []),
+            ...cleanReasons.map((r) => `Flagged: ${r}`),
+          ]
+        : ['Manual cover review requested after Pear failover retries'],
+      checkedAt: new Date().toISOString(),
+      source: 'manual-fallback',
+    };
+    const reviewToken = signPearReviewToken(fullReview, metaKey);
+    const responseReview =
+      req.currentUser!.role === 'admin' ? fullReview : stripAdminPearFields(fullReview);
+    res.json({
+      review: responseReview,
+      reviewToken,
+      metaKey,
+    });
+  }),
+);
+
+// Admin: Scan any existing release cover art with Pear (persists AI-generated check + compliance review)
+app.post(
+  '/api/admin/releases/:id/pear-review',
+  requireAdmin,
+  asyncRoute(async (req: AuthedRequest, res: Response) => {
+    const parsed = z
+      .object({
+        imageBase64: z.string().min(100, 'Cover image data is missing.').max(6_500_000),
+        mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']).optional().default('image/jpeg'),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid image payload.' });
+      return;
+    }
+
+    const db = req.freshDb ?? (await readFreshDb());
+    const rel = db.releases.find((r) => r.id === req.params.id);
+    if (!rel) {
+      res.status(404).json({ error: 'Release not found.' });
+      return;
+    }
+
+    try {
+      const review = await reviewCoverArtWithPear({
+        imageBase64: parsed.data.imageBase64,
+        mimeType: parsed.data.mimeType,
+        releaseName: rel.releaseName,
+        mainArtist: rel.mainArtist,
+        featuredArtists: rel.featuredArtists,
+        source: 'admin-scan',
+      });
+      rel.pearCoverReview = review;
+      await commitDb(db, ['releases']);
+      res.json({ release: rel, review });
+    } catch (err: unknown) {
+      const statusCode = (err as { statusCode?: number })?.statusCode || 502;
+      const message =
+        err instanceof Error ? err.message : 'Pear could not scan the cover art right now.';
+      res.status(statusCode).json({ error: message });
+    }
+  }),
+);
+
 // Async API error handler (prevents dropped requests or opaque hangs if DB sync fails)
 app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  const message = err instanceof Error ? err.message : 'Database connectivity error. Please retry.';
-  console.error('API error:', message);
+  const formatted = formatUpstreamApiError(err, 'Database connectivity error. Please retry.', 503);
+  console.error('API error:', err instanceof Error ? err.message : err);
   if (res.headersSent) return;
-  res.status(503).json({ error: message });
+  res.status(formatted.status).json({ error: formatted.message });
 });
 
 async function ensureAdminAccount() {

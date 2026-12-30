@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, ChevronDown, ChevronUp, Disc3, ExternalLink, Image as ImageIcon, Search, Share2, Sparkles } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Disc3, ExternalLink, Image as ImageIcon, Pencil, Search, Share2, Sparkles } from 'lucide-react';
 import { OFFICIAL_SMARTLINK_URL, formatDate, getPlanConfig } from '../lib/format';
 import type { ReleaseRecord, ReleaseStatus, UserProfile } from '../types';
 import { ReleaseSuccessView } from './ReleaseSuccessView';
@@ -18,12 +18,14 @@ export function CatalogueView({
   user,
   releases,
   onOpenPoster,
+  onEditRejected,
   onGoNewRelease,
   onNotify,
 }: {
   user: UserProfile;
   releases: ReleaseRecord[];
   onOpenPoster: (release: ReleaseRecord) => void;
+  onEditRejected: (release: ReleaseRecord) => void;
   onGoNewRelease: () => void;
   onNotify: (type: 'success' | 'error', message: string) => void;
 }) {
@@ -163,7 +165,7 @@ export function CatalogueView({
                         <h3 className="font-display text-base sm:text-lg font-bold text-[#e4dfe9] truncate">
                           {rel.releaseName}
                         </h3>
-                        <StatusBadge status={rel.status} />
+                        <StatusBadge status={rel.status} resubmitted={rel.resubmitted} />
                       </div>
                       <p className="text-sm text-[#cfa7b8] truncate">
                         {rel.mainArtist}
@@ -176,6 +178,16 @@ export function CatalogueView({
                   </div>
 
                   <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+                    {rel.status === 'Rejected' && (
+                      <button
+                        type="button"
+                        onClick={() => onEditRejected(rel)}
+                        className="col-span-2 sm:col-span-1 rounded-full px-4 min-h-[44px] sm:min-h-0 sm:py-2 text-xs font-bold bg-[#d49a9e] hover:brightness-105 text-[#16141d] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit &amp; Resubmit</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setDeliveryRelease(rel)}
@@ -211,6 +223,27 @@ export function CatalogueView({
                     </button>
                   </div>
                 </div>
+
+                {rel.status === 'Rejected' && (
+                  <div className="mx-4 sm:mx-6 mb-4 rounded-2xl bg-[#d49a9e]/12 border border-[#d49a9e]/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="font-bold text-[#dfb0b3]">Track Rejected — Action Needed</p>
+                      <p className="text-[#e4dfe9]/90 leading-relaxed break-words">
+                        {rel.reviewerFeedback
+                          ? rel.reviewerFeedback
+                          : 'Please review your release details, cover art, or audio master and resubmit.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onEditRejected(rel)}
+                      className="shrink-0 rounded-full px-4 min-h-[38px] py-1.5 text-xs font-bold bg-[#dfb0b3] hover:brightness-105 text-[#16141d] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Fix &amp; Resubmit</span>
+                    </button>
+                  </div>
+                )}
 
                 {expanded && (
                   <div className="px-4 sm:px-6 pb-5 sm:pb-6 pt-4 border-t border-white/10 space-y-4">

@@ -434,9 +434,13 @@ export function ReleaseSuccessView({
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#c4d1ca]/18 border border-[#c4d1ca]/35 px-3 py-1 text-[11px] font-bold text-[#c4d1ca]">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Submission Received • Vaulted</span>
+              <span>
+                {release.resubmitted && release.status === 'Submitted'
+                  ? 'Re-Submission Received • Vaulted'
+                  : 'Submission Received • Vaulted'}
+              </span>
             </span>
-            <StatusBadge status={release.status} />
+            <StatusBadge status={release.status} resubmitted={release.resubmitted} />
             <span className="rounded-full bg-white/8 border border-white/10 px-3 py-1 text-[11px] font-mono text-[#a198ac] truncate max-w-full">
               Ref: {release.id}
             </span>

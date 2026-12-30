@@ -102,6 +102,68 @@ export const COVER_THUMB_CARRIER_CATEGORY = '__COVER_THUMB__';
 const USER_PLAN_CARRIER_CATEGORY = '__USER_PLAN__';
 const FILE_META_CARRIER_CATEGORY = '__FILE_META__';
 const RELEASE_STATUS_CARRIER_CATEGORY = '__RELEASE_STATUS__';
+export const PEAR_COVER_REVIEW_CARRIER_CATEGORY = '__PEAR_COVER_CHECK__';
+export const RELEASE_RESUBMITTED_CARRIER_CATEGORY = '__RELEASE_RESUBMITTED__';
+
+export function getReleaseResubmittedCarrierId(releaseId: string): string {
+  return `rresub_${releaseId}`;
+}
+
+interface ReleaseResubmittedCarrierPayload {
+  releaseId: string;
+  resubmitted: boolean;
+  resubmittedAt?: string;
+}
+
+function toSupabaseReleaseResubmittedCarrierTicketRow(r: ReleaseRecord) {
+  const payload: ReleaseResubmittedCarrierPayload = {
+    releaseId: r.id,
+    resubmitted: true,
+    resubmittedAt: r.resubmittedAt || r.updatedAt || new Date().toISOString(),
+  };
+  return {
+    id: getReleaseResubmittedCarrierId(r.id),
+    user_id: r.userId,
+    artist_name: r.mainArtist || 'Artist',
+    artist_email: r.artistEmail || '',
+    subject: `Release Re-Submitted: ${r.releaseName}`,
+    category: RELEASE_RESUBMITTED_CARRIER_CATEGORY,
+    message: JSON.stringify(payload),
+    status: 'Resolved',
+    admin_reply: '',
+    created_at: r.submittedAt || new Date().toISOString(),
+    updated_at: payload.resubmittedAt,
+  };
+}
+
+export function getPearCoverReviewCarrierId(releaseId: string): string {
+  return `pear_${releaseId}`;
+}
+
+interface PearCoverReviewCarrierPayload {
+  releaseId: string;
+  review: NonNullable<ReleaseRecord['pearCoverReview']>;
+}
+
+function toSupabasePearCoverReviewCarrierTicketRow(r: ReleaseRecord) {
+  const payload: PearCoverReviewCarrierPayload = {
+    releaseId: r.id,
+    review: r.pearCoverReview!,
+  };
+  return {
+    id: getPearCoverReviewCarrierId(r.id),
+    user_id: r.userId,
+    artist_name: r.mainArtist || 'Artist',
+    artist_email: r.artistEmail || '',
+    subject: `Pear Cover Check: ${r.releaseName}`,
+    category: PEAR_COVER_REVIEW_CARRIER_CATEGORY,
+    message: JSON.stringify(payload),
+    status: 'Resolved',
+    admin_reply: '',
+    created_at: r.submittedAt || new Date().toISOString(),
+    updated_at: r.pearCoverReview?.checkedAt || r.updatedAt || new Date().toISOString(),
+  };
+}
 
 function getReleaseStatusCarrierId(releaseId: string): string {
   return `rstat_${releaseId}`;
@@ -443,6 +505,8 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
   const carrierPlans = new Map<string, 'Free' | 'Pro'>();
   const carrierFileMeta = new Map<string, FileMetaCarrierPayload>();
   const carrierReleaseStatuses = new Map<string, ReleaseRecord['status']>();
+  const carrierPearReviews = new Map<string, NonNullable<ReleaseRecord['pearCoverReview']>>();
+  const carrierResubmitted = new Map<string, { resubmitted: boolean; resubmittedAt?: string }>();
   const tickets: SupportTicket[] = [];
   for (const r of ticketsRes.data || []) {
     const category = String((r as Record<string, unknown>).category || '');
@@ -501,6 +565,31 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
         // Ignore malformed carrier row
       }
     }
+    if (category === PEAR_COVER_REVIEW_CARRIER_CATEGORY) {
+      try {
+        const parsed = JSON.parse(String((r as Record<string, unknown>).message || '{}')) as PearCoverReviewCarrierPayload;
+        if (parsed && parsed.releaseId && parsed.review) {
+          carrierPearReviews.set(parsed.releaseId, parsed.review);
+          continue;
+        }
+      } catch {
+        // Ignore malformed carrier row
+      }
+    }
+    if (category === RELEASE_RESUBMITTED_CARRIER_CATEGORY) {
+      try {
+        const parsed = JSON.parse(String((r as Record<string, unknown>).message || '{}')) as ReleaseResubmittedCarrierPayload;
+        if (parsed && parsed.releaseId && parsed.resubmitted) {
+          carrierResubmitted.set(parsed.releaseId, {
+            resubmitted: true,
+            resubmittedAt: parsed.resubmittedAt,
+          });
+          continue;
+        }
+      } catch {
+        // Ignore malformed carrier row
+      }
+    }
     tickets.push({
       id: String((r as Record<string, unknown>).id),
       userId: String((r as Record<string, unknown>).user_id),
@@ -535,6 +624,17 @@ export async function loadDatabaseFromSupabase(): Promise<DatabaseState | null> 
     const carrierStatus = carrierReleaseStatuses.get(rel.id);
     if (carrierStatus === 'Processing' && rel.status === 'Submitted') {
       rel.status = 'Processing';
+    }
+    const carrierPear = carrierPearReviews.get(rel.id);
+    if (carrierPear) {
+      rel.pearCoverReview = carrierPear;
+    }
+    const carrierResub = carrierResubmitted.get(rel.id);
+    if (carrierResub?.resubmitted) {
+      rel.resubmitted = true;
+      if (carrierResub.resubmittedAt) {
+        rel.resubmittedAt = carrierResub.resubmittedAt;
+      }
     }
   }
 
@@ -912,6 +1012,9 @@ export async function pushDatabaseToSupabase(
     const thumbCarriers = db.releases
       .filter((r) => Boolean(r.thumbnailUrl || r.driveFileId || r.thumbnailFallbackUrl))
       .map(toSupabaseCoverThumbCarrierTicketRow);
+    const pearCarriers = db.releases
+      .filter((r) => Boolean(r.pearCoverReview))
+      .map(toSupabasePearCoverReviewCarrierTicketRow);
 
     if (releaseRows.length > 0) {
       tasks.push(
@@ -956,6 +1059,37 @@ export async function pushDatabaseToSupabase(
             if (carrierRes.error) {
               console.warn('Supabase cover thumbnail carrier upsert warning:', carrierRes.error.message);
             }
+          }
+          if (pearCarriers.length > 0) {
+            const pearRes = await sb.from('wavora_tickets').upsert(pearCarriers, { onConflict: 'id' });
+            if (pearRes.error) {
+              console.warn('Supabase pear cover review carrier upsert warning:', pearRes.error.message);
+            }
+          }
+          const resubCarriers = db.releases
+            .filter((r) => Boolean(r.resubmitted))
+            .map(toSupabaseReleaseResubmittedCarrierTicketRow);
+          const clearedResubIds = db.releases
+            .filter((r) => !r.resubmitted)
+            .map((r) => getReleaseResubmittedCarrierId(r.id));
+          if (resubCarriers.length > 0) {
+            const resubRes = await sb.from('wavora_tickets').upsert(resubCarriers, { onConflict: 'id' });
+            if (resubRes.error) {
+              console.warn('Supabase release resubmitted carrier upsert warning:', resubRes.error.message);
+            }
+            if (clearedResubIds.length > 0) {
+              await sb
+                .from('wavora_tickets')
+                .delete()
+                .in('id', clearedResubIds)
+                .then(() => {});
+            }
+          } else {
+            await sb
+              .from('wavora_tickets')
+              .delete()
+              .eq('category', RELEASE_RESUBMITTED_CARRIER_CATEGORY)
+              .then(() => {});
           }
         })(),
       );

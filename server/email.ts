@@ -165,34 +165,50 @@ export async function notifyReleaseSubmitted(
     { label: 'Reference ID', value: release.id },
   ];
 
+  const isResubmitted = Boolean(release.resubmitted);
+
   const artistTask = sendResendEmail({
     to: release.artistEmail,
-    subject: `Release Submitted: ${release.releaseName} (${BRAND_NAME})`,
+    subject: isResubmitted
+      ? `Release Re-Submitted: ${release.releaseName} (${BRAND_NAME})`
+      : `Release Submitted: ${release.releaseName} (${BRAND_NAME})`,
     html: buildEmailLayout({
-      badge: 'Submission Received',
+      badge: isResubmitted ? 'Re-Submission Received' : 'Submission Received',
       badgeColor: '#cfa7b8',
-      heading: `${release.releaseName} is in review`,
-      intro: `Hi ${submitterName || release.mainArtist}, we received your ${release.releaseType.toLowerCase()} submission. Our team reviews releases within the ${planMeta.releaseDays}-day release window.`,
+      heading: isResubmitted
+        ? `${release.releaseName} has been re-submitted`
+        : `${release.releaseName} is in review`,
+      intro: isResubmitted
+        ? `Hi ${submitterName || release.mainArtist}, we received your updated ${release.releaseType.toLowerCase()} submission. Our team reviews updated releases within the ${planMeta.releaseDays}-day release window.`
+        : `Hi ${submitterName || release.mainArtist}, we received your ${release.releaseType.toLowerCase()} submission. Our team reviews releases within the ${planMeta.releaseDays}-day release window.`,
       rows,
       plan: submitterPlan,
     }),
-    text: `Hi ${submitterName || release.mainArtist},\n\nYour release "${release.releaseName}" (${release.releaseType}) by ${release.mainArtist} has been submitted to ${BRAND_NAME}.\nReference ID: ${release.id}\nLabel: ${release.labelName}\nTarget Release Date: ${release.releaseDate}\n\nWe will email you again once it is approved, live, or needs updates.`,
+    text: isResubmitted
+      ? `Hi ${submitterName || release.mainArtist},\n\nYour updated release "${release.releaseName}" (${release.releaseType}) by ${release.mainArtist} has been re-submitted to ${BRAND_NAME}.\nReference ID: ${release.id}\nLabel: ${release.labelName}\nTarget Release Date: ${release.releaseDate}\n\nWe will email you again once it is approved, live, or needs updates.`
+      : `Hi ${submitterName || release.mainArtist},\n\nYour release "${release.releaseName}" (${release.releaseType}) by ${release.mainArtist} has been submitted to ${BRAND_NAME}.\nReference ID: ${release.id}\nLabel: ${release.labelName}\nTarget Release Date: ${release.releaseDate}\n\nWe will email you again once it is approved, live, or needs updates.`,
   });
 
   const adminTask =
     adminEmail.toLowerCase() !== release.artistEmail.toLowerCase()
       ? sendResendEmail({
           to: adminEmail,
-          subject: `New Release Pending Review: ${release.releaseName} — ${release.mainArtist}`,
+          subject: isResubmitted
+            ? `Release Re-Submitted for Review: ${release.releaseName} — ${release.mainArtist}`
+            : `New Release Pending Review: ${release.releaseName} — ${release.mainArtist}`,
           html: buildEmailLayout({
-            badge: 'Admin Alert · New Release',
-            badgeColor: '#c4d1ca',
-            heading: `New ${release.releaseType}: ${release.releaseName}`,
-            intro: `Submitted by ${submitterName} (${release.artistEmail}). Open Admin Suite to review tracks, assign ISRC/UPC, and approve or reject.`,
+            badge: isResubmitted ? 'Admin Alert · Re-Submitted Release' : 'Admin Alert · New Release',
+            badgeColor: isResubmitted ? '#b1a2c9' : '#c4d1ca',
+            heading: isResubmitted
+              ? `Re-Submitted ${release.releaseType}: ${release.releaseName}`
+              : `New ${release.releaseType}: ${release.releaseName}`,
+            intro: isResubmitted
+              ? `Updated and re-submitted after rejection by ${submitterName} (${release.artistEmail}). Open Admin Suite to review the changes and approve or reject.`
+              : `Submitted by ${submitterName} (${release.artistEmail}). Open Admin Suite to review tracks, assign ISRC/UPC, and approve or reject.`,
             rows,
             plan: submitterPlan,
           }),
-          text: `New release submitted on ${BRAND_NAME}.\nTitle: ${release.releaseName}\nArtist: ${release.mainArtist}\nAccount: ${submitterName} (${release.artistEmail})\nRef: ${release.id}\nLabel: ${release.labelName}\nTarget Date: ${release.releaseDate}`,
+          text: `${isResubmitted ? 'Release re-submitted' : 'New release submitted'} on ${BRAND_NAME}.\nTitle: ${release.releaseName}\nArtist: ${release.mainArtist}\nAccount: ${submitterName} (${release.artistEmail})\nRef: ${release.id}\nLabel: ${release.labelName}\nTarget Date: ${release.releaseDate}`,
         })
       : Promise.resolve(false);
 

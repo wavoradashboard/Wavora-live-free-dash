@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -35,6 +35,7 @@ import { LoginWelcomeAnimation } from './components/LoginWelcomeAnimation';
 import { ManageArtistsView } from './components/ManageArtistsView';
 import { ManageLabelsView } from './components/ManageLabelsView';
 import { NewReleaseWizard } from './components/NewReleaseWizard';
+import { PearChatWorkspace, PearMark, PearQuickDrawer } from './components/PearAssistant';
 import { PosterGeneratorModal } from './components/PosterGeneratorModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { ProfileModal } from './components/ProfileModal';
@@ -87,6 +88,7 @@ const VIEW_TITLES: Record<AppViewId, string> = {
   catalogue: 'Music Catalogue',
   revenue: 'Revenue Reports',
   'spotify-mapping': 'Spotify Profile Mapping',
+  pear: 'Pear AI',
   support: 'Help & Support',
   'admin-suite': 'Administration Suite',
   'admin-spotify-mapping': 'Spotify Mapping Queue',
@@ -95,7 +97,59 @@ const VIEW_TITLES: Record<AppViewId, string> = {
   'label-db': 'Label DB',
 };
 
-export default function App() {
+class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; error: Error | null }> {
+  state: { hasError: boolean; error: Error | null } = { hasError: false, error: null };
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, error };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Wavora UI error boundary caught:', error, info);
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex items-center justify-center p-6 bg-[#16141d] text-[#e4dfe9]">
+          <div className="max-w-md w-full yume-card rounded-3xl p-6 text-center space-y-4 border border-[#dfb0b3]/30">
+            <div className="w-12 h-12 rounded-2xl bg-[#dfb0b3]/20 flex items-center justify-center mx-auto text-[#dfb0b3] font-bold text-xl">
+              !
+            </div>
+            <h2 className="font-display text-xl font-bold">Something went wrong</h2>
+            <p className="text-xs text-[#a198ac] leading-relaxed">
+              {this.state.error?.message || 'An unexpected rendering error occurred in the studio interface.'}
+            </p>
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    localStorage.clear();
+                    sessionStorage.clear();
+                  } catch {}
+                  window.location.href = '/';
+                }}
+                className="yume-cta rounded-full px-6 py-2.5 text-xs font-bold cursor-pointer inline-flex items-center gap-2"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Reload Studio
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export default function AppWrapper() {
+  return (
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  );
+}
+
+function App() {
   const [isAppDownloadRoute, setIsAppDownloadRoute] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return window.location.pathname.replace(/\/+$/, '') === '/app';
@@ -117,7 +171,9 @@ export default function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [revenueModalOpen, setRevenueModalOpen] = useState(false);
   const [factOpen, setFactOpen] = useState(false);
+  const [pearOpen, setPearOpen] = useState(false);
   const [posterRelease, setPosterRelease] = useState<ReleaseRecord | null>(null);
+  const [editingRelease, setEditingRelease] = useState<ReleaseRecord | null>(null);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const showNotice = useCallback((type: 'success' | 'error', message: string) => {
@@ -362,6 +418,9 @@ export default function App() {
   }, []);
 
   function navigateTo(view: AppViewId) {
+    if (view !== 'new-release') {
+      setEditingRelease(null);
+    }
     setActiveView(view);
     setMobileMenuOpen(false);
     try {
@@ -371,6 +430,17 @@ export default function App() {
     }
     if (view !== 'new-release' && currentUser && Date.now() - lastSyncAtRef.current >= 4000) {
       void refreshSnapshot({ silent: true });
+    }
+  }
+
+  function handleEditRejectedRelease(release: ReleaseRecord) {
+    setEditingRelease(release);
+    setActiveView('new-release');
+    setMobileMenuOpen(false);
+    try {
+      sessionStorage.setItem('wavora_active_view', 'new-release');
+    } catch {
+      // ignore
     }
   }
 
@@ -484,7 +554,10 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => navigateTo(item.id)}
+                onClick={() => {
+                  if (item.id === 'new-release') setEditingRelease(null);
+                  navigateTo(item.id);
+                }}
                 title={collapsed ? item.label : undefined}
                 className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
                   active
@@ -512,6 +585,28 @@ export default function App() {
             </span>
             {!collapsed && <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />}
           </a>
+
+          {/* Dedicated Pear AI Section (Visible to both Artists & Admins) */}
+          <div className="pt-4 mt-2 border-t border-white/8 space-y-1.5">
+            {!collapsed && (
+              <p className="px-3 text-[11px] font-semibold text-[#c4d1ca]/90 pb-1">
+                Pear AI
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => navigateTo('pear')}
+              title={collapsed ? 'Pear AI Chat' : 'Pear AI — Music & Distribution Assistant'}
+              className={`w-full flex items-center ${collapsed ? 'justify-center px-0' : 'px-4'} py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer border ${
+                activeView === 'pear'
+                  ? 'bg-[#c4d1ca] text-[#16141d] border-[#c4d1ca] shadow-lg shadow-[#c4d1ca]/25 font-bold'
+                  : 'bg-[#c4d1ca]/10 text-[#d8e3dd] border-[#c4d1ca]/25 hover:bg-[#c4d1ca]/18 hover:border-[#c4d1ca]/45'
+              }`}
+            >
+              <PearMark className={`w-4 h-4 shrink-0 ${collapsed ? '' : 'mr-3'}`} />
+              {!collapsed && <span className="truncate">Pear AI Chat</span>}
+            </button>
+          </div>
 
           {showAdminLinks && (
             <div className="pt-5 space-y-1.5">
@@ -677,7 +772,10 @@ export default function App() {
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => navigateTo(item.id)}
+                        onClick={() => {
+                          if (item.id === 'new-release') setEditingRelease(null);
+                          navigateTo(item.id);
+                        }}
                         className={`w-full flex items-center px-3.5 py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer min-h-[46px] ${
                           active
                             ? 'bg-[#cfa7b8] text-[#16141d] shadow-md shadow-[#cfa7b8]/20 font-bold'
@@ -703,6 +801,25 @@ export default function App() {
                     </span>
                     <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />
                   </a>
+
+                  {/* Dedicated Pear AI Section (Mobile Drawer) */}
+                  <div className="pt-3 space-y-1 border-t border-white/8 mt-3">
+                    <p className="px-3 text-[10px] font-bold text-[#c4d1ca]/90 uppercase tracking-wider pb-1">
+                      Pear AI
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('pear')}
+                      className={`w-full flex items-center px-3.5 py-3 rounded-2xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer min-h-[46px] border ${
+                        activeView === 'pear'
+                          ? 'bg-[#c4d1ca] text-[#16141d] border-[#c4d1ca] shadow-md shadow-[#c4d1ca]/20 font-bold'
+                          : 'bg-[#c4d1ca]/10 text-[#d8e3dd] border-[#c4d1ca]/25 hover:bg-[#c4d1ca]/18 active:bg-[#c4d1ca]/24'
+                      }`}
+                    >
+                      <PearMark className="w-4 h-4 shrink-0 mr-3" />
+                      <span className="truncate">Pear AI Chat</span>
+                    </button>
+                  </div>
 
                   {showAdminLinks && (
                     <div className="pt-3 space-y-1 border-t border-white/6 mt-3">
@@ -826,6 +943,16 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setPearOpen(true)}
+              title="Ask Pear AI"
+              aria-label="Ask Pear AI"
+              className="w-11 h-11 sm:w-9 sm:h-9 rounded-full bg-[#c4d1ca]/14 hover:bg-[#c4d1ca]/24 border border-[#c4d1ca]/35 flex items-center justify-center text-[#c4d1ca] transition-colors cursor-pointer"
+            >
+              <PearMark className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setFactOpen(true)}
               title="Daily Music Fact"
               aria-label="Daily Music Fact"
@@ -860,7 +987,10 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => navigateTo('new-release')}
+              onClick={() => {
+                setEditingRelease(null);
+                navigateTo('new-release');
+              }}
               className="hidden sm:inline-flex yume-cta rounded-full px-5 py-2 text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
             >
               Upload a track
@@ -907,14 +1037,17 @@ export default function App() {
                     onNavigate={navigateTo}
                     onOpenRevenueModal={() => setRevenueModalOpen(true)}
                     onOpenPoster={(rel) => setPosterRelease(rel)}
+                    onEditRejected={handleEditRejectedRelease}
                   />
                 )}
                 {activeView === 'new-release' && (
                   <NewReleaseWizard
+                    key={editingRelease ? `edit-${editingRelease.id}` : 'new-release'}
                     user={effectiveUser}
                     labels={snapshot.labels}
                     artists={snapshot.artists}
                     impersonatingUserId={impersonatedUser?.id || null}
+                    editingRelease={editingRelease}
                     onCreated={(created) => {
                       setSnapshot((prev) => ({
                         ...prev,
@@ -923,6 +1056,20 @@ export default function App() {
                           : [created, ...prev.releases],
                       }));
                       void refreshSnapshot({ silent: true });
+                    }}
+                    onUpdated={(updated) => {
+                      setSnapshot((prev) => ({
+                        ...prev,
+                        releases: [
+                          updated,
+                          ...prev.releases.filter((r) => r.id !== updated.id),
+                        ],
+                      }));
+                      void refreshSnapshot({ silent: true });
+                    }}
+                    onCancelEdit={() => {
+                      setEditingRelease(null);
+                      navigateTo('catalogue');
                     }}
                     onArtistAdded={(artist) => {
                       setSnapshot((prev) => ({
@@ -934,7 +1081,10 @@ export default function App() {
                       void refreshSnapshot();
                     }}
                     onOpenPoster={(rel) => setPosterRelease(rel)}
-                    onGoCatalogue={() => navigateTo('catalogue')}
+                    onGoCatalogue={() => {
+                      setEditingRelease(null);
+                      navigateTo('catalogue');
+                    }}
                     onGoArtists={() => navigateTo('artists')}
                     onNotify={showNotice}
                   />
@@ -960,7 +1110,11 @@ export default function App() {
                     user={effectiveUser}
                     releases={snapshot.releases}
                     onOpenPoster={(rel) => setPosterRelease(rel)}
-                    onGoNewRelease={() => navigateTo('new-release')}
+                    onEditRejected={handleEditRejectedRelease}
+                    onGoNewRelease={() => {
+                      setEditingRelease(null);
+                      navigateTo('new-release');
+                    }}
                     onNotify={showNotice}
                   />
                 )}
@@ -982,6 +1136,16 @@ export default function App() {
                     mappings={snapshot.spotifyMappings || []}
                     impersonatingUserId={impersonatedUser?.id || null}
                     onChanged={() => void refreshSnapshot()}
+                    onNotify={showNotice}
+                  />
+                )}
+                {activeView === 'pear' && (
+                  <PearChatWorkspace
+                    scopeKey={snapshotScopeKey}
+                    isAdminFullView={showAdminLinks}
+                    impersonatingUserId={impersonatedUser?.id || null}
+                    user={effectiveUser}
+                    snapshot={snapshot}
                     onNotify={showNotice}
                   />
                 )}
@@ -1126,6 +1290,30 @@ export default function App() {
           </div>
         </div>
       </Modal>
+
+      <PearQuickDrawer
+        open={pearOpen}
+        onClose={() => setPearOpen(false)}
+        onOpenFullView={() => navigateTo('pear')}
+        scopeKey={snapshotScopeKey}
+        isAdminFullView={showAdminLinks}
+        impersonatingUserId={impersonatedUser?.id || null}
+        user={effectiveUser}
+        snapshot={snapshot}
+        onNotify={showNotice}
+      />
+
+      {activeView !== 'pear' && !pearOpen && (
+        <button
+          type="button"
+          onClick={() => setPearOpen(true)}
+          aria-label="Open Pear AI assistant"
+          className="hidden lg:inline-flex fixed bottom-6 right-6 z-40 items-center gap-2 rounded-full pl-3.5 pr-4 py-2.5 bg-[#1f2624]/95 hover:bg-[#27312e] border border-[#c4d1ca]/40 text-[#c4d1ca] shadow-xl shadow-black/40 backdrop-blur-md transition-colors cursor-pointer"
+        >
+          <PearMark className="w-5 h-5" />
+          <span className="text-xs font-bold tracking-wide text-[#e4dfe9]">Ask Pear</span>
+        </button>
+      )}
 
       <ToastNotice notice={notice} onDismiss={() => setNotice(null)} />
       <OfflineIndicator />

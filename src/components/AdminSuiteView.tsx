@@ -34,6 +34,7 @@ import {
   initGoogleDriveAuth,
   uploadThumbnailToGoogleDrive,
 } from '../lib/googleDrive';
+import { resizeImageForPearReview } from '../lib/pearImage';
 import { formatCurrency, formatDate, formatMonth, getPlanConfig, severityClasses } from '../lib/format';
 import type {
   AdminTabId,
@@ -44,9 +45,10 @@ import type {
   ReleaseRecord,
   UserProfile,
 } from '../types';
+import { PearMark } from './PearAssistant';
 import { CoverArt, Modal, StatusBadge } from './ui';
 
-type ReleaseQueueFilter = 'active' | 'stage1' | 'processing' | 'stage2' | 'live' | 'rejected';
+type ReleaseQueueFilter = 'active' | 'stage1' | 'resubmitted' | 'processing' | 'stage2' | 'live' | 'rejected';
 
 export function AdminSuiteView({
   snapshot,
@@ -140,6 +142,7 @@ export function AdminSuiteView({
   const [confirmDeleteBrd, setConfirmDeleteBrd] = useState<string | null>(null);
   const [confirmDeleteRelId, setConfirmDeleteRelId] = useState<string | null>(null);
   const [deletingRelId, setDeletingRelId] = useState<string | null>(null);
+  const [pearScanningRelId, setPearScanningRelId] = useState<string | null>(null);
   const [confirmDeleteMemberId, setConfirmDeleteMemberId] = useState<string | null>(null);
   const [deletingMemberId, setDeletingMemberId] = useState<string | null>(null);
 
@@ -174,6 +177,7 @@ export function AdminSuiteView({
   const releaseQueueCounts = useMemo(() => {
     let active = 0;
     let stage1 = 0;
+    let resubmitted = 0;
     let processing = 0;
     let stage2 = 0;
     let live = 0;
@@ -182,19 +186,22 @@ export function AdminSuiteView({
       if (r.status === 'Submitted') {
         stage1 += 1;
         active += 1;
+        if (r.resubmitted) resubmitted += 1;
       } else if (r.status === 'Processing') {
         processing += 1;
         active += 1;
+        if (r.resubmitted) resubmitted += 1;
       } else if (r.status === 'Approved') {
         stage2 += 1;
         active += 1;
+        if (r.resubmitted) resubmitted += 1;
       } else if (r.status === 'Live') {
         live += 1;
       } else if (r.status === 'Rejected') {
         rejected += 1;
       }
     }
-    return { active, stage1, processing, stage2, live, rejected };
+    return { active, stage1, resubmitted, processing, stage2, live, rejected };
   }, [snapshot.releases]);
 
   // Filter releases by queue stage
@@ -206,6 +213,14 @@ export function AdminSuiteView({
     switch (queueFilter) {
       case 'stage1':
         return snapshot.releases.filter((r) => r.status === 'Submitted');
+      case 'resubmitted':
+        return sortByRecentUpdate(
+          snapshot.releases.filter(
+            (r) =>
+              Boolean(r.resubmitted) &&
+              (r.status === 'Submitted' || r.status === 'Processing' || r.status === 'Approved'),
+          ),
+        );
       case 'processing':
         return sortByRecentUpdate(snapshot.releases.filter((r) => r.status === 'Processing'));
       case 'stage2':
@@ -500,6 +515,9 @@ export function AdminSuiteView({
             fallbackSavedCount += 1;
           });
           successCount += 1;
+          if (i < candidates.length - 1) {
+            await new Promise((resolve) => window.setTimeout(resolve, 300));
+          }
         } catch (err) {
           failCount += 1;
           const msg = err instanceof Error ? err.message : 'Unknown Google Drive sync error.';
@@ -511,7 +529,12 @@ export function AdminSuiteView({
             setDriveTokenReady(false);
             break;
           }
-          if (lower.includes('disabled') || lower.includes('permission was not granted')) {
+          if (
+            lower.includes('disabled') ||
+            lower.includes('permission was not granted') ||
+            lower.includes('rate limit') ||
+            lower.includes('rate exceeded')
+          ) {
             break;
           }
         }
@@ -685,6 +708,57 @@ export function AdminSuiteView({
     document.body.appendChild(a);
     a.click();
     a.remove();
+  }
+
+  async function handlePearScanRelease(rel: ReleaseRecord) {
+    if (!rel.coverArtUrl || pearScanningRelId) return;
+    setPearScanningRelId(rel.id);
+    try {
+      const sourceBlob = await fetchCoverBlobForThumbnail(rel.coverArtUrl);
+      const resized = await resizeImageForPearReview(sourceBlob, 768, 0.82);
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 20000);
+      let res: { release: ReleaseRecord; review: NonNullable<ReleaseRecord['pearCoverReview']> };
+      try {
+        res = await apiRequest<{
+          release: ReleaseRecord;
+          review: NonNullable<ReleaseRecord['pearCoverReview']>;
+        }>(`/api/admin/releases/${encodeURIComponent(rel.id)}/pear-review`, {
+          method: 'POST',
+          signal: controller.signal,
+          body: JSON.stringify({
+            imageBase64: resized.base64,
+            mimeType: resized.mimeType,
+          }),
+        });
+      } finally {
+        window.clearTimeout(timer);
+      }
+      if (specsRelease?.id === rel.id) {
+        setSpecsRelease(res.release);
+      }
+      await onRefresh();
+      const aiLabel =
+        res.review.aiGeneratedLikelihood === 'likely_ai'
+          ? 'Likely AI-Generated'
+          : res.review.aiGeneratedLikelihood === 'likely_human'
+            ? 'Likely Human-Made'
+            : 'Uncertain (AI vs Human)';
+      onNotify(
+        'success',
+        `Pear scan complete: ${aiLabel} (${res.review.aiConfidence ?? 50}% confidence).`,
+      );
+    } catch (err) {
+      const msg =
+        err instanceof DOMException && err.name === 'AbortError'
+          ? 'Pear scan timed out. Please retry.'
+          : err instanceof Error
+            ? err.message
+            : 'Pear could not scan this cover art.';
+      onNotify('error', msg);
+    } finally {
+      setPearScanningRelId(null);
+    }
   }
 
   async function handleProvisionUser(e: FormEvent) {
@@ -1119,6 +1193,7 @@ export function AdminSuiteView({
                   {([
                     { id: 'active', label: 'Active Queue', count: releaseQueueCounts.active },
                     { id: 'stage1', label: 'Stage 1 Audit', count: releaseQueueCounts.stage1 },
+                    { id: 'resubmitted', label: 'Re-Submitted', count: releaseQueueCounts.resubmitted },
                     { id: 'processing', label: 'Processing', count: releaseQueueCounts.processing },
                     { id: 'stage2', label: 'Stage 2 Ready', count: releaseQueueCounts.stage2 },
                     { id: 'live', label: 'Live Log', count: releaseQueueCounts.live },
@@ -1128,19 +1203,23 @@ export function AdminSuiteView({
                     const activeClass =
                       pill.id === 'live'
                         ? 'bg-[#c4d1ca] text-[#16141d]'
-                        : pill.id === 'processing'
-                          ? 'bg-[#edd2a4] text-[#16141d]'
-                          : pill.id === 'rejected'
-                            ? 'bg-[#dfb0b3] text-[#16141d]'
-                            : 'bg-[#cfa7b8] text-[#16141d]';
+                        : pill.id === 'resubmitted'
+                          ? 'bg-[#b1a2c9] text-[#16141d]'
+                          : pill.id === 'processing'
+                            ? 'bg-[#edd2a4] text-[#16141d]'
+                            : pill.id === 'rejected'
+                              ? 'bg-[#dfb0b3] text-[#16141d]'
+                              : 'bg-[#cfa7b8] text-[#16141d]';
                     const idleClass =
                       pill.id === 'live'
                         ? 'bg-[#c4d1ca]/10 text-[#c4d1ca] hover:bg-[#c4d1ca]/18 border border-[#c4d1ca]/25'
-                        : pill.id === 'processing'
-                          ? 'bg-[#e3c38f]/12 text-[#edd2a4] hover:bg-[#e3c38f]/20 border border-[#e3c38f]/28'
-                          : pill.id === 'rejected'
-                            ? 'bg-[#dfb0b3]/10 text-[#dfb0b3] hover:bg-[#dfb0b3]/18 border border-[#dfb0b3]/25'
-                            : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]';
+                        : pill.id === 'resubmitted'
+                          ? 'bg-[#b1a2c9]/14 text-[#e4dfe9] hover:bg-[#b1a2c9]/24 border border-[#b1a2c9]/35'
+                          : pill.id === 'processing'
+                            ? 'bg-[#e3c38f]/12 text-[#edd2a4] hover:bg-[#e3c38f]/20 border border-[#e3c38f]/28'
+                            : pill.id === 'rejected'
+                              ? 'bg-[#dfb0b3]/10 text-[#dfb0b3] hover:bg-[#dfb0b3]/18 border border-[#dfb0b3]/25'
+                              : 'bg-white/8 text-[#a198ac] hover:text-[#e4dfe9]';
                     return (
                       <button
                         key={pill.id}
@@ -1248,9 +1327,11 @@ export function AdminSuiteView({
                 <div className="yume-card rounded-[28px] p-10 text-center text-sm text-[#a198ac]">
                   {queueFilter === 'live'
                     ? 'No live releases logged yet.'
-                    : queueFilter === 'rejected'
-                      ? 'No rejected releases logged yet.'
-                      : 'No releases in this queue view.'}
+                    : queueFilter === 'resubmitted'
+                      ? 'No re-submitted releases awaiting review right now.'
+                      : queueFilter === 'rejected'
+                        ? 'No rejected releases logged yet.'
+                        : 'No releases in this queue view.'}
                 </div>
               ) : (
                 filteredReleases.map((rel) => (
@@ -1268,15 +1349,60 @@ export function AdminSuiteView({
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className="font-display text-lg sm:text-xl font-bold text-[#e4dfe9] leading-tight">{rel.releaseName}</h3>
-                            <StatusBadge status={rel.status} />
+                            <StatusBadge status={rel.status} resubmitted={rel.resubmitted} />
+                            {rel.resubmitted && rel.status !== 'Submitted' && rel.status !== 'Rejected' && rel.status !== 'Live' && (
+                              <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-[#b1a2c9]/22 text-[#e4dfe9] border border-[#b1a2c9]/50 whitespace-nowrap shrink-0">
+                                Re-Submitted
+                              </span>
+                            )}
                           </div>
                           <p className="text-sm text-[#cfa7b8]">{rel.mainArtist}</p>
                           <p className="text-xs text-[#a198ac]">
                             {rel.releaseType} · {rel.labelName} · Release {formatDate(rel.releaseDate)}
+                            {rel.resubmitted && rel.resubmittedAt ? ` · Re-submitted ${formatDate(rel.resubmittedAt)}` : ''}
                           </p>
                           <p className="text-xs text-[#a198ac]/80 truncate">
                             {rel.cLine} / {rel.pLine}
                           </p>
+                          {rel.pearCoverReview && (
+                            <div className="pt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                              {rel.pearCoverReview.source === 'manual-fallback' ? (
+                                <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold bg-[#e3c38f]/18 border border-[#e3c38f]/45 text-[#edd2a4]">
+                                  <PearMark className="w-3 h-3" />
+                                  <span>Manual Cover Review Requested</span>
+                                </span>
+                              ) : (
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold border ${
+                                    rel.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
+                                      ? 'bg-[#e3c38f]/15 border-[#e3c38f]/40 text-[#edd2a4]'
+                                      : rel.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
+                                        ? 'bg-[#c4d1ca]/14 border-[#c4d1ca]/35 text-[#c4d1ca]'
+                                        : 'bg-white/8 border-white/15 text-[#d6cde0]'
+                                  }`}
+                                >
+                                  <PearMark className="w-3 h-3" />
+                                  <span>
+                                    {rel.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
+                                      ? `AI-Generated (${rel.pearCoverReview.aiConfidence ?? 0}%)`
+                                      : rel.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
+                                        ? `Human-Made (${rel.pearCoverReview.aiConfidence ?? 0}%)`
+                                        : `AI Uncertain (${rel.pearCoverReview.aiConfidence ?? 0}%)`}
+                                  </span>
+                                </span>
+                              )}
+                              {!rel.pearCoverReview.approved && (
+                                <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold bg-[#d49a9e]/15 border border-[#d49a9e]/35 text-[#dfb0b3]">
+                                  Cover Flagged
+                                </span>
+                              )}
+                              {rel.pearCoverReview.aiSignals?.[0] && (
+                                <span className="text-[#a198ac] truncate max-w-[300px]" title={rel.pearCoverReview.aiSignals.join(' · ')}>
+                                  {rel.pearCoverReview.aiSignals[0]}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -1357,6 +1483,24 @@ export function AdminSuiteView({
                               <span>Sync Drive</span>
                             </button>
                           ) : null}
+                          {rel.coverArtUrl && (
+                            <button
+                              type="button"
+                              disabled={pearScanningRelId === rel.id}
+                              onClick={() => void handlePearScanRelease(rel)}
+                              title="Scan cover art with Pear for AI-generation & compliance rules"
+                              className="min-h-[42px] sm:min-h-[38px] rounded-full px-3.5 py-1.5 text-[11px] font-semibold bg-[#e3c38f]/15 hover:bg-[#e3c38f]/25 border border-[#e3c38f]/35 text-[#edd2a4] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                            >
+                              <PearMark className={`w-3.5 h-3.5 ${pearScanningRelId === rel.id ? 'animate-pulse' : ''}`} />
+                              <span>
+                                {pearScanningRelId === rel.id
+                                  ? 'Scanning…'
+                                  : rel.pearCoverReview
+                                    ? 'Re-scan AI'
+                                    : 'Pear Scan'}
+                              </span>
+                            </button>
+                          )}
                           {rel.coverArtUrl && (
                             <button
                               type="button"
@@ -2725,10 +2869,17 @@ export function AdminSuiteView({
             referencedArtistNames.has(a.name.trim().toLowerCase()),
           );
 
+          const specsStatusLabel =
+            specsRelease.status === 'Submitted' && specsRelease.resubmitted
+              ? 'Re-Submitted'
+              : specsRelease.resubmitted && specsRelease.status !== 'Rejected' && specsRelease.status !== 'Live'
+                ? `${specsRelease.status} (Re-Submitted)`
+                : specsRelease.status;
+
           const releaseFields: Array<{ label: string; value: string; mono?: boolean }> = [
             { label: 'Release Name', value: specsRelease.releaseName },
             { label: 'Release Type', value: specsRelease.releaseType },
-            { label: 'Status', value: specsRelease.status },
+            { label: 'Status', value: specsStatusLabel },
             { label: 'Main Artist', value: specsRelease.mainArtist },
             { label: 'Featured Artists', value: specsRelease.featuredArtists },
             { label: 'Other Artists / Contributors', value: specsRelease.otherArtists },
@@ -2743,6 +2894,9 @@ export function AdminSuiteView({
             { label: 'P-Line (℗)', value: specsRelease.pLine },
             { label: 'Artist Account Email', value: specsRelease.artistEmail },
             { label: 'Submitted At', value: formatDate(specsRelease.submittedAt) },
+            ...(specsRelease.resubmittedAt
+              ? [{ label: 'Re-Submitted At', value: formatDate(specsRelease.resubmittedAt) }]
+              : []),
             { label: 'Updated At', value: formatDate(specsRelease.updatedAt) },
           ];
 
@@ -2750,7 +2904,7 @@ export function AdminSuiteView({
             `=== RELEASE DETAILS ===`,
             `Release Name: ${specsRelease.releaseName}`,
             `Format: ${specsRelease.releaseType}`,
-            `Status: ${specsRelease.status}`,
+            `Status: ${specsStatusLabel}`,
             `UPC: ${specsUpc || '—'}`,
             `Main Artist: ${specsRelease.mainArtist}`,
             `Featured Artists: ${specsRelease.featuredArtists || '—'}`,
@@ -2803,6 +2957,71 @@ export function AdminSuiteView({
 
           return (
             <div className="space-y-5">
+              {/* Pear AI-Generated Cover Check (Admin Only) */}
+              {specsRelease.pearCoverReview && (
+                <div className="rounded-2xl bg-[#14121b]/70 border border-white/10 p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <PearMark className="w-4 h-4 text-[#c4d1ca]" />
+                      <span className="text-xs font-bold text-[#e4dfe9]">Pear Cover Authenticity &amp; Rules</span>
+                    </div>
+                    <span
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-bold border ${
+                        specsRelease.pearCoverReview.source === 'manual-fallback'
+                          ? 'bg-[#e3c38f]/18 border-[#e3c38f]/45 text-[#edd2a4]'
+                          : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
+                            ? 'bg-[#e3c38f]/18 border-[#e3c38f]/45 text-[#edd2a4]'
+                            : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
+                              ? 'bg-[#c4d1ca]/16 border-[#c4d1ca]/35 text-[#c4d1ca]'
+                              : 'bg-white/10 border-white/20 text-[#e4dfe9]'
+                      }`}
+                    >
+                      {specsRelease.pearCoverReview.source === 'manual-fallback'
+                        ? 'Manual Review Requested'
+                        : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
+                          ? `Likely AI-Generated · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`
+                          : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
+                            ? `Likely Human-Made · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`
+                            : `Uncertain · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#a198ac]">{specsRelease.pearCoverReview.summary}</p>
+                  {specsRelease.pearCoverReview.aiSignals && specsRelease.pearCoverReview.aiSignals.length > 0 && (
+                    <ul className="list-disc pl-5 space-y-1 text-xs text-[#e4dfe9]/90">
+                      {specsRelease.pearCoverReview.aiSignals.map((sig, i) => (
+                        <li key={i}>{sig}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="flex flex-wrap gap-1.5 text-[10px]">
+                    {[
+                      { label: 'Song Name', ok: specsRelease.pearCoverReview.checks.hasSongName },
+                      { label: 'Artist Name', ok: specsRelease.pearCoverReview.checks.hasArtistName },
+                      { label: 'Feat / Ft Prefix', ok: specsRelease.pearCoverReview.checks.featuredPrefixOk },
+                      { label: 'No Company Logo', ok: specsRelease.pearCoverReview.checks.noCompanyLogo },
+                      { label: 'No Phone No.', ok: specsRelease.pearCoverReview.checks.noNumbers },
+                    ].map((item) => (
+                      <span
+                        key={item.label}
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 border font-semibold ${
+                          item.ok
+                            ? 'bg-[#c4d1ca]/12 border-[#c4d1ca]/25 text-[#c4d1ca]'
+                            : 'bg-[#d49a9e]/15 border-[#d49a9e]/35 text-[#dfb0b3]'
+                        }`}
+                      >
+                        {item.ok ? <Check className="w-2.5 h-2.5" /> : <X className="w-2.5 h-2.5" />}
+                        {item.label}
+                      </span>
+                    ))}
+                    {specsRelease.pearCoverReview.checks.hasParentalAdvisory && (
+                      <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 bg-white/10 border border-white/15 text-[#e4dfe9] font-semibold">
+                        Parental Advisory (Allowed)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Header bar with Cover + Copy All */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl bg-[#14121b]/60 border border-white/10 p-4">
                 <div className="flex items-center gap-3.5 min-w-0">

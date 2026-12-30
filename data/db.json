@@ -1,6 +1,54 @@
 {
   "users": [
     {
+      "id": "usr_3deb8db41413",
+      "email": "omarahmed5060701@gmail.com",
+      "name": "Omar Music",
+      "stageName": "Omar Ahammed",
+      "role": "artist",
+      "plan": "Free",
+      "status": "approved",
+      "planStartDate": "2026-12-30",
+      "planEndDate": "2027-12-30",
+      "authorizedCLines": [],
+      "authorizedPLines": [],
+      "payoutDetails": {
+        "upiId": "",
+        "bankName": "",
+        "ifscCode": "",
+        "accountNumber": "",
+        "preferredMethod": "UPI",
+        "accountHolderName": "Omar Music"
+      },
+      "emailVerified": true,
+      "passwordHash": "7be67a3048864a9d303e639e5b397c0c:d27ef7b2f5e0c850c376e68a53ada7fc9b76dd1645e7e4846b77dcabf368ce54f314adf156bce4fac235da9cb80959dd681816e9ffd50e0839441999d6920aa2",
+      "createdAt": "2026-12-30T08:50:03.187+00:00"
+    },
+    {
+      "id": "usr_68e951a6c7d3",
+      "email": "sarthakprakashg@gmail.com",
+      "name": "Sam",
+      "stageName": "Samplayz",
+      "role": "artist",
+      "plan": "Free",
+      "status": "approved",
+      "planStartDate": "2026-12-29",
+      "planEndDate": "2027-12-29",
+      "authorizedCLines": [],
+      "authorizedPLines": [],
+      "payoutDetails": {
+        "upiId": "",
+        "bankName": "",
+        "ifscCode": "",
+        "accountNumber": "",
+        "preferredMethod": "UPI",
+        "accountHolderName": "Sam"
+      },
+      "emailVerified": true,
+      "passwordHash": "4a5975907d0db5799d837ebe960679d0:c184261fc472acc5e91923ef28e986921ebd34b0d099c607034b6fab186c3e8ffcc8e91cba04c1772ada3a55271d6c09fd67e3b7a7d2e6b42b1294d6f703e293",
+      "createdAt": "2026-12-29T14:16:30.456+00:00"
+    },
+    {
       "id": "usr_82f54630ea5c",
       "email": "distronses@gmail.com",
       "name": "Distronses",
@@ -31,7 +79,7 @@
       "stageName": "Kash",
       "role": "artist",
       "plan": "Free",
-      "status": "pending",
+      "status": "rejected",
       "planStartDate": "2026-12-27",
       "planEndDate": "2027-12-27",
       "authorizedCLines": [],
@@ -117,7 +165,7 @@
         "accountHolderName": "Divyansh Singh"
       },
       "emailVerified": true,
-      "passwordHash": "cbaeb998ba9d6c618df36827345b2442:8a2436bb3f866778c9661642e9153512047c75b704c9b17b11b633c7c8a929b34f39bfbc699f41bc8ca7fd43514bcd6444ec6cf33237c410ce1485f8b91efe34",
+      "passwordHash": "eb7a20c15dc1d359bdf42cb1f1884c90:a1fc9494e984dab774f34e019c229e6dbce349970ac93a0512f49b17ffaf92abbb9aa366476657f2d69afe90221448c801bf377ab03a12c4f5c5623820af8be2",
       "createdAt": "2026-12-25T12:31:14.722+00:00"
     },
     {
@@ -421,11 +469,35 @@
         "accountHolderName": "The9Eleven"
       },
       "emailVerified": true,
-      "passwordHash": "scrypt:49a60716c222f67c20668c85af903ed0:5700630cd40c3abb178605cc4ef16c0d0e51c462e9baf6c6178fe2c5c2a2cd09ea6e4b58911023e926b2d4f476a1366f4a4f664b75ac3c4dba289b2601453e2f",
+      "passwordHash": "7faba7427e4b71ef4a685e852593eaf6:91bdf20f7bc34902a9644ac212fd8100a1f591299b4550eb44b949fe6b163ddca96e962eb69891d67e957fc8c78cb9cfe6184e495bbbc79b045806b1b39794fe",
       "createdAt": "2026-06-12T06:30:00+00:00"
     }
   ],
   "labels": [
+    {
+      "id": "lbl_global_wavora",
+      "userId": null,
+      "name": "Wavora Records",
+      "ownerName": "Wavora Records",
+      "isGlobal": true,
+      "createdAt": "2026-12-27T17:55:37.831+00:00"
+    },
+    {
+      "id": "lbl_global_wavora_live",
+      "userId": null,
+      "name": "Wavora Live",
+      "ownerName": "Wavora Live",
+      "isGlobal": true,
+      "createdAt": "2026-12-27T17:55:37.831+00:00"
+    },
+    {
+      "id": "lbl_global_indie",
+      "userId": null,
+      "name": "Wavora Indie Collective",
+      "ownerName": "Wavora Indie Collective",
+      "isGlobal": true,
+      "createdAt": "2026-12-27T17:55:37.831+00:00"
+    },
     {
       "id": "4b4dc3ef-b6eb-4deb-86d7-4ea357f8cf1b",
       "userId": "3e51528b-af37-4538-9ae0-d1898e22ec70",
@@ -484,6 +556,28 @@
     }
   ],
   "artists": [
+    {
+      "id": "art_91d4788fff3b",
+      "userId": "usr_3deb8db41413",
+      "name": "Omar Ahammed",
+      "spotifyUrl": "https://open.spotify.com/artist/2RkN0QT68tT8QRqFbiEPpV?si=JA9YwyaYS8yQv81_HHnmTQ",
+      "appleMusicUrl": "",
+      "instagramUrl": "",
+      "defaultCLine": "",
+      "defaultPLine": "",
+      "createdAt": "2026-12-30T09:36:34.152+00:00"
+    },
+    {
+      "id": "art_0df64007c86f",
+      "userId": "09f52176-7fd1-4e05-95e3-d686afc38ae6",
+      "name": "Agyat Music",
+      "spotifyUrl": "https://open.spotify.com/artist/6qxGpjrQiPI7FgF5S4iR8T?si=dBweTBPFQtmLHGSiVOnWHA&utm_source=whatsapp&sci=spotify%3Acard-config%3A6Du0DMsjcgyuvYoNY2Isda",
+      "appleMusicUrl": "https://music.apple.com/in/artist/agyat-music/1825034990?ls",
+      "instagramUrl": "https://www.instagram.com/spxrsh.raps?bqrl=MWVicmhwanF6d2VyeQ==",
+      "defaultCLine": "",
+      "defaultPLine": "",
+      "createdAt": "2026-12-29T06:51:16.101+00:00"
+    },
     {
       "id": "art_b0dcaad03f2e",
       "userId": "usr_5802502ed729",
@@ -752,8 +846,8 @@
       "id": "79da9b34-d29a-4a52-95c0-58f5c8195d17",
       "userId": "09f52176-7fd1-4e05-95e3-d686afc38ae6",
       "name": "The9Eleven",
-      "spotifyUrl": "",
-      "appleMusicUrl": "",
+      "spotifyUrl": "https://open.spotify.com/artist/44bmv8sB5cn29FmE2AUzHf?si=ltEYXdZpSimPjR3MxjY5Mw",
+      "appleMusicUrl": "https://music.apple.com/in/artist/the9eleven/6781196627",
       "instagramUrl": "https://www.instagram.com/the9elevenn/?utm_source=ig_web_button_share_sheet",
       "defaultCLine": "",
       "defaultPLine": "",
@@ -772,6 +866,203 @@
     }
   ],
   "releases": [
+    {
+      "id": "rel_05202f9c23d7",
+      "userId": "usr_5802502ed729",
+      "artistEmail": "mafia.music8506@gmail.com",
+      "releaseName": "Dogle log",
+      "releaseType": "Single",
+      "mainArtist": "MAFIA",
+      "featuredArtists": "",
+      "otherArtists": "Vidooshak",
+      "language": "Hindi",
+      "contentType": "Original",
+      "primaryGenre": "Hip-Hop / Rap",
+      "subGenre": "Desi Hip-Hop",
+      "labelName": "Damn Studios",
+      "upc": "",
+      "contentId": true,
+      "cLine": "© 2026 Damn Studios",
+      "pLine": "℗ 2026 Damn Studios",
+      "releaseDate": "2026-12-31",
+      "coverArtUrl": "/api/files/file_db2a3246b66d",
+      "thumbnailUrl": "data:image/jpeg;base64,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",
+      "pitchingNote": "",
+      "tracks": [
+        {
+          "id": "trk_37f9a6ba5874",
+          "isrc": "",
+          "genre": "Hip-Hop / Rap",
+          "lyrics": "",
+          "crbtCut": "01:20",
+          "audioUrl": "/api/files/file_10ff66b4df0c",
+          "composer": "Lalit sood",
+          "explicit": false,
+          "language": "Hindi",
+          "lyricist": "Lalit sood",
+          "producer": "Vidooshak",
+          "subGenre": "Desi Hip-Hop",
+          "contentId": true,
+          "driveLink": "",
+          "trackName": "Dogle log",
+          "mainArtist": "MAFIA",
+          "otherArtists": "",
+          "audioFileName": "1-MAFIA_-_DOGLE_LOG___Prod._VIDOOSHAK___HINDI_RAP_SONG___2026_@YoYoHoneySingh(256k) 2026-12-28 18_12.wav",
+          "featuredArtists": ""
+        }
+      ],
+      "status": "Processing",
+      "reviewerFeedback": "",
+      "submittedAt": "2026-12-30T09:43:46.229+00:00",
+      "updatedAt": "2026-12-30T09:49:57.434+00:00",
+      "thumbnailFallbackUrl": "data:image/jpeg;base64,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",
+      "pearCoverReview": {
+        "approved": true,
+        "summary": "Cover art is clear and fully compliant.",
+        "reasons": [],
+        "checks": {
+          "hasSongName": true,
+          "hasArtistName": true,
+          "featuredPrefixOk": true,
+          "noCompanyLogo": true,
+          "noNumbers": true,
+          "hasParentalAdvisory": false
+        },
+        "aiGeneratedLikelihood": "likely_human",
+        "aiConfidence": 95,
+        "aiSignals": [
+          "real studio photo"
+        ],
+        "checkedAt": "2026-12-30T09:47:56.001Z",
+        "source": "admin-scan"
+      }
+    },
+    {
+      "id": "rel_020e2d0b0c02",
+      "userId": "usr_3deb8db41413",
+      "artistEmail": "omarahmed5060701@gmail.com",
+      "releaseName": "Se Jane Na Keno",
+      "releaseType": "Single",
+      "mainArtist": "Omar Ahammed",
+      "featuredArtists": "",
+      "otherArtists": "Omar Ahammed",
+      "language": "Hindi",
+      "contentType": "Original",
+      "primaryGenre": "R&B",
+      "subGenre": "Smooth R&B",
+      "labelName": "Wavora Indie Collective",
+      "upc": "",
+      "contentId": true,
+      "cLine": "© 2026 Wavora Indie Collective",
+      "pLine": "℗ 2026 Wavora Indie Collective",
+      "releaseDate": "2027-01-10",
+      "coverArtUrl": "/api/files/file_c4d201d4018f",
+      "thumbnailUrl": "data:image/jpeg;base64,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",
+      "pitchingNote": "",
+      "tracks": [
+        {
+          "id": "trk_92bc9f2fa3f8",
+          "isrc": "",
+          "genre": "Pop",
+          "lyrics": "",
+          "crbtCut": "03:25",
+          "audioUrl": "/api/files/file_0e9f4db8ac0f",
+          "composer": "Omar Ahammed",
+          "explicit": false,
+          "language": "Hindi",
+          "lyricist": "Omar Ahammed",
+          "producer": "Omar Ahammed",
+          "subGenre": "Smooth R&B",
+          "contentId": true,
+          "driveLink": "",
+          "trackName": "Se Jane Na Keno",
+          "mainArtist": "Omar Ahammed",
+          "otherArtists": "",
+          "audioFileName": "JANE NA 2_TrackGleam_Master_24bit-44.1k.wav",
+          "featuredArtists": ""
+        }
+      ],
+      "status": "Rejected",
+      "reviewerFeedback": "Cover art must include the artist's name. Update and resubmit.",
+      "submittedAt": "2026-12-30T09:42:42.244+00:00",
+      "updatedAt": "2026-12-30T10:04:01.707+00:00",
+      "thumbnailFallbackUrl": "data:image/jpeg;base64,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",
+      "pearCoverReview": {
+        "approved": false,
+        "summary": "Main artist name is missing from the cover art.",
+        "reasons": [
+          "Main artist name not found on cover art"
+        ],
+        "checks": {
+          "hasSongName": true,
+          "hasArtistName": false,
+          "featuredPrefixOk": true,
+          "noCompanyLogo": true,
+          "noNumbers": true,
+          "hasParentalAdvisory": false
+        },
+        "aiGeneratedLikelihood": "likely_ai",
+        "aiConfidence": 95,
+        "aiSignals": [
+          "smooth airbrushed gradients",
+          "stylized night sky illustration"
+        ],
+        "checkedAt": "2026-12-30T10:01:59.252Z",
+        "source": "admin-scan"
+      }
+    },
+    {
+      "id": "rel_4abb9de0f88b",
+      "userId": "09f52176-7fd1-4e05-95e3-d686afc38ae6",
+      "artistEmail": "naugyara@gmail.com",
+      "releaseName": "WRONG SIDE",
+      "releaseType": "Single",
+      "mainArtist": "The9Eleven",
+      "featuredArtists": "Agyat Music",
+      "otherArtists": "",
+      "language": "Hindi",
+      "contentType": "Non-Exclusive",
+      "primaryGenre": "Hip-Hop / Rap",
+      "subGenre": "Melodic Rap",
+      "labelName": "Damn Studios",
+      "upc": "",
+      "contentId": true,
+      "cLine": "© 2026 Damn Studios",
+      "pLine": "℗ 2026 Damn Studios",
+      "releaseDate": "2026-12-31",
+      "coverArtUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/uploads/the9eleven/wrong-side-cover-2.jpg",
+      "thumbnailUrl": "https://lh3.googleusercontent.com/d/1MIVSr2HkSoM56wmNEg3U3bmUeyzlFQor=w240",
+      "driveFileId": "1MIVSr2HkSoM56wmNEg3U3bmUeyzlFQor",
+      "pitchingNote": "",
+      "tracks": [
+        {
+          "id": "trk_35928cbe9295",
+          "isrc": "INK542630738",
+          "genre": "Hip-Hop / Rap",
+          "lyrics": "Bandi kal mili boli mere ghar chalo \nJo mere sar chadhi bhandi toh fhir kharche lo\nMera naam vishay pehechaan na karz hai sau \nDono janwaar kha lenge bhuke bhot\n\n\nLikhne gaane main baitha par nhi hu zone main \nAnd i know you always cheated but it's alright \nMain toh khane hi aya hu yeh sb all mine \nDikhta nhi hu par reheta humesha wrong side\n\nShit is costly,\nWoh puche mera daam kya hai.\nHeaven endorsed me,\nLikhai khuda maanta hai.\n\nDaily karun ball aise,\n4 launde khaar khaaye.\nJaane wale jaan gaye,\nAawaz se pehchan jaaye. \n\nChopper mera flow hi udta jaara,\nMujhe ake na sambhalo.\nBreak lever fail baawe mere aage se hatalo,\n Jo khuda hi mai bana mujhe poojo mujhe jaacho.\n\nSaare nastik mita dun,\nMujhe stage pe chadha do.\nAnd I trade blows ek do ek,\nHar us rapper se bajte jo bajte hain fake.\n\nAur K city jaanta hai baawe tu naam bhi na lena,\nKha ke hain dete yahan fek.\n\nGaadu tujhe 10 feet andar ,\nJo bajega lund par.\nHogi beef apni underground,\nHar set hai reminder.\nRakhlena yaad,\nAgyat hun mai, bitch I hold this crown\nChal ab rakh tu\n\nFuck whack flows \nScene baithe chote bache khelte \nTic tac toe mere gaane sune bande \nKehte Shits that shocks me \nIf you sending your bitch 91 sharing that hoe \nDin me fuku 16 sutte raat me big black gold \nTere 16 bars hai laude kare khudko blackball\nMy diss is fucking yorker karu tujhe clean bowled \nMere cypher ke sapole dete tujhe blow job \nBina paise chode fame aur khada kara k town\n\nNi chalata fake count \nNi deta weak sound \n\nHelping kids now To know this \nbiz ye bancho kishte bohot hai \nSar pe kati \nKilse bohot hai nakhre 100\nHai bandi ke bhi\nFuck them all \nWho just want bitches and shi\nMehnat 100 ginne note pitiyaan bhi \n\nUthata ni foreign flow \nGng how i do this baby nobody knows \n91 is fucking goat set ke bhi Pehle likhu verse then record \n\n\n\n\nJaane maane rapper puche hum kaha the \nWo jaha aana paaye hum abhi toh wHa hai \nAnd now baby i just  know that you're not right \nDikhta reheta par main reheta nhi hu wrong side \nWrong side \nLagti thi wo all mine \nDikhti mujhko wrong time \nChadke maang rha hai tu stage pe\nMujhse chote co sign \nThis is mah show time \nYour bitch is only craving for that one nine\nFor that one nine one nine",
+          "crbtCut": "01:12",
+          "audioUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/uploads/the9eleven/wrong-side-3.wav",
+          "composer": "Ishan Malhotra , Rishit Misra and Sparsh Soni",
+          "explicit": true,
+          "language": "English",
+          "lyricist": "Ishan Malhotra , Rishit Misra and Sparsh Soni",
+          "producer": "SAYAM",
+          "subGenre": "Melodic Rap",
+          "contentId": true,
+          "driveLink": "",
+          "trackName": "WRONG SIDE",
+          "mainArtist": "The9Eleven",
+          "otherArtists": "",
+          "audioFileName": "wrong turn 494949494949.wav",
+          "featuredArtists": "Agyat Music"
+        }
+      ],
+      "status": "Processing",
+      "reviewerFeedback": "Artist(s) name(s) must be written on cover art.",
+      "submittedAt": "2026-12-29T07:01:01.021+00:00",
+      "updatedAt": "2026-12-29T11:10:37.699+00:00",
+      "thumbnailFallbackUrl": "data:image/jpeg;base64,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"
+    },
     {
       "id": "rel_7bd654f5367a",
       "userId": "usr_5802502ed729",
@@ -798,9 +1089,10 @@
       "tracks": [
         {
           "id": "trk_800017ce281b",
-          "isrc": "",
+          "isrc": "INK542630739",
           "genre": "Hip-Hop / Rap",
           "lyrics": "",
+          "crbtCut": "00:00",
           "audioUrl": "/api/files/file_3350ee93591c",
           "composer": "Lalit sood",
           "explicit": false,
@@ -817,10 +1109,10 @@
           "featuredArtists": ""
         }
       ],
-      "status": "Submitted",
-      "reviewerFeedback": "",
+      "status": "Rejected",
+      "reviewerFeedback": "Any Comapny/Platform Logo not allowed in artwork. Re-Upload again",
       "submittedAt": "2026-12-28T12:56:27.434+00:00",
-      "updatedAt": "2026-12-28T18:07:58.015+00:00",
+      "updatedAt": "2026-12-30T08:45:16.917+00:00",
       "thumbnailFallbackUrl": "data:image/jpeg;base64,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"
     },
     {
@@ -852,6 +1144,7 @@
           "isrc": "",
           "genre": "Pop",
           "lyrics": "",
+          "crbtCut": "00:00",
           "audioUrl": "/api/files/file_6f7bab233dcc",
           "composer": "LALIT SOOD",
           "explicit": false,
@@ -903,6 +1196,7 @@
           "isrc": "",
           "genre": "Hip-Hop / Rap",
           "lyrics": "",
+          "crbtCut": "00:00",
           "audioUrl": "/api/files/file_24a1e31dbab4",
           "composer": "Lalit sood",
           "explicit": false,
@@ -954,6 +1248,7 @@
           "isrc": "INK542630296",
           "genre": "Hip-Hop / Rap",
           "lyrics": "HATH SE TU HATH BANDH LE FEEL KAR TAPMAN,\nSUNI MENE HAR BAAT,\nAPNO SE SAVDHAN,\nBHOT MILE CHALBAAZ,\nSAATH MEI DAGABAAZ,\nKARA MENE BHOT ZADA PASHCHATAAP,\nMILE SAAP BEHISAAB,\nGADDAAR MERE SAATH,\nBHOT DE CHUKA PYAAR,\nAB LUNGA HISAAB,\nGAM BEHISAAB KIYA FEEL JAB,\nPAKDA THA  APNO KO RANGE HAATH,\nWITHOUT DOCUMENTRY,\nBARS ON THE ENTRY,\nPOETRY YA  ANGRY ,\nBEAT PE MEI SANKI,\nINCREASE KARE MEMORY ,\nBARS KILL ENEMY,\nEMO KABHI CORE TABHI NAAM LAGE LEGACY,\nWORDS PLAYING NOT A WANNA BE ,\nMANUSHYA TU KHUDA TU,\nBHOT MIKE HAWAI ,\nBAN GAYE KHUD LUGAI ,\nABHI LEEKH RAHA MEI GEET ,\nKABHI BHULA NE STREET ,\nCHHOTE CALL ME IF YOU TRYNA ENTER THE BEEF,\nKAISE BHULEGA MONKEY TU MONDAY KI RAAT,\nTERE CONFIDENCE NE BHI THA CHHODA TERA SAATH,\nEK PUTLI KE CHAKKAR NEI BAAZI TU HAAR,\nWO SAMNE SE BOLI MUJHE WHAT'SAPP AKASH,\nTUNE BOLA THA RAPPER MAA BEHEN PE NA JA,\nAAYI APNO PE BAAT TERE HANDS HUYE UP,\nBOLA RAP BANAKE BADMASHI DIKHARA ,\nIS NA MARD KE PARVARISH MEI REH GAYI KASAR,\nJAA DHOLE PAAP JAAKE HARIDWAAR ,\nLE KARA TUJHE NANGA SHARMSAAR,\nAAYI BHIDNE KI BAAT BHAI BHAI BOLE AAP ,\nTERI MARDANGI PE AB UTHENGE SAWAL,\nKISSE DHAMKI DILARA TU ROZ ON THE PHONE CALL ,\nMENE DIYA FUCK JAB KIYA TUNE BLOCK KAR,\nKARKE DIKHA HARKAT MEI BATAUNGA TUJHE AKHIR KYA HOTI MARDANGI OR KYA HOTA HAI BLOWJOB,\nKARMA HITS BACK GIRL,\nTERE KARMO KA FAL,\nTABHI TEEKHA NI MEETHA HI KARE TUJHE NAST ,\nBAAP SOCHE DIN RAAT BETI KARRI HUSTLE,\nUNCLE BITIYA TO APKI HILARI KAMAR,\nLE KHOL DIYE POL ,\nTUJHE AA GAYI SHARAM,\nMILA CALL  AJAY BHAI KO WO HO GAYE NARAM,\nTERE SAATH SAATH OSE KARA KHATAM ,\nKYUKI DHARTI PE BOJ NI HO TUM AKAD,\nPURE SEEN KO BAS KARA MENE OBSESSION,\nFLOW PERFECT DILIVER YOUR OPRATION,\nCHAL FEEL KARTE CHHOTE MERA AGGRESSION,\nKAL MEET ON THE STREET AAJ IGNORANCE,\nNA SAMJHE YE ARTIST NA RAP PREFERENCE,\nISE CHAHIYE JO KARE ISKI ROZ PUSSY CRACK,\nKAAFI DALDAL MEI FAS GAYI TU BRUTAL NI RAP MERA DEKHTE JAA BACHI TU BAAKI RAP MATCH,\nCHALO KARO HAND'S UP ,\nHUYE KHATAM ANDHKAAR,\nJO JHOOKAADE SHARWANAASH ABHI DHARTI PE NA,\nCHALO KARO HAND'S UP ,\nHUYE KHATAM ANDHKAAR,\nJO BHI AAYE IDHAR CIRCLE MEI BAJE DIN RAAT,\nCHALO KARO HAND'S UP,\nCHALO KARO HAND'S UP,\nJO BHI DAKHAL DENE AAYE SAALE HO CHUKE RAAKH,\nJO BHI AA GAYE THE BHIDNE KO MILE SANSKAAR,\nMUJHE KISI PE BHAROSA NAHI SAATH BHOLENAATH,\nEK YAPPER AYA PANIPAT SE ,\nIZZAT TO SIKHAO ISE,\nCHAMIYA HAR REEL MEI AB STAGE PE NACHAO ISE ,\nRAPPER NI VLOGGER GOTE CHAL PENDO SE AKAR KE MAAFI MAANG AI KE POTE,\nLODU FALTU MEI DERA PRODUCER KO GAALI,\nUSNE IZZAT SE BAAT KI TU DERA KYU FUCK ,\nTABHI LE RAA MEI SHOT PE SHOT ,\nOO CHHAPRI BAWAL JAAKE SEEKH SANSKAAR,\nAPNE GAANO MEI FLEX KARE NOTO KI GADDI,\nOO DALAN DALAL ZARA HOSH MEI TO AA,\nWO HARAM KI KAMAI POWER SAARI KI SAARI OO SOFTY SAINI SANSKAAR MEI LAGA,\nLONDO KE  PEECHE SE CHHAMIYA YE CHHUP CHHUP KE BAAT KARE,\nNAUGTY LUGAAI ZARA SAAMNE TO,\nISE FAM PLUS MEI HYPE CHAHIYE ,\nKARE NAKLI DHUN KO PROMOTE,\nYE DISS TERE LIYE CHHOTE EKDUM JHAKKAS,\nPAISA KAMA RAA,\nYE KAISE KAMA RAA,\nBATA PUBLIC KO CHHOTE TU LOOTE SAMAJH,\nARTIFICIAL SE GAANE BANAKE ,\nGHUMA RAA TU PUBLIC KO KAISA KALAKAR,\nCHHOTE BANJA TU SHANA ,\nMAT BHUL YAHA KA RAKSHAK AKASH,\nAGLI BAAR NA BANNA TU SHANA BEN TEN DALAL,\nWARNA TIME TO TIME TERI BACK STEP PE LEGA SHARWANAASH!",
+          "crbtCut": "00:00",
           "audioUrl": "/api/files/file_5f04ff4b2191",
           "composer": "AKASH BAITHA",
           "explicit": true,
@@ -996,6 +1291,8 @@
       "pLine": "℗ Wavora Live",
       "releaseDate": "2026-12-15",
       "coverArtUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/cover/cover_1796715876010.jpeg",
+      "thumbnailUrl": "https://lh3.googleusercontent.com/d/1mqz2frpfkABdDUSinmtInBTcWuTS6Ou-=w240",
+      "driveFileId": "1mqz2frpfkABdDUSinmtInBTcWuTS6Ou-",
       "pitchingNote": "",
       "tracks": [
         {
@@ -1003,6 +1300,7 @@
           "isrc": "",
           "genre": "Hip-Hop / Rap",
           "lyrics": "Welcome me aagye is khel me Broski,\nTu abhi tak hai iss game me host hi,\nI skiing here with the pen lage Frosty,\nWhen I been here so many dead, got frostbite,\n\nWelcome me aagye is khel me Broski,\nTu abhi tak hai iss game me host hi,\nI skiing here with the pen lage Frosty,\nWhen I been here so many dead, got frostbite,\n\nTu bars ni baas marta, paas na aa,\nKbhi khaas na tha, tbhi last aaya, ghaas khaya, tbhi haafta tha, khaas khaya\nTune fast rkha maine maas khaya,\nTabhi, yeah,\nMera Upasana se faasla tha,\nTbhi Aastha ko paas rakha, Saath rakha,\nPar ab wo degyi daga,\nKoi aur ho na saka,\nPar main na fuka,\nSocha fir kalam uthayi or likhta gya,\n\nNow I’m deep in the game,\nJaha pe sharks hi tikke,\nAb ham bars hi likhe,\nDikhe Khush jaise Indra god ji hai,\nAb poora scene bhi tareef kare,\n-Varuna ji lage,\n\nTu mere pen se karna chahta dosti,\nYou want more but she loves me broski,\nYou are friend zoned she put you in her option list,\nLagega auction you just have to bid your skill,\n\nI never tried to fit in your society,\nFuck your rules and her jo chillati teri tai ji,\nThey judge me when I spent days in writing,\nBut I keep running like I wore these Nike,\nWo deti thi anxiety and I gave her I pill,\nDelivered like a god, \nYe Bars jaise Krishna ji,\n\nSympathy ki bhooki hai wo,\nGhar pe na hai symphony,\n\nSense hi ni only multiply she knows,\nBody count 2x2 in a row,\nIn the bed she wannabe baddy,\nOnly skill she got is to be wild in that pose,\nAb roz khulti bolte roz karti post,\nUsing that beauty filter par andar se wo hoe,\nBanati hai wo naya jab bhi feel krti low,\nAnd then blame game chalu she play like a pro,\nGonna spit the truth jab bhi pen karu hold, now,\n\nWelcome me aagye is khel me Broski,\nTu abhi tak hai iss game me host hi,\nI skiing here with the pen lage Frosty,\nWhen I been here so many dead, got frostbite,\n\nWelcome me aagye is khel me Broski,\nTu abhi tak hai iss game me host hi,\nI skiing here with the pen lage Frosty,\nWhen I been here so many dead, got frostbite…",
+          "crbtCut": "00:00",
           "audioUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/track%201/WELCOME%20ME.wav",
           "composer": "Anudeep",
           "explicit": true,
@@ -1022,7 +1320,8 @@
       "status": "Live",
       "reviewerFeedback": "",
       "submittedAt": "2026-12-08T07:55:36.314+00:00",
-      "updatedAt": "2026-12-08T07:55:36.314+00:00"
+      "updatedAt": "2026-12-28T21:56:26.244+00:00",
+      "thumbnailFallbackUrl": "data:image/jpeg;base64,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"
     },
     {
       "id": "357c15be-8bec-47bb-a4b8-c4a391c22134",
@@ -1044,6 +1343,8 @@
       "pLine": "℗ Wavora Live",
       "releaseDate": "2027-01-05",
       "coverArtUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg",
+      "thumbnailUrl": "https://lh3.googleusercontent.com/d/1ugYdeBz-s6zvc1rjXrDqee-jMFcIsH-k=w240",
+      "driveFileId": "1ugYdeBz-s6zvc1rjXrDqee-jMFcIsH-k",
       "pitchingNote": "lots of kisses",
       "tracks": [
         {
@@ -1051,6 +1352,7 @@
           "isrc": "",
           "genre": "Hip-Hop / Rap",
           "lyrics": "Bottle bhi khaali aur neend ni aankhon me mere to  sapne hai \nIs kala ko sab nyochavar paise kamake ni rakhne hai \nBaap Mera teacher tha maths ka bete ko ghanta ni maths samjh aati hai \nMai jeeta hu kalam ki nokh pe ye duniya bas baatein banati hai \n\nMujhe tabhi rokne ko sabhi aae \nKarle padhai beta rap wap baadme \nGaano se hi bhari padi meri schoolbook \nMaine kabhi nahi choda mera sapna \nKabhi kabhi hota regret skill pe \nKoi dekhta nhi yaha pe hai talent \nSabhi ko bas paise kamane hai \nBole karle tu naukri ya padhle \nMaze ke lie ni chuna maine hip hop \nMaine aakhein ni kabhi bhi jhukai thi \nDiya maine meri kala ko hai sabkuch \nMeri kala mujhe khuda bhi banaegi \n\nKaafi logo ka dil maine toda par kisika bhi sapna nhi \nAankhon me jo aansu chupale baawe kisi se bhi Darna nahi \n\nKabse dhundhu tujhko baby mai awaara hi \nTera Bina mera  koi Sahara bhi \nTere ishq me khaai maine kasme bhot \nTera hua na me milke phir dubaara bhi \n\nIn baaton ka mol hi kya hai \nJab sunne ko tu hi nahi \nMai khuda ke samne baitha tha \nMai pucha kya galti meri \n\nBole na kuch wo saamne aake bataaa\nKehti me layak ni tere par na mai samjhaa\n\nMujhe bas chaiye sukoon ki raat \nNeend ni kabhi aai \nNasho me doobta jaara tha peeche tere \nTune mudke dekha nhi \nKhuda ke saamne baithke roya tab  mai kitna thaa\nNaam bhi leta ni tera tabhi tujhse kehta tha \n\nMujhe bas sukoon aur mujhe bas chaiye sukoon \nMujhe bas sukoon aur mujhe bas chaiye sukoon \nMujhe bas sukoon aur mujhe bas chaiye sukoon\nMujhe bas sukoon mujhe bas chaiye sukoon \nMujhe bas sukoon mujhe bas chaiye sukoon \n\nDaaru bhi saath ni deti hai \nJota bhi sath ni deta hai \nKehne ko pass wo baithi hai \nWo puche na pass me kaisa hai ? \n\nMujhe bhi na farak pade teri baaton ka \nKaise ye baatein banati hai tu \nUn baaton me kaise fasaati uljhaati thi \nSeedhe se bata kyu deti ni tu \n\nIt's 5 in the morning \nTeri yaadon me kabse mai jaga \nTeri aankhon se hara\nTeri aankhon se haraaa\n\nAb mujhko \nSandeshe milte mujhko tu na mil saka \nKaise mai jiyunga tera binaaa\nMujhko ye bata de kaise ho tum \nKaise mai jiyunga tere binaaa \n\nAb mujhko \nSandeshe milte mujhko tu na mil saka \nKaise mai jiyunga tera binaaa\nMujhko ye bata de kaise ho tum \nKaise mai jiyunga tere binaaa \n\nI wanna leave this place \nI wanna hold your hand \nI wanna kiss your lips \nI wanna take you high  \n\nI wanna leave this place \nI wanna hold your hand \nI wanna kiss your lips \nI wanna take you high",
+          "crbtCut": "00:00",
           "audioUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/track%201/take%20you%20high%20.wav",
           "composer": "Abhinav Gaur ",
           "explicit": true,
@@ -1070,7 +1372,8 @@
       "status": "Approved",
       "reviewerFeedback": "",
       "submittedAt": "2026-11-16T17:19:25.823+00:00",
-      "updatedAt": "2026-11-16T17:19:25.823+00:00"
+      "updatedAt": "2026-12-28T21:56:34.631+00:00",
+      "thumbnailFallbackUrl": "data:image/jpeg;base64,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"
     },
     {
       "id": "97d6b47f-63fd-4981-9a8c-68b16f4f70c8",
@@ -1092,6 +1395,8 @@
       "pLine": "℗ Narak Dwar",
       "releaseDate": "2026-11-25",
       "coverArtUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg",
+      "thumbnailUrl": "https://lh3.googleusercontent.com/d/1SQJXZZoodss6KXOXoHCXX5F3AAdybhxA=w240",
+      "driveFileId": "1SQJXZZoodss6KXOXoHCXX5F3AAdybhxA",
       "pitchingNote": "",
       "tracks": [
         {
@@ -1099,6 +1404,7 @@
           "isrc": "",
           "genre": "Hip-Hop / Rap",
           "lyrics": "",
+          "crbtCut": "00:00",
           "audioUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/track%201/Gaadi%20Chale.wav",
           "composer": "Narak Dwar",
           "explicit": false,
@@ -1118,16 +1424,151 @@
       "status": "Live",
       "reviewerFeedback": "",
       "submittedAt": "2026-11-10T06:58:23.333+00:00",
-      "updatedAt": "2026-11-10T06:58:23.333+00:00"
+      "updatedAt": "2026-12-28T21:56:43.367+00:00",
+      "thumbnailFallbackUrl": "data:image/jpeg;base64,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"
     }
   ],
   "statements": [],
   "payouts": [],
-  "tickets": [],
+  "tickets": [
+    {
+      "id": "tkt_2628d3578334",
+      "userId": "usr_707e76a16f38",
+      "artistName": "Demise",
+      "artistEmail": "demisedamn@gmail.com",
+      "subject": "Kya krun",
+      "category": "Rights & C/P Lines",
+      "message": "Sab kharab hai",
+      "status": "Resolved",
+      "adminReply": "Thik krlo",
+      "createdAt": "2026-12-29T11:06:22.64+00:00",
+      "updatedAt": "2026-12-29T11:14:50.907+00:00"
+    }
+  ],
   "oacRequests": [],
   "spotifyMappings": [],
   "broadcasts": [],
   "files": [
+    {
+      "id": "file_547ea7d00ae7",
+      "originalName": "imresizer-resize-clean_by_devriq_tools_Generated_Image_3d24ac841ef1190a.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/damn/barzone-cover-3.jpg",
+      "size": 1037536,
+      "uploadedBy": "usr_707e76a16f38",
+      "createdAt": "2026-12-30T10:33:04.987+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_7907e5f4a1f3",
+      "originalName": "imresizer-resize-clean_by_devriq_tools_Generated_Image_3d24ac841ef1190a.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/damn/barzone-cover.jpg",
+      "size": 1037536,
+      "uploadedBy": "usr_707e76a16f38",
+      "createdAt": "2026-12-30T10:31:41.525+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_f72592824ce7",
+      "originalName": "imresizer-resize-clean_by_devriq_tools_Generated_Image_3d24ac841ef1190a.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/damn/barzone-cover-2.jpg",
+      "size": 1037536,
+      "uploadedBy": "usr_707e76a16f38",
+      "createdAt": "2026-12-30T10:27:59.943+00:00",
+      "provider": "supabase"
+    },
+    {
+      "id": "file_efdc0d537e18",
+      "originalName": "Wrong Side.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/the9eleven/wrong-side-cover.jpg",
+      "size": 1221689,
+      "uploadedBy": "usr_admin_yume",
+      "createdAt": "2026-12-30T09:53:43.051+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_0e9f4db8ac0f",
+      "originalName": "JANE NA 2_TrackGleam_Master_24bit-44.1k.wav",
+      "mimeType": "audio/wav",
+      "diskName": "uploads/omar-ahammed/se-jane-na-keno.wav",
+      "size": 64840444,
+      "uploadedBy": "usr_3deb8db41413",
+      "createdAt": "2026-12-30T09:42:06.857+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_10ff66b4df0c",
+      "originalName": "1-MAFIA_-_DOGLE_LOG___Prod._VIDOOSHAK___HINDI_RAP_SONG___2026_@YoYoHoneySingh(256k) 2026-12-28 18_12.wav",
+      "mimeType": "audio/wav",
+      "diskName": "uploads/mafia/dogle-log-2.wav",
+      "size": 33875944,
+      "uploadedBy": "usr_5802502ed729",
+      "createdAt": "2026-12-30T09:41:58.349+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_c4d201d4018f",
+      "originalName": "DUBARA (7).jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/omar-ahammed/se-jane-na-keno-cover.jpg",
+      "size": 1150959,
+      "uploadedBy": "usr_3deb8db41413",
+      "createdAt": "2026-12-30T09:39:36.352+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_db2a3246b66d",
+      "originalName": "1000015053.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/mafia/1000015053-cover.jpg",
+      "size": 1566947,
+      "uploadedBy": "usr_5802502ed729",
+      "createdAt": "2026-12-30T09:25:34.597+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_7df8c673fa3e",
+      "originalName": "imresizer-resize-clean_by_devriq_tools_Generated_Image_3d24ac841ef1190a.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/demise/barzone-cover.jpg",
+      "size": 1037536,
+      "uploadedBy": "usr_admin_yume",
+      "createdAt": "2026-12-30T09:11:46.151+00:00",
+      "provider": "r2"
+    },
+    {
+      "id": "file_17f321b27150",
+      "originalName": "wrong turn 494949494949.wav",
+      "mimeType": "audio/wav",
+      "diskName": "uploads/the9eleven/wrong-side-3.wav",
+      "size": 35741384,
+      "uploadedBy": "09f52176-7fd1-4e05-95e3-d686afc38ae6",
+      "createdAt": "2026-12-29T06:55:48.807+00:00",
+      "provider": "supabase"
+    },
+    {
+      "id": "file_2cc51dd5d063",
+      "originalName": "imresizer-resize-Wrong Side_ Neon Stage_grains.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/the9eleven/wrong-side-cover-2.jpg",
+      "size": 1217094,
+      "uploadedBy": "09f52176-7fd1-4e05-95e3-d686afc38ae6",
+      "createdAt": "2026-12-29T06:53:19.404+00:00",
+      "provider": "supabase"
+    },
+    {
+      "id": "file_0cff6d05aa73",
+      "originalName": "DOGLE LOG.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "uploads/mafia/dogle-log-cover-2.jpg",
+      "size": 1564884,
+      "uploadedBy": "usr_admin_yume",
+      "createdAt": "2026-12-28T21:49:03.418+00:00",
+      "provider": "r2"
+    },
     {
       "id": "file_3350ee93591c",
       "originalName": "1-MAFIA_-_DOGLE_LOG___Prod._VIDOOSHAK___HINDI_RAP_SONG___2026_@YoYoHoneySingh(256k) 2026-12-28 18_12.wav",
@@ -1309,19 +1750,6 @@
       "provider": "r2"
     },
     {
-      "id": "fil_aud_2e59817e_1",
-      "originalName": "WELCOME ME",
-      "safeFilename": "WELCOME ME.wav",
-      "mimeType": "audio/wav",
-      "diskName": "3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/track 1/WELCOME ME.wav",
-      "size": 0,
-      "uploadedBy": "3928eb8f-ad33-4912-8936-13f969b26079",
-      "createdAt": "2026-12-08T07:55:36.314+00:00",
-      "provider": "supabase",
-      "kind": "audio",
-      "publicUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/track%201/WELCOME%20ME.wav"
-    },
-    {
       "id": "fil_cov_2e59817e-2b0",
       "originalName": "cover_1796715876010.jpeg",
       "safeFilename": "WELCOME_ME_cover.jpeg",
@@ -1335,17 +1763,17 @@
       "publicUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/cover/cover_1796715876010.jpeg"
     },
     {
-      "id": "fil_cov_357c15be-8be",
-      "originalName": "cover_1795107882039.jpg",
-      "safeFilename": "take_you_high_cover.jpg",
-      "mimeType": "image/jpeg",
-      "diskName": "0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg",
-      "size": 1210072,
-      "uploadedBy": "0934138d-4ee5-48d3-beea-836fdf2b3147",
-      "createdAt": "2026-11-16T17:19:25.823+00:00",
+      "id": "fil_aud_2e59817e_1",
+      "originalName": "WELCOME ME",
+      "safeFilename": "WELCOME ME.wav",
+      "mimeType": "audio/wav",
+      "diskName": "3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/track 1/WELCOME ME.wav",
+      "size": 0,
+      "uploadedBy": "3928eb8f-ad33-4912-8936-13f969b26079",
+      "createdAt": "2026-12-08T07:55:36.314+00:00",
       "provider": "supabase",
-      "kind": "cover",
-      "publicUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg"
+      "kind": "audio",
+      "publicUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/3928eb8f-ad33-4912-8936-13f969b26079/Anudeep/WELCOME_ME/track%201/WELCOME%20ME.wav"
     },
     {
       "id": "fil_aud_357c15be_1",
@@ -1361,17 +1789,17 @@
       "publicUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/track%201/take%20you%20high%20.wav"
     },
     {
-      "id": "fil_cov_97d6b47f-63f",
-      "originalName": "cover_1794293601058.jpg",
-      "safeFilename": "Gaadi_Chale_cover.jpg",
+      "id": "fil_cov_357c15be-8be",
+      "originalName": "cover_1795107882039.jpg",
+      "safeFilename": "take_you_high_cover.jpg",
       "mimeType": "image/jpeg",
-      "diskName": "c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg",
-      "size": 1252411,
-      "uploadedBy": "c655100a-a530-402e-98e2-963cd02f216e",
-      "createdAt": "2026-11-10T06:58:23.333+00:00",
+      "diskName": "0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg",
+      "size": 1210072,
+      "uploadedBy": "0934138d-4ee5-48d3-beea-836fdf2b3147",
+      "createdAt": "2026-11-16T17:19:25.823+00:00",
       "provider": "supabase",
       "kind": "cover",
-      "publicUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg"
+      "publicUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/0934138d-4ee5-48d3-beea-836fdf2b3147/Xtink/take_you_high_/cover/cover_1795107882039.jpg"
     },
     {
       "id": "fil_aud_97d6b47f_1",
@@ -1385,6 +1813,19 @@
       "provider": "supabase",
       "kind": "audio",
       "publicUrl": "https://piqzvuooqdrobqqewgtx.supabase.co/storage/v1/object/public/app-file/c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/track%201/Gaadi%20Chale.wav"
+    },
+    {
+      "id": "fil_cov_97d6b47f-63f",
+      "originalName": "cover_1794293601058.jpg",
+      "safeFilename": "Gaadi_Chale_cover.jpg",
+      "mimeType": "image/jpeg",
+      "diskName": "c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg",
+      "size": 1252411,
+      "uploadedBy": "c655100a-a530-402e-98e2-963cd02f216e",
+      "createdAt": "2026-11-10T06:58:23.333+00:00",
+      "provider": "supabase",
+      "kind": "cover",
+      "publicUrl": "https://ecgxdofvuxgrjxtcioic.supabase.co/storage/v1/object/public/wavora-free/c655100a-a530-402e-98e2-963cd02f216e/Narak_Dwar/Gaadi_Chale/cover/cover_1794293601058.jpg"
     }
   ]
 }
