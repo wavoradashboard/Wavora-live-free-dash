@@ -78,7 +78,7 @@ export interface PearCoverReview {
   aiConfidence?: number;
   aiSignals?: string[];
   checkedAt: string;
-  source?: 'upload' | 'admin-scan' | 'manual-fallback';
+  source?: 'upload' | 'admin-scan';
 }
 
 export interface ReleaseRecord {

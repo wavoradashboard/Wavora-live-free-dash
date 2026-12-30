@@ -3667,43 +3667,6 @@ function verifyPearReviewToken(
   }
 }
 
-function signPearManualPermit(userId: string, metaKey: string): string {
-  const secret = getSessionSecret();
-  const payload = Buffer.from(
-    JSON.stringify({ uid: userId, metaKey, exp: Date.now() + 10 * 60 * 1000 }),
-    'utf8',
-  ).toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', secret)
-    .update(`pear_man_permit:${payload}`)
-    .digest('base64url');
-  return `${payload}.${sig}`;
-}
-
-function verifyPearManualPermit(token: string, userId: string, metaKey: string): boolean {
-  try {
-    const [payload, sig] = token.split('.');
-    if (!payload || !sig) return false;
-    const expected = crypto
-      .createHmac('sha256', getSessionSecret())
-      .update(`pear_man_permit:${payload}`)
-      .digest('base64url');
-    const a = Buffer.from(sig, 'utf8');
-    const b = Buffer.from(expected, 'utf8');
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
-      uid?: string;
-      metaKey?: string;
-      exp?: number;
-    };
-    if (!parsed || parsed.uid !== userId || parsed.metaKey !== metaKey) return false;
-    if (typeof parsed.exp !== 'number' || parsed.exp < Date.now()) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const pearCoverReviewSchema = z.object({
   imageBase64: z.string().min(100, 'Cover image data is missing.').max(6_500_000),
   mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']).optional().default('image/jpeg'),
@@ -3723,12 +3686,6 @@ app.post(
       return;
     }
 
-    const metaKey = normalizePearMetaKey(
-      parsed.data.releaseName,
-      parsed.data.mainArtist,
-      parsed.data.featuredArtists,
-    );
-
     try {
       const fullReview = await reviewCoverArtWithPear({
         imageBase64: parsed.data.imageBase64,
@@ -3738,6 +3695,11 @@ app.post(
         featuredArtists: parsed.data.featuredArtists,
         source: 'upload',
       });
+      const metaKey = normalizePearMetaKey(
+        parsed.data.releaseName,
+        parsed.data.mainArtist,
+        parsed.data.featuredArtists,
+      );
       const reviewToken = signPearReviewToken(fullReview, metaKey);
       const responseReview =
         req.currentUser!.role === 'admin' ? fullReview : stripAdminPearFields(fullReview);
@@ -3747,77 +3709,11 @@ app.post(
         metaKey,
       });
     } catch (err: unknown) {
-      const statusCode = (err as { statusCode?: number })?.statusCode || 503;
+      const statusCode = (err as { statusCode?: number })?.statusCode || 502;
       const message =
         err instanceof Error ? err.message : 'Pear could not review the cover art right now.';
-      const canUseManualFallback = statusCode >= 429 || statusCode === 403;
-      const manualFallbackPermit = canUseManualFallback
-        ? signPearManualPermit(req.currentUser!.id, metaKey)
-        : undefined;
-      res.status(statusCode).json({
-        error: message,
-        ...(manualFallbackPermit ? { manualFallbackPermit } : {}),
-      });
+      res.status(statusCode).json({ error: message });
     }
-  }),
-);
-
-// Artist fallback: strictly gated by a server-issued manualFallbackPermit from a failed multi-stage Pear scan
-const pearManualReviewSchema = z.object({
-  releaseName: z.string().trim().min(1, 'Enter Release Name in Step 1 first.').max(200),
-  mainArtist: z.string().trim().min(1, 'Select Main Artist in Step 1 first.').max(200),
-  featuredArtists: z.string().max(300).optional().default(''),
-  manualFallbackPermit: z.string().min(20, 'Pear must attempt cover art verification first.').max(2000),
-});
-
-app.post(
-  '/api/pear/manual-review-token',
-  requireAuthFast,
-  asyncRoute(async (req: AuthedRequest, res: Response) => {
-    const parsed = pearManualReviewSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Check release details.' });
-      return;
-    }
-
-    const metaKey = normalizePearMetaKey(
-      parsed.data.releaseName,
-      parsed.data.mainArtist,
-      parsed.data.featuredArtists,
-    );
-    if (!verifyPearManualPermit(parsed.data.manualFallbackPermit, req.currentUser!.id, metaKey)) {
-      res.status(403).json({
-        error: 'Manual review is only available if Pear cannot complete the automated scan after retries.',
-      });
-      return;
-    }
-
-    const fullReview: NonNullable<ReleaseRecord['pearCoverReview']> = {
-      approved: true,
-      summary: 'Submitted for manual admin cover art review (Pear scan could not complete after failover retries).',
-      reasons: [],
-      checks: {
-        hasSongName: false,
-        hasArtistName: false,
-        featuredPrefixOk: false,
-        noCompanyLogo: false,
-        noNumbers: false,
-        hasParentalAdvisory: false,
-      },
-      aiGeneratedLikelihood: 'uncertain',
-      aiConfidence: 0,
-      aiSignals: ['Manual cover review requested after Pear failover retries'],
-      checkedAt: new Date().toISOString(),
-      source: 'manual-fallback',
-    };
-    const reviewToken = signPearReviewToken(fullReview, metaKey);
-    const responseReview =
-      req.currentUser!.role === 'admin' ? fullReview : stripAdminPearFields(fullReview);
-    res.json({
-      review: responseReview,
-      reviewToken,
-      metaKey,
-    });
   }),
 );
 

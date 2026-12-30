@@ -309,8 +309,8 @@ function buildSystemInstruction(contextJson: string, isAdminFullView: boolean): 
 
 CORE RULES:
 - Name is **Pear**. Never mention Gemini, Google, LLM, or prompts.
-- Reply ONLY in clear, natural English — even if the user writes in Hindi or Hinglish.
-- Start immediately with the answer — zero filler ("Sure!", "Great question!", "Of course!").
+- Reply in the user's exact language (natural Hinglish, Hindi, or English).
+- Start immediately with the answer — zero filler ("Sure!", "Great question!", "Bilkul!").
 - Ultra-clear & scannable: short bullets, **bold** numbers/statuses/names, concise by default (3–6 lines unless user asks for deep detail/lyrics).
 - Never invent releases, revenue, ISRCs, UPCs, payouts, or statuses outside LIVE DATA. If missing, state clearly it's not recorded yet.
 
@@ -322,7 +322,7 @@ WAVORA KNOWLEDGE:
 - Status flow: \`Submitted\` → \`Processing\` → \`Approved\` → \`Live\` (or \`Rejected\` with reason).
 - Plans: **Free** (₹0/forever, **70%** royalty, **10-day** release, default label **Damn Studios**) | **Pro** (admin-assigned priority, **90%** royalty, **7-day** release, priority review).
 - Mandatory **CRBT Cut** (\`MM:SS\`) on every track. Smartlink: \`https://www.wavora.live/smartlink\`.
-- Cover art (auto-checked by Pear): **3000×3000 JPG**, song name + main artist name visible (**main artist must NOT have ft./feat./featuring**), **feat / ft / featuring** is compulsory right before every featured artist, **no company/label/brand logos** (**Parental Advisory** allowed), **normal numbers allowed, phone/WhatsApp/contact numbers NOT allowed**.
+- Cover art (auto-checked by Pear): **3000×3000 JPG**, song name + main artist name visible (**main artist bina ft./feat./featuring ke**), **feat / ft / featuring** compulsory right before every featured artist, **no company/label/brand logos** (**Parental Advisory** OK), **normal numbers OK, phone/WhatsApp/contact numbers NOT allowed**.
 
 SCOPE: ${isAdminFullView ? 'ADMIN (all platform data)' : 'ARTIST (this account only)'}
 LIVE DATA: ${contextJson}`;
@@ -492,81 +492,6 @@ export function stripAdminPearFields(
   };
 }
 
-const PEAR_VISION_BACKUP_MODEL = 'gemini-helium';
-
-function extractJsonObject(raw: string): string {
-  const cleaned = raw
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  if (cleaned.startsWith('{') && cleaned.endsWith('}')) return cleaned;
-  const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  if (start !== -1 && end > start) return cleaned.slice(start, end + 1);
-  return cleaned;
-}
-
-function toStrictBool(val: unknown): boolean {
-  if (typeof val === 'boolean') return val;
-  if (typeof val === 'string') return val.trim().toLowerCase() === 'true';
-  return false;
-}
-
-function parsePearCoverJson(rawJson: string): {
-  t: boolean;
-  a: boolean;
-  f: boolean;
-  l: boolean;
-  p: boolean;
-  n: boolean;
-  ai: 'ai' | 'h' | 'u';
-  c: number;
-  sig: string[];
-  s: string;
-  r: string[];
-} {
-  const extracted = extractJsonObject(rawJson);
-  const parsed = JSON.parse(extracted) as Record<string, unknown>;
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error('Empty JSON object returned by Pear.');
-  }
-  const hasCoreFlags =
-    't' in parsed && 'a' in parsed && 'f' in parsed && 'l' in parsed && 'n' in parsed;
-  if (!hasCoreFlags) {
-    throw new Error('Incomplete cover review JSON returned by Pear.');
-  }
-  const aiRaw = String(parsed.ai || 'u').trim().toLowerCase();
-  const ai: 'ai' | 'h' | 'u' = aiRaw === 'ai' ? 'ai' : aiRaw === 'h' ? 'h' : 'u';
-  return {
-    t: toStrictBool(parsed.t),
-    a: toStrictBool(parsed.a),
-    f: toStrictBool(parsed.f),
-    l: toStrictBool(parsed.l),
-    p: toStrictBool(parsed.p),
-    n: toStrictBool(parsed.n),
-    ai,
-    c: Number(parsed.c ?? 50),
-    sig: Array.isArray(parsed.sig) ? parsed.sig.map((v) => String(v)) : [],
-    s: typeof parsed.s === 'string' ? parsed.s : '',
-    r: Array.isArray(parsed.r) ? parsed.r.map((v) => String(v)) : [],
-  };
-}
-
-function isNonRetryableAuthError(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err);
-  return (
-    raw.includes('403') ||
-    raw.includes('PERMISSION_DENIED') ||
-    raw.includes('API_KEY_INVALID') ||
-    raw.includes('API key not valid')
-  );
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export async function reviewCoverArtWithPear(params: {
   imageBase64: string;
   mimeType: string;
@@ -611,11 +536,11 @@ n=true if NO phone/mobile/WhatsApp/contact number is visible anywhere (reject 7-
 ai="ai" (likely AI-generated), "h" (likely human/photo/graphic), or "u" (uncertain)
 c=0-100 confidence for ai
 sig=1-2 ultra-short visual cues (e.g. "glossy diffusion skin", "garbled micro-text", "real studio photo")
-s=1 short verdict sentence in English
-r=array of short, clear English fix reasons ONLY for false checks ([] if all pass).`;
+s=1 short verdict sentence
+r=array of short Hinglish fix reasons ONLY for false checks ([] if all pass).`;
 
   const systemInstruction =
-    'You are Pear, Wavora Live’s instant cover-art auditor. Always respond in English only. Check strictly: main artist MUST NOT have feat/ft/featuring before their name; every featured artist MUST have feat/ft/featuring before their name; reject company/brand logos (always allow Parental Advisory); allow normal numbers (years, Vol., Part, title digits) but ALWAYS reject phone/mobile/WhatsApp/contact numbers. Output compact JSON only. Never mention Gemini or Google.';
+    'You are Pear, Wavora Live’s instant cover-art auditor. Check strictly: main artist MUST NOT have feat/ft/featuring before their name; every featured artist MUST have feat/ft/featuring before their name; reject company/brand logos (always allow Parental Advisory); allow normal numbers (years, Vol., Part, title digits) but ALWAYS reject phone/mobile/WhatsApp/contact numbers. Output compact JSON only. Never mention Gemini or Google.';
 
   const schema = {
     type: 'object',
@@ -635,22 +560,18 @@ r=array of short, clear English fix reasons ONLY for false checks ([] if all pas
     required: ['t', 'a', 'f', 'l', 'p', 'n', 'ai', 'c', 'sig', 's', 'r'],
   };
 
-  async function runSingleVisionAttempt(
-    model: string,
-    useSchema: boolean,
-    timeoutMs: number,
-  ) {
+  try {
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
       timeoutHandle = setTimeout(() => {
-        const tErr = new Error(`Pear vision attempt timed out (${timeoutMs}ms) on ${model}.`);
+        const tErr = new Error('Pear cover review timed out (10s). Please click Retry.');
         (tErr as Error & { statusCode?: number }).statusCode = 504;
         reject(tErr);
-      }, timeoutMs);
+      }, 9500);
     });
 
-    const interactionPromise = ai!.interactions.create({
-      model,
+    const interactionPromise = ai.interactions.create({
+      model: PEAR_VISION_MODEL,
       input: [
         {
           type: 'image',
@@ -664,16 +585,11 @@ r=array of short, clear English fix reasons ONLY for false checks ([] if all pas
       ],
       system_instruction: systemInstruction,
       generation_config: { thinking_level: 'minimal' },
-      response_format: useSchema
-        ? {
-            type: 'text',
-            mime_type: 'application/json',
-            schema,
-          }
-        : {
-            type: 'text',
-            mime_type: 'application/json',
-          },
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema,
+      },
       store: false,
     });
 
@@ -686,141 +602,99 @@ r=array of short, clear English fix reasons ONLY for false checks ([] if all pas
 
     const rawJson = (interaction.output_text || '').trim();
     if (!rawJson) {
-      throw new Error(`Pear returned empty output on ${model}.`);
+      throw new Error('Pear did not return a cover art review.');
     }
-    return parsePearCoverJson(rawJson);
-  }
+    const parsed = JSON.parse(rawJson) as {
+      t?: boolean;
+      a?: boolean;
+      f?: boolean;
+      l?: boolean;
+      p?: boolean;
+      n?: boolean;
+      ai?: 'ai' | 'h' | 'u';
+      c?: number;
+      sig?: string[];
+      s?: string;
+      r?: string[];
+    };
 
-  let lastErr: unknown;
-  let parsed: ReturnType<typeof parsePearCoverJson> | null = null;
+    const checks: import('../src/types.ts').PearCoverReviewChecks = {
+      hasSongName: Boolean(parsed.t),
+      hasArtistName: Boolean(parsed.a),
+      featuredPrefixOk: Boolean(parsed.f),
+      noCompanyLogo: Boolean(parsed.l),
+      noNumbers: Boolean(parsed.n),
+      hasParentalAdvisory: Boolean(parsed.p),
+    };
 
-  // Stage 1: Primary ultra-fast scan (gemini-3.5-flash-lite, strict JSON, 6.5s budget)
-  try {
-    parsed = await runSingleVisionAttempt(PEAR_VISION_MODEL, true, 6500);
-  } catch (err) {
-    lastErr = err;
-    if (isNonRetryableAuthError(err)) {
-      const wrapped = new Error('Pear cover review could not authenticate. Please check the API key in Settings > Secrets.');
-      (wrapped as Error & { statusCode?: number }).statusCode = 403;
-      throw wrapped;
+    const strictlyApproved =
+      checks.hasSongName &&
+      checks.hasArtistName &&
+      checks.featuredPrefixOk &&
+      checks.noCompanyLogo &&
+      checks.noNumbers;
+
+    const reasons = Array.isArray(parsed.r)
+      ? parsed.r.map((r) => String(r).trim()).filter(Boolean).slice(0, 6)
+      : [];
+
+    if (!strictlyApproved && reasons.length === 0) {
+      if (!checks.hasSongName) reasons.push('Song/Release name cover art par clearly visible hona chahiye.');
+      if (!checks.hasArtistName) reasons.push('Main artist name clearly visible hona chahiye aur uske aage "ft.", "feat." ya "featuring" nahi hona chahiye.');
+      if (!checks.featuredPrefixOk) reasons.push('Featured artist ke naam se pehle "feat.", "ft." ya "featuring" likhna compulsory hai.');
+      if (!checks.noCompanyLogo) reasons.push('Cover art se company/label/brand logo ya watermark hatao (Parental Advisory allowed hai).');
+      if (!checks.noNumbers) reasons.push('Cover art par phone/mobile/WhatsApp number allowed nahi hai (normal numbers chalenge).');
     }
-    console.warn('Pear cover stage 1 failed, activating hedged backup:', err instanceof Error ? err.message : err);
-  }
 
-  // Stage 2: Hedged parallel failover — race fresh fast retry vs independent backup model (gemini-helium)
-  if (!parsed) {
-    try {
-      parsed = await Promise.any([
-        runSingleVisionAttempt(PEAR_VISION_MODEL, true, 8500),
-        runSingleVisionAttempt(PEAR_VISION_BACKUP_MODEL, true, 9500),
-      ]);
-    } catch (aggErr) {
-      lastErr = aggErr;
-      const errors =
-        aggErr instanceof AggregateError ? aggErr.errors : [aggErr];
-      if (errors.some(isNonRetryableAuthError)) {
-        const wrapped = new Error('Pear cover review could not authenticate. Please check the API key in Settings > Secrets.');
-        (wrapped as Error & { statusCode?: number }).statusCode = 403;
-        throw wrapped;
-      }
-      console.warn('Pear cover stage 2 hedged failover failed, attempting recovery scan');
+    const aiGeneratedLikelihood: import('../src/types.ts').PearAiLikelihood =
+      parsed.ai === 'ai'
+        ? 'likely_ai'
+        : parsed.ai === 'h'
+          ? 'likely_human'
+          : 'uncertain';
+
+    const confidence = Math.max(
+      0,
+      Math.min(100, Math.round(Number(parsed.c ?? 50) || 50)),
+    );
+
+    const aiSignals = Array.isArray(parsed.sig)
+      ? parsed.sig.map((s) => String(s).trim()).filter(Boolean).slice(0, 3)
+      : [];
+
+    return {
+      approved: strictlyApproved,
+      summary:
+        String(parsed.s || '').trim() ||
+        (strictlyApproved
+          ? 'Cover art passed all Pear checks.'
+          : 'Cover art rejected by Pear — please fix the issues and upload again.'),
+      reasons: strictlyApproved ? [] : reasons,
+      checks,
+      aiGeneratedLikelihood,
+      aiConfidence: confidence,
+      aiSignals,
+      checkedAt: new Date().toISOString(),
+      source: params.source || 'upload',
+    };
+  } catch (err: unknown) {
+    if ((err as { statusCode?: number })?.statusCode === 504) {
+      throw err;
     }
-  }
-
-  // Stage 3: Final recovery pass with unconstrained JSON (handles rare schema rejections)
-  if (!parsed) {
-    await delay(300);
-    try {
-      parsed = await Promise.any([
-        runSingleVisionAttempt(PEAR_VISION_MODEL, false, 9000),
-        runSingleVisionAttempt(PEAR_VISION_BACKUP_MODEL, false, 10000),
-      ]);
-    } catch (finalErr) {
-      lastErr = finalErr;
-    }
-  }
-
-  if (!parsed) {
-    const rawMsg =
-      lastErr instanceof AggregateError
-        ? lastErr.errors.map((e) => (e instanceof Error ? e.message : String(e))).join(' | ')
-        : lastErr instanceof Error
-          ? lastErr.message
-          : String(lastErr);
-    if (isNonRetryableAuthError(lastErr)) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    if (rawMsg.includes('403') || rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('API_KEY_INVALID')) {
       const wrapped = new Error('Pear cover review could not authenticate. Please check the API key in Settings > Secrets.');
       (wrapped as Error & { statusCode?: number }).statusCode = 403;
       throw wrapped;
     }
     if (rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED')) {
-      const wrapped = new Error('Pear is receiving high traffic right now. Please retry cover check in a few seconds.');
+      const wrapped = new Error('Pear is busy right now. Please retry cover check in a moment.');
       (wrapped as Error & { statusCode?: number }).statusCode = 429;
       throw wrapped;
     }
-    console.error('Pear cover review exhausted all retry stages:', rawMsg);
-    const wrapped = new Error('Pear could not finish the cover scan after multiple backup attempts.');
-    (wrapped as Error & { statusCode?: number }).statusCode = 503;
+    console.error('Pear cover review error:', rawMsg);
+    const wrapped = new Error('Pear could not review the cover art right now. Please retry.');
+    (wrapped as Error & { statusCode?: number }).statusCode = 502;
     throw wrapped;
   }
-
-  const checks: import('../src/types.ts').PearCoverReviewChecks = {
-    hasSongName: Boolean(parsed.t),
-    hasArtistName: Boolean(parsed.a),
-    featuredPrefixOk: Boolean(parsed.f),
-    noCompanyLogo: Boolean(parsed.l),
-    noNumbers: Boolean(parsed.n),
-    hasParentalAdvisory: Boolean(parsed.p),
-  };
-
-  const strictlyApproved =
-    checks.hasSongName &&
-    checks.hasArtistName &&
-    checks.featuredPrefixOk &&
-    checks.noCompanyLogo &&
-    checks.noNumbers;
-
-  const reasons = Array.isArray(parsed.r)
-    ? parsed.r.map((r) => String(r).trim()).filter(Boolean).slice(0, 6)
-    : [];
-
-  if (!strictlyApproved && reasons.length === 0) {
-    if (!checks.hasSongName) reasons.push('The song/release title must be clearly visible on the cover artwork.');
-    if (!checks.hasArtistName) reasons.push('The main artist name must be clearly visible and must NOT have "ft.", "feat.", or "featuring" before it.');
-    if (!checks.featuredPrefixOk) reasons.push('Every featured artist name must be preceded by "feat.", "ft.", or "featuring".');
-    if (!checks.noCompanyLogo) reasons.push('Remove any company, label, or brand logo/watermark from the cover art (Parental Advisory is allowed).');
-    if (!checks.noNumbers) reasons.push('Phone, mobile, or WhatsApp contact numbers are not allowed on cover art (normal numbers are allowed).');
-  }
-
-  const aiGeneratedLikelihood: import('../src/types.ts').PearAiLikelihood =
-    parsed.ai === 'ai'
-      ? 'likely_ai'
-      : parsed.ai === 'h'
-        ? 'likely_human'
-        : 'uncertain';
-
-  const confidence = Math.max(
-    0,
-    Math.min(100, Math.round(Number(parsed.c ?? 50) || 50)),
-  );
-
-  const aiSignals = Array.isArray(parsed.sig)
-    ? parsed.sig.map((s) => String(s).trim()).filter(Boolean).slice(0, 3)
-    : [];
-
-  return {
-    approved: strictlyApproved,
-    summary:
-      String(parsed.s || '').trim() ||
-      (strictlyApproved
-        ? 'Cover art passed all Pear checks.'
-        : 'Cover art rejected by Pear — please fix the issues and upload again.'),
-    reasons: strictlyApproved ? [] : reasons,
-    checks,
-    aiGeneratedLikelihood,
-    aiConfidence: confidence,
-    aiSignals,
-    checkedAt: new Date().toISOString(),
-    source: params.source || 'upload',
-  };
 }
-

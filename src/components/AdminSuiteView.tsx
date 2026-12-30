@@ -1333,31 +1333,24 @@ export function AdminSuiteView({
                           </p>
                           {rel.pearCoverReview && (
                             <div className="pt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-                              {rel.pearCoverReview.source === 'manual-fallback' ? (
-                                <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold bg-[#e3c38f]/18 border border-[#e3c38f]/45 text-[#edd2a4]">
-                                  <PearMark className="w-3 h-3" />
-                                  <span>Manual Cover Review Requested</span>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold border ${
+                                  rel.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
+                                    ? 'bg-[#e3c38f]/15 border-[#e3c38f]/40 text-[#edd2a4]'
+                                    : rel.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
+                                      ? 'bg-[#c4d1ca]/14 border-[#c4d1ca]/35 text-[#c4d1ca]'
+                                      : 'bg-white/8 border-white/15 text-[#d6cde0]'
+                                }`}
+                              >
+                                <PearMark className="w-3 h-3" />
+                                <span>
+                                  {rel.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
+                                    ? `AI-Generated (${rel.pearCoverReview.aiConfidence ?? 0}%)`
+                                    : rel.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
+                                      ? `Human-Made (${rel.pearCoverReview.aiConfidence ?? 0}%)`
+                                      : `AI Uncertain (${rel.pearCoverReview.aiConfidence ?? 0}%)`}
                                 </span>
-                              ) : (
-                                <span
-                                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold border ${
-                                    rel.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
-                                      ? 'bg-[#e3c38f]/15 border-[#e3c38f]/40 text-[#edd2a4]'
-                                      : rel.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
-                                        ? 'bg-[#c4d1ca]/14 border-[#c4d1ca]/35 text-[#c4d1ca]'
-                                        : 'bg-white/8 border-white/15 text-[#d6cde0]'
-                                  }`}
-                                >
-                                  <PearMark className="w-3 h-3" />
-                                  <span>
-                                    {rel.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
-                                      ? `AI-Generated (${rel.pearCoverReview.aiConfidence ?? 0}%)`
-                                      : rel.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
-                                        ? `Human-Made (${rel.pearCoverReview.aiConfidence ?? 0}%)`
-                                        : `AI Uncertain (${rel.pearCoverReview.aiConfidence ?? 0}%)`}
-                                  </span>
-                                </span>
-                              )}
+                              </span>
                               {!rel.pearCoverReview.approved && (
                                 <span className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold bg-[#d49a9e]/15 border border-[#d49a9e]/35 text-[#dfb0b3]">
                                   Cover Flagged
@@ -2924,22 +2917,18 @@ export function AdminSuiteView({
                     </div>
                     <span
                       className={`rounded-md px-2.5 py-1 text-[11px] font-bold border ${
-                        specsRelease.pearCoverReview.source === 'manual-fallback'
+                        specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
                           ? 'bg-[#e3c38f]/18 border-[#e3c38f]/45 text-[#edd2a4]'
-                          : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
-                            ? 'bg-[#e3c38f]/18 border-[#e3c38f]/45 text-[#edd2a4]'
-                            : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
-                              ? 'bg-[#c4d1ca]/16 border-[#c4d1ca]/35 text-[#c4d1ca]'
-                              : 'bg-white/10 border-white/20 text-[#e4dfe9]'
+                          : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
+                            ? 'bg-[#c4d1ca]/16 border-[#c4d1ca]/35 text-[#c4d1ca]'
+                            : 'bg-white/10 border-white/20 text-[#e4dfe9]'
                       }`}
                     >
-                      {specsRelease.pearCoverReview.source === 'manual-fallback'
-                        ? 'Manual Review Requested'
-                        : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
-                          ? `Likely AI-Generated · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`
-                          : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
-                            ? `Likely Human-Made · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`
-                            : `Uncertain · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`}
+                      {specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_ai'
+                        ? `Likely AI-Generated · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`
+                        : specsRelease.pearCoverReview.aiGeneratedLikelihood === 'likely_human'
+                          ? `Likely Human-Made · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`
+                          : `Uncertain · ${specsRelease.pearCoverReview.aiConfidence ?? 0}%`}
                     </span>
                   </div>
                   <p className="text-xs text-[#a198ac]">{specsRelease.pearCoverReview.summary}</p>

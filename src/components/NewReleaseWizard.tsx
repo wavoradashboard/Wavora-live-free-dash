@@ -19,7 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { ApiError, apiRequest, uploadMediaFile } from '../lib/api';
+import { apiRequest, uploadMediaFile } from '../lib/api';
 import {
   generateSmallThumbnail,
   getCachedDriveToken,
@@ -250,9 +250,6 @@ export function NewReleaseWizard({
   const [pearModalOpen, setPearModalOpen] = useState(false);
   const [pearModalPhase, setPearModalPhase] = useState<'checking' | 'approved' | 'rejected' | 'error'>('checking');
   const [pearModalError, setPearModalError] = useState('');
-  const [pearManualPermit, setPearManualPermit] = useState('');
-  const [pearScanStage, setPearScanStage] = useState<'primary' | 'backup'>('primary');
-  const [submittingManualCover, setSubmittingManualCover] = useState(false);
   const [pearPendingFile, setPearPendingFile] = useState<File | null>(null);
   const [pearPreviewUrl, setPearPreviewUrl] = useState('');
   const [pearElapsedMs, setPearElapsedMs] = useState(0);
@@ -796,7 +793,8 @@ export function NewReleaseWizard({
   async function runPearCoverCheck(file: File) {
     const attemptId = ++pearAttemptRef.current;
     pearAbortRef.current?.abort();
-    pearAbortRef.current = null;
+    const controller = new AbortController();
+    pearAbortRef.current = controller;
 
     // Immediately show popup and lock out old artwork/token until Pear approves
     setPearPendingFile(file);
@@ -804,8 +802,6 @@ export function NewReleaseWizard({
     setPearModalOpen(true);
     setPearModalPhase('checking');
     setPearModalError('');
-    setPearManualPermit('');
-    setPearScanStage('primary');
     setPearDurationMs(null);
     setPearElapsedMs(0);
     setReviewingCover(true);
@@ -821,73 +817,32 @@ export function NewReleaseWizard({
     const startedAt = Date.now();
     let approvedToken = '';
     try {
-      // Automatic dual-pass scan: Pass 1 (576px ultra-fast) -> silent Pass 2 (448px compact backup) on any transient failure
-      const passes: Array<{ size: number; quality: number; timeoutMs: number; stage: 'primary' | 'backup' }> = [
-        { size: 576, quality: 0.74, timeoutMs: 20000, stage: 'primary' },
-        { size: 448, quality: 0.7, timeoutMs: 24000, stage: 'backup' },
-      ];
+      // Compact 576x576 JPEG keeps payload tiny and vision check blazing fast under 10s
+      const resized = await resizeImageForPearReview(file, 576, 0.74);
+      if (attemptId !== pearAttemptRef.current) return;
 
-      let reviewRes: { review: PearCoverReview; reviewToken: string; metaKey?: string } | null = null;
-      let lastErr: unknown = null;
-      let issuedPermit = '';
-
-      for (let i = 0; i < passes.length; i++) {
-        const pass = passes[i];
-        if (attemptId !== pearAttemptRef.current) return;
-        setPearScanStage(pass.stage);
-        const passController = new AbortController();
-        pearAbortRef.current = passController;
-        const timer = window.setTimeout(() => passController.abort(), pass.timeoutMs);
-
-        try {
-          const resized = await resizeImageForPearReview(file, pass.size, pass.quality);
-          if (attemptId !== pearAttemptRef.current) return;
-
-          reviewRes = await apiRequest<{ review: PearCoverReview; reviewToken: string; metaKey?: string }>(
-            '/api/pear/review-cover',
-            {
-              method: 'POST',
-              signal: passController.signal,
-              body: JSON.stringify({
-                imageBase64: resized.base64,
-                mimeType: resized.mimeType,
-                releaseName: releaseName.trim(),
-                mainArtist: mainArtist.trim(),
-                featuredArtists: featuredArtists.trim(),
-              }),
-            },
-          );
-          break;
-        } catch (passErr) {
-          lastErr = passErr;
-          if (
-            passErr instanceof ApiError &&
-            passErr.data &&
-            typeof passErr.data === 'object' &&
-            'manualFallbackPermit' in passErr.data &&
-            typeof (passErr.data as { manualFallbackPermit?: unknown }).manualFallbackPermit === 'string'
-          ) {
-            issuedPermit = (passErr.data as { manualFallbackPermit: string }).manualFallbackPermit;
-          }
-          // Stop retrying immediately if user cancelled/replaced upload or API key auth failed
-          if (attemptId !== pearAttemptRef.current) return;
-          if (passErr instanceof ApiError && passErr.status === 403) break;
-          if (i < passes.length - 1) {
-            await new Promise((r) => window.setTimeout(r, 350));
-          }
-        } finally {
-          window.clearTimeout(timer);
-        }
+      const timer = window.setTimeout(() => controller.abort(), 10500);
+      let reviewRes: { review: PearCoverReview; reviewToken: string; metaKey?: string };
+      try {
+        reviewRes = await apiRequest<{ review: PearCoverReview; reviewToken: string; metaKey?: string }>(
+          '/api/pear/review-cover',
+          {
+            method: 'POST',
+            signal: controller.signal,
+            body: JSON.stringify({
+              imageBase64: resized.base64,
+              mimeType: resized.mimeType,
+              releaseName: releaseName.trim(),
+              mainArtist: mainArtist.trim(),
+              featuredArtists: featuredArtists.trim(),
+            }),
+          },
+        );
+      } finally {
+        window.clearTimeout(timer);
       }
 
       if (attemptId !== pearAttemptRef.current) return;
-      if (!reviewRes) {
-        if (issuedPermit) {
-          setPearManualPermit(issuedPermit);
-        }
-        throw lastErr || new Error('Pear could not finish the cover scan. Please retry.');
-      }
-
       const elapsed = Date.now() - startedAt;
       setPearDurationMs(elapsed);
       setPearReview(reviewRes.review);
@@ -895,7 +850,6 @@ export function NewReleaseWizard({
       if (!reviewRes.review.approved) {
         setPearReviewToken('');
         setPearCheckedMetaKey('');
-        setPearManualPermit('');
         setPearModalPhase('rejected');
         onNotify(
           'error',
@@ -909,7 +863,6 @@ export function NewReleaseWizard({
       if (!approvedToken) {
         throw new Error('Pear verification token missing. Please click Retry Check.');
       }
-      setPearManualPermit('');
       setPearReviewToken(approvedToken);
       setPearCheckedMetaKey(reviewRes.metaKey || currentMetaKey);
       setPearModalPhase('approved');
@@ -919,7 +872,7 @@ export function NewReleaseWizard({
       setPearDurationMs(elapsed);
       const msg =
         err instanceof DOMException && err.name === 'AbortError'
-          ? 'Pear backup scan timed out. Please click Retry Check.'
+          ? 'Pear took longer than 10 seconds to respond. Click Retry Check to verify instantly.'
           : err instanceof Error
             ? err.message
             : 'Pear could not verify the cover art right now. Please click Retry Check.';
@@ -935,11 +888,7 @@ export function NewReleaseWizard({
       }
     }
 
-    await uploadCoverMaster(file, attemptId, false);
-  }
-
-  async function uploadCoverMaster(file: File, attemptId: number, isManualFallback: boolean) {
-    // Step B: Upload 3000x3000 JPG master to cloud storage
+    // Step B: Upload approved 3000x3000 JPG master to cloud storage
     setUploadingCover(true);
     setUploadCoverProgress(0);
     try {
@@ -966,38 +915,18 @@ export function NewReleaseWizard({
             );
             setThumbnailUrl(driveRes.directEmbedUrl);
             setDriveFileId(driveRes.fileId);
-            onNotify(
-              'success',
-              isManualFallback
-                ? 'Cover uploaded for manual admin review + backup saved.'
-                : 'Pear verified cover + saved backup to Google Drive.',
-            );
+            onNotify('success', 'Pear verified cover + saved backup to Google Drive.');
           } catch (driveErr) {
             setThumbnailUrl(tiny.dataUrl);
             console.warn('Google Drive thumbnail upload skipped:', driveErr);
-            onNotify(
-              'success',
-              isManualFallback
-                ? 'Cover uploaded for manual admin review.'
-                : 'Pear verified & uploaded 3000 × 3000 JPG cover.',
-            );
+            onNotify('success', 'Pear verified & uploaded 3000 × 3000 JPG cover.');
           }
         } else {
           setThumbnailUrl(tiny.dataUrl);
-          onNotify(
-            'success',
-            isManualFallback
-              ? 'Cover uploaded for manual admin review.'
-              : 'Pear verified & uploaded 3000 × 3000 JPG cover.',
-          );
+          onNotify('success', 'Pear verified & uploaded 3000 × 3000 JPG cover.');
         }
       } catch {
-        onNotify(
-          'success',
-          isManualFallback
-            ? 'Cover uploaded for manual admin review.'
-            : 'Pear verified & uploaded 3000 × 3000 JPG cover.',
-        );
+        onNotify('success', 'Pear verified & uploaded 3000 × 3000 JPG cover.');
       }
     } catch (err) {
       if (attemptId !== pearAttemptRef.current) return;
@@ -1009,45 +938,6 @@ export function NewReleaseWizard({
         setUploadingCover(false);
         setUploadCoverProgress(0);
       }
-    }
-  }
-
-  async function submitCoverForManualReview() {
-    if (!pearPendingFile || !pearManualPermit || submittingManualCover || uploadingCover) return;
-    const attemptId = ++pearAttemptRef.current;
-    const currentMetaKey = makePearMetaKey(releaseName, mainArtist, featuredArtists);
-    setSubmittingManualCover(true);
-    setPearModalError('');
-    try {
-      const manualRes = await apiRequest<{
-        review: PearCoverReview;
-        reviewToken: string;
-        metaKey?: string;
-      }>('/api/pear/manual-review-token', {
-        method: 'POST',
-        body: JSON.stringify({
-          releaseName: releaseName.trim(),
-          mainArtist: mainArtist.trim(),
-          featuredArtists: featuredArtists.trim(),
-          manualFallbackPermit: pearManualPermit,
-        }),
-      });
-      if (attemptId !== pearAttemptRef.current) return;
-      setPearManualPermit('');
-      setPearReview(manualRes.review);
-      setPearReviewToken(manualRes.reviewToken);
-      setPearCheckedMetaKey(manualRes.metaKey || currentMetaKey);
-      setPearModalPhase('approved');
-      await uploadCoverMaster(pearPendingFile, attemptId, true);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Could not submit cover art for manual review. Please retry.';
-      setPearModalError(msg);
-      onNotify('error', msg);
-    } finally {
-      setSubmittingManualCover(false);
     }
   }
 
@@ -2091,10 +1981,10 @@ export function NewReleaseWizard({
                 </div>
                 <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[11px] text-[#a198ac]">
                   <li className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> Exact 3000 × 3000 px JPG</li>
-                  <li className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> Main artist without ft. / feat. / featuring</li>
-                  <li className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> Featured artist requires ft. / feat. / featuring</li>
+                  <li className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> Main artist bina ft. / feat. / featuring ke</li>
+                  <li className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> Featured artist me ft. / feat. / featuring compulsory</li>
                   <li className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> No company logos (Parental Advisory OK)</li>
-                  <li className="flex items-center gap-1.5 sm:col-span-2"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> Normal numbers OK — no phone / WhatsApp numbers, QR, or barcodes</li>
+                  <li className="flex items-center gap-1.5 sm:col-span-2"><Check className="w-3.5 h-3.5 text-[#c4d1ca] shrink-0" /> Normal numbers OK — phone / WhatsApp numbers, QR, or barcodes nahi</li>
                 </ul>
               </div>
 
@@ -2154,44 +2044,32 @@ export function NewReleaseWizard({
               )}
 
               {pearReview && pearReview.approved && coverArtUrl && !isPearMetaStale && (
-                pearReview.source === 'manual-fallback' ? (
-                  <div className="rounded-3xl bg-[#dfc28a]/12 border border-[#dfc28a]/35 p-4 space-y-2">
-                    <div className="flex items-center gap-2 text-[#dfc28a]">
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                      <span className="text-sm font-bold">Submitted for Manual Cover Review</span>
-                    </div>
-                    <p className="text-xs text-[#e4dfe9]/90 leading-snug">
-                      Pear couldn&apos;t finish the automatic check, so your cover artwork will be reviewed manually by our team during release approval.
-                    </p>
+                <div className="rounded-3xl bg-[#c4d1ca]/10 border border-[#c4d1ca]/30 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-[#c4d1ca]">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span className="text-sm font-bold">Pear Verified Cover Art</span>
                   </div>
-                ) : (
-                  <div className="rounded-3xl bg-[#c4d1ca]/10 border border-[#c4d1ca]/30 p-4 space-y-2.5">
-                    <div className="flex items-center gap-2 text-[#c4d1ca]">
-                      <ShieldCheck className="w-4 h-4 shrink-0" />
-                      <span className="text-sm font-bold">Pear Verified Cover Art</span>
-                    </div>
-                    <p className="text-xs text-[#e4dfe9]/85">
-                      Matched against <strong>{releaseName}</strong> by <strong>{mainArtist}</strong>
-                      {featuredArtists.trim() ? <> feat. <strong>{featuredArtists.trim()}</strong></> : null}.
-                    </p>
-                    <div className="flex flex-wrap gap-1.5 text-[11px] text-[#c4d1ca]">
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#c4d1ca]/12 px-2 py-1">
-                        <Check className="w-3 h-3" /> Title &amp; Artist Match
+                  <p className="text-xs text-[#e4dfe9]/85">
+                    Matched against <strong>{releaseName}</strong> by <strong>{mainArtist}</strong>
+                    {featuredArtists.trim() ? <> feat. <strong>{featuredArtists.trim()}</strong></> : null}.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 text-[11px] text-[#c4d1ca]">
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#c4d1ca]/12 px-2 py-1">
+                      <Check className="w-3 h-3" /> Title &amp; Artist Match
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#c4d1ca]/12 px-2 py-1">
+                      <Check className="w-3 h-3" /> No Logo
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-[#c4d1ca]/12 px-2 py-1">
+                      <Check className="w-3 h-3" /> No Phone No.
+                    </span>
+                    {pearReview.checks.hasParentalAdvisory && (
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[#e4dfe9]">
+                        Parental Advisory OK
                       </span>
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#c4d1ca]/12 px-2 py-1">
-                        <Check className="w-3 h-3" /> No Logo
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-[#c4d1ca]/12 px-2 py-1">
-                        <Check className="w-3 h-3" /> No Phone No.
-                      </span>
-                      {pearReview.checks.hasParentalAdvisory && (
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[#e4dfe9]">
-                          Parental Advisory OK
-                        </span>
-                      )}
-                    </div>
+                    )}
                   </div>
-                )
+                </div>
               )}
 
               {coverArtUrl && !pearReviewToken && !reviewingCover && (
@@ -2847,9 +2725,7 @@ export function NewReleaseWizard({
           pearModalPhase === 'checking'
             ? 'Pear Cover Art Check'
             : pearModalPhase === 'approved'
-              ? pearReview?.source === 'manual-fallback'
-                ? 'Manual Review Requested'
-                : 'Cover Art Approved by Pear'
+              ? 'Cover Art Approved by Pear'
               : pearModalPhase === 'rejected'
                 ? 'Cover Art Rejected by Pear'
                 : 'Pear Check Interrupted'
@@ -2858,14 +2734,12 @@ export function NewReleaseWizard({
           pearModalPhase === 'checking'
             ? 'Fast verification in under 10 seconds · Mandatory before upload'
             : pearModalPhase === 'approved'
-              ? pearReview?.source === 'manual-fallback'
-                ? 'Pear could not complete the scan · Queued for admin cover approval'
-                : pearDurationMs
-                  ? `Verified in ${(pearDurationMs / 1000).toFixed(1)}s · All compliance rules passed`
-                  : 'All compliance rules passed'
+              ? pearDurationMs
+                ? `Verified in ${(pearDurationMs / 1000).toFixed(1)}s · All compliance rules passed`
+                : 'All compliance rules passed'
               : pearModalPhase === 'rejected'
                 ? 'Please fix the issues below and upload a fresh 3000×3000 JPG.'
-                : 'Retry Pear verification or submit your cover for manual admin review.'
+                : 'Cover art cannot be accepted until Pear completes verification.'
         }
         maxWidth="max-w-lg"
       >
@@ -2904,29 +2778,20 @@ export function NewReleaseWizard({
                     <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 rounded-xl bg-[#14121b]/85 border border-white/15 px-2.5 py-1.5 backdrop-blur-sm">
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#c4d1ca]">
                         <PearMark className="w-3.5 h-3.5 animate-pulse" />
-                        {pearScanStage === 'backup' ? 'Backup scan…' : 'Scanning…'}
+                        Scanning…
                       </span>
                       <span className="text-[11px] font-bold font-tabular text-[#e4dfe9]">
-                        {pearScanStage === 'backup'
-                          ? `${(pearElapsedMs / 1000).toFixed(0)}s`
-                          : `${Math.max(0, Math.ceil((10000 - pearElapsedMs) / 1000))}s left`}
+                        {Math.max(0, Math.ceil((10000 - pearElapsedMs) / 1000))}s left
                       </span>
                     </div>
                   </>
                 )}
 
                 {pearModalPhase === 'approved' && (
-                  pearReview?.source === 'manual-fallback' ? (
-                    <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-[#2b2316]/90 border border-[#dfc28a]/50 px-2.5 py-1 text-[10px] font-bold text-[#dfc28a] backdrop-blur-sm">
-                      <AlertCircle className="w-3 h-3" />
-                      Manual Review
-                    </div>
-                  ) : (
-                    <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-[#16201c]/90 border border-[#c4d1ca]/50 px-2.5 py-1 text-[10px] font-bold text-[#c4d1ca] backdrop-blur-sm">
-                      <ShieldCheck className="w-3 h-3" />
-                      Passed
-                    </div>
-                  )
+                  <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-[#16201c]/90 border border-[#c4d1ca]/50 px-2.5 py-1 text-[10px] font-bold text-[#c4d1ca] backdrop-blur-sm">
+                    <ShieldCheck className="w-3 h-3" />
+                    Passed
+                  </div>
                 )}
 
                 {pearModalPhase === 'rejected' && (
@@ -2950,15 +2815,9 @@ export function NewReleaseWizard({
               {pearModalPhase === 'checking' && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-[#a198ac]">
-                    <span>
-                      {pearScanStage === 'backup'
-                        ? 'Pear Backup Scan (auto-retry)'
-                        : 'Pear AI Verification'}
-                    </span>
+                    <span>Pear AI Verification</span>
                     <span className="font-tabular font-semibold text-[#c4d1ca]">
-                      {pearScanStage === 'backup'
-                        ? `${(pearElapsedMs / 1000).toFixed(1)}s`
-                        : `${(pearElapsedMs / 1000).toFixed(1)}s / 10.0s`}
+                      {(pearElapsedMs / 1000).toFixed(1)}s / 10.0s
                     </span>
                   </div>
                   <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
@@ -2995,9 +2854,8 @@ export function NewReleaseWizard({
                 ].map((rule) => {
                   const isChecking = pearModalPhase === 'checking';
                   const isError = pearModalPhase === 'error';
-                  const isManual = pearReview?.source === 'manual-fallback';
-                  const passed = !isChecking && !isError && !isManual && rule.ok === true;
-                  const failed = !isChecking && !isError && !isManual && rule.ok === false;
+                  const passed = !isChecking && !isError && rule.ok === true;
+                  const failed = !isChecking && !isError && rule.ok === false;
                   return (
                     <div
                       key={rule.label}
@@ -3059,30 +2917,18 @@ export function NewReleaseWizard({
           )}
 
           {pearModalPhase === 'approved' && (
-            <div
-              className={`rounded-2xl p-3.5 space-y-2 border ${
-                pearReview?.source === 'manual-fallback'
-                  ? 'bg-[#dfc28a]/12 border-[#dfc28a]/35'
-                  : 'bg-[#c4d1ca]/12 border-[#c4d1ca]/30'
-              }`}
-            >
+            <div className="rounded-2xl bg-[#c4d1ca]/12 border border-[#c4d1ca]/30 p-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span
-                  className={`text-xs font-bold ${
-                    pearReview?.source === 'manual-fallback' ? 'text-[#dfc28a]' : 'text-[#c4d1ca]'
-                  }`}
-                >
+                <span className="text-xs font-bold text-[#c4d1ca]">
                   {uploadingCover
                     ? `Uploading 3000×3000 JPG master… ${uploadCoverProgress}%`
                     : coverArtUrl
-                      ? pearReview?.source === 'manual-fallback'
-                        ? 'Uploaded and queued for manual admin review.'
-                        : 'Cover art verified & uploaded successfully.'
+                      ? 'Cover art verified & uploaded successfully.'
                       : pearModalError
                         ? 'Verification passed, but file upload failed.'
                         : 'Preparing secure upload…'}
                 </span>
-                {pearDurationMs !== null && pearReview?.source !== 'manual-fallback' && (
+                {pearDurationMs !== null && (
                   <span className="text-[11px] font-tabular text-[#c4d1ca]/80 shrink-0">
                     {(pearDurationMs / 1000).toFixed(1)}s
                   </span>
@@ -3091,9 +2937,7 @@ export function NewReleaseWizard({
               {uploadingCover && (
                 <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
                   <div
-                    className={`h-full transition-all duration-150 ${
-                      pearReview?.source === 'manual-fallback' ? 'bg-[#dfc28a]' : 'bg-[#c4d1ca]'
-                    }`}
+                    className="h-full bg-[#c4d1ca] transition-all duration-150"
                     style={{ width: `${uploadCoverProgress}%` }}
                   />
                 </div>
@@ -3133,38 +2977,25 @@ export function NewReleaseWizard({
             )}
 
             {pearModalPhase === 'error' && (
-              <div className="flex flex-col sm:flex-row sm:flex-wrap justify-end gap-2 w-full">
+              <>
                 <button
                   type="button"
-                  disabled={submittingManualCover}
                   onClick={triggerCoverFilePicker}
-                  className="rounded-full px-4 min-h-[44px] py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 text-[#e4dfe9] cursor-pointer disabled:opacity-60"
+                  className="rounded-full px-4 min-h-[44px] py-2 text-xs font-semibold bg-white/8 hover:bg-white/14 text-[#e4dfe9] cursor-pointer"
                 >
                   Upload Different Cover
                 </button>
-                {pearPendingFile && pearManualPermit && (
-                  <button
-                    type="button"
-                    disabled={submittingManualCover}
-                    onClick={() => void submitCoverForManualReview()}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-full px-4 min-h-[44px] py-2 text-xs font-bold bg-[#dfc28a]/18 hover:bg-[#dfc28a]/28 border border-[#dfc28a]/45 text-[#dfc28a] cursor-pointer disabled:opacity-60"
-                  >
-                    <AlertCircle className="w-3.5 h-3.5" />
-                    {submittingManualCover ? 'Submitting…' : 'Submit for Manual Review'}
-                  </button>
-                )}
                 {pearPendingFile && (
                   <button
                     type="button"
-                    disabled={submittingManualCover}
                     onClick={() => void runPearCoverCheck(pearPendingFile)}
-                    className="yume-cta inline-flex items-center justify-center gap-2 rounded-full px-5 min-h-[44px] py-2 text-xs font-bold cursor-pointer disabled:opacity-60"
+                    className="yume-cta inline-flex items-center justify-center gap-2 rounded-full px-5 min-h-[44px] py-2 text-xs font-bold cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     Retry Check
                   </button>
                 )}
-              </div>
+              </>
             )}
 
             {pearModalPhase === 'approved' && (
