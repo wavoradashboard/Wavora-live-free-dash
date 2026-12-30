@@ -190,3 +190,5 @@ alter table public.wavora_users drop constraint if exists wavora_users_plan_chec
 alter table public.wavora_users add constraint wavora_users_plan_check check (plan in ('Free', 'Pro'));
 alter table public.wavora_releases drop constraint if exists wavora_releases_status_check;
 alter table public.wavora_releases add constraint wavora_releases_status_check check (status in ('Submitted', 'Processing', 'Approved', 'Rejected', 'Live'));
+alter table public.wavora_releases add column if not exists resubmitted boolean not null default false;
+alter table public.wavora_releases add column if not exists resubmitted_at timestamptz;

@@ -832,22 +832,22 @@ export async function reviewCoverArtWithPear(params: {
     };
   }
 
-  const prompt = `STRICT COVER ART OCR + COMPLIANCE AUDIT.
+  const prompt = `STRICT COVER ART OCR + FULL-COVERAGE COMPLIANCE AUDIT.
 Expected Song Title: ${expectedTitle ? JSON.stringify(expectedTitle) : 'any'}
 Expected Main Artist: ${expectedArtist ? JSON.stringify(expectedArtist) : 'any'}
 Expected Featured Artists: ${expectedFeatured ? JSON.stringify(expectedFeatured) : 'NONE'}
 
-Step 1 (MANDATORY OCR — fill txt, dt, da, df, dl, dn FIRST, NEVER invent or guess text that is NOT visibly printed in the pixels):
-- txt: verbatim transcription of EVERY visible word, number, handle, logo/watermark text, or badge on the artwork ("" if blank/no text).
-- dt: exact song title text read in the artwork ("" if missing).
-- da: exact main artist text read in the artwork INCLUDING any prefix before it like "ft."/"feat." ("" if missing).
+Step 1 (MANDATORY FULL-IMAGE OCR — thoroughly inspect the ENTIRE canvas including top margin, bottom margin, center, and all 4 corners. Note: Main artist names and release titles are frequently placed near the bottom or top edges of cover artwork):
+- txt: verbatim transcription of EVERY visible word, number, handle, logo/watermark text, or badge across the entire artwork ("" if blank/no text).
+- dt: exact song title text read anywhere in the artwork ("" if missing).
+- da: exact main artist text read anywhere in the artwork (including bottom or top margins) INCLUDING any prefix before it like "ft."/"feat." ("" if missing).
 - df: exact featured artist text read in the artwork INCLUDING any "ft."/"feat."/"featuring" prefix ("" if missing).
 - dl: any visible company/label/brand/DSP logo, watermark, URL, QR, or stock watermark text ("" if none; ignore Parental Advisory).
 - dn: any visible phone/mobile/WhatsApp/contact number ("" if none).
 
 Step 2 (Strict booleans based ONLY on what you actually saw in Step 1):
-- t: true ONLY if artwork visibly displays the Song Title matching Expected Song Title (if artwork is blank, blurry, or shows a different title -> false).
-- a: true ONLY if artwork visibly displays Expected Main Artist AND does NOT have "ft", "ft.", "feat", "feat.", or "featuring" right before their name (if missing, mismatched, or has feat/ft/featuring before main artist -> false).
+- t: true ONLY if artwork visibly displays the Song Title matching Expected Song Title anywhere on the cover (if artwork is blank, blurry, or shows a different title -> false).
+- a: true ONLY if artwork visibly displays Expected Main Artist anywhere on the cover (including bottom/top placement) AND does NOT have "ft", "ft.", "feat", "feat.", or "featuring" right before their name (if missing, mismatched, or has feat/ft/featuring before main artist -> false).
 - f: true if Expected Featured Artists is NONE; otherwise COMPULSORY that EVERY expected featured artist visibly appears in the artwork WITH "ft", "ft.", "feat", "feat.", or "featuring" directly before them (if missing or written without ft/feat/featuring -> false).
 - l: true ONLY if NO company/label/brand/DSP logo, stock watermark, QR, or barcode appears (Parental Advisory Explicit Content badge IS ALLOWED -> keep l=true for it).
 - p: true if Parental Advisory badge is visible.

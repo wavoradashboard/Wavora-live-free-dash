@@ -715,7 +715,7 @@ export function AdminSuiteView({
     setPearScanningRelId(rel.id);
     try {
       const sourceBlob = await fetchCoverBlobForThumbnail(rel.coverArtUrl);
-      const resized = await resizeImageForPearReview(sourceBlob, 768, 0.82);
+      const resized = await resizeImageForPearReview(sourceBlob, 1536, 0.88);
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 20000);
       let res: { release: ReleaseRecord; review: NonNullable<ReleaseRecord['pearCoverReview']> };

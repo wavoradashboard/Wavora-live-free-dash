@@ -872,10 +872,10 @@ export function NewReleaseWizard({
     const startedAt = Date.now();
     let approvedToken = '';
     try {
-      // Automatic dual-pass scan: Pass 1 (768px sharp OCR) -> silent Pass 2 (576px compact backup) on any transient failure
+      // Automatic dual-pass scan: Pass 1 (1536px high-res OCR) -> silent Pass 2 (1200px backup) on any transient failure
       const passes: Array<{ size: number; quality: number; timeoutMs: number; stage: 'primary' | 'backup' }> = [
-        { size: 768, quality: 0.82, timeoutMs: 32000, stage: 'primary' },
-        { size: 576, quality: 0.76, timeoutMs: 28000, stage: 'backup' },
+        { size: 1536, quality: 0.88, timeoutMs: 35000, stage: 'primary' },
+        { size: 1200, quality: 0.84, timeoutMs: 30000, stage: 'backup' },
       ];
 
       let reviewRes: {
